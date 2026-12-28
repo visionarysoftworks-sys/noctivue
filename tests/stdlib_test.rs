@@ -273,7 +273,17 @@ fn stdlib_smoke_exit_zero() {
 fn stdlib_source_algorithms_cover_boundaries() {
     let mut sources: Vec<String> = FOUNDATION.iter().map(|p| read(p)).collect();
     sources.push(read("stdlib/strings/push.nv"));
-    sources.push(read("stdlib/strings/pop.nv"));
+    // This test checks a flat bundle without ModuleGraph import rewriting.
+    let mut pop_source = read("stdlib/strings/pop.nv");
+    for (qualified, flat) in [
+        ("import strings::string as string_api\n", ""),
+        ("import strings::format as format_api\n", ""),
+        ("string_api.string_len", "string_len"),
+        ("format_api.format_char", "format_char"),
+    ] {
+        pop_source = pop_source.replace(qualified, flat);
+    }
+    sources.push(pop_source);
     sources.push(
         r#"fn smoke_suffix(s: String) -> String:
     s + "!"

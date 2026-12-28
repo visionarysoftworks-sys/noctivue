@@ -20,6 +20,8 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - For a substantial change, open an issue first so the design can be agreed on
   before you invest in it.
 - Check existing issues and pull requests to avoid duplicate work.
+- For crate responsibilities, execution flow, extension points, and test
+  guidance, see the internal [development architecture guide](DEVELOPMENT.md).
 
 ## Development setup
 

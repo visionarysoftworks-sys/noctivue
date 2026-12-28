@@ -18,6 +18,12 @@ runtime trap exit code.
 | --- | --- | --- |
 | `noctivue_rt_print` | `(i64) -> ()` | Write a string to stdout without a newline. |
 | `noctivue_rt_alloc` | `(i64) -> i64` | Return zeroed, 8-byte-aligned aggregate storage; allocations are not freed. |
+| `noctivue_rt_arc_alloc` | `(i64) -> i64` | Allocate an ARC header holding one machine-word payload with a strong count of one. |
+| `noctivue_rt_arc_retain` | `(i64) -> ()` | Add one strong reference to a live ARC handle; invalid handles terminate the process. |
+| `noctivue_rt_arc_load` | `(i64) -> i64` | Read the machine-word payload of a live ARC handle. |
+| `noctivue_rt_arc_release` | `(i64) -> ()` | Release one strong reference and free the header after its final owner; invalid handles terminate the process. |
+| `noctivue_rt_static_load` | `(i64) -> i64` | Read a mutable-global word by ID; reading before initialization terminates the process. |
+| `noctivue_rt_static_store` | `(i64, i64) -> ()` | Initialize or replace a mutable-global word by ID. |
 | `noctivue_rt_panic` | `(i64, i32) -> ()` | Print the message and terminate with the supplied exit code. |
 | `noctivue_rt_str_from_parts` | `(i64, i64) -> i64` | Copy UTF-8 bytes into a fresh Noctivue string header. |
 | `noctivue_rt_str_from_int` | `(i64) -> i64` | Format a signed integer as decimal text. |
@@ -71,6 +77,13 @@ runtime trap exit code.
   aligned to 8 bytes, reserving at least 8 bytes even for a zero-sized
   request. Struct field offsets and total sizes are selected by the
   compiler target layout; this helper does not encode a struct schema.
+- **ARC handle:** a pointer to a header containing `(strong: AtomicUsize,
+  value: u64)`. Allocation starts with one strong reference; retain and
+  release update the count, and the final release frees the header. The
+  payload is one machine word and follows native NIR's boxed-value ABI.
+- **Mutable globals:** stored in a process-wide map from compiler-assigned
+  `i64` IDs to machine-word values. Stores initialize or replace entries;
+  loads of uninitialized IDs terminate the process.
 - **C strings:** explicit C interop uses the separate
   `noctivue_rt_string_to_cstr` / `noctivue_rt_cstr_free` helpers. The
   allocated buffer is NUL-terminated and must be released with its matching

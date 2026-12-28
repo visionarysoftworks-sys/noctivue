@@ -138,10 +138,12 @@ Output on a 64-bit target:
 - **No pointer arithmetic yet.** Expressions such as `p + 1` and `p - p`
   exist in the type checker but do not offset in the current runtime (`p + 1`
   stays at `p`, and `p - p` is `0`); use list or fixed-array indexing instead.
-- **Pointer-to-integer round trips are not reliable.** Casting a pointer to
-  `UInt` and back produces a pointer that does not compare equal to the
-  original (`back == p` is `false`); compare pointers directly with `==` and
-  `!=`.
+- **Pointer-to-integer round trips are not portable across execution paths.**
+  Native backends lower these unsafe casts as address conversions. The
+  interpreter can reject a cast back when that address is not tracked as a
+  live pointer in the current scope (for example, a pointer passed in from a
+  caller). Compare pointers directly with `==` and `!=`; do not use integer
+  casts as a pointer-identity mechanism.
 - **Raw pointers are only for `unsafe` work.** For application data, prefer
   lists, fixed arrays, structs, and `Option<T>`.
 

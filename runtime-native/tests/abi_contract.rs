@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 const ABI_SOURCE: &str = include_str!("../../compiler/src/backends/cranelift/abi.rs");
+const ABI_DOC: &str = include_str!("../../trial/RUNTIME_ABI.md");
 const RUNTIME_SOURCE: &str = include_str!("../src/lib.rs");
 
 fn clif_type(rust_type: &str) -> &'static str {
@@ -132,6 +133,23 @@ fn every_cranelift_runtime_import_is_exported_with_its_declared_signature() {
         let actual = runtime_signature(symbol);
         assert_eq!(actual.0, expected[0], "parameter signature for `{symbol}`");
         assert_eq!(actual.1, expected[1], "return signature for `{symbol}`");
+        let parameters = expected[0]
+            .iter()
+            .map(|ty| ty.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let returns = match expected[1].as_slice() {
+            [] => "()".to_string(),
+            [ty] => ty.to_ascii_lowercase(),
+            _ => panic!("multiple return values are not documented for `{symbol}`"),
+        };
+        let documented_row = format!("| `{symbol}` | `({parameters}) -> {returns}` |");
+        assert!(
+            ABI_DOC
+                .lines()
+                .any(|line| line.trim().starts_with(&documented_row)),
+            "runtime ABI documentation is missing signature row `{documented_row}`"
+        );
         checked += 1;
     }
     assert!(checked > 0, "no runtime imports were checked");

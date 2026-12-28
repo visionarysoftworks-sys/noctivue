@@ -85,7 +85,7 @@ as if they worked.
 | Inline `for` over a variable iterable | rejected; inline form works for ranges and list literals only | indent the loop body |
 | Statement `match` arm on one line | rejected; inline arms are expressions only | indent the arm as a block |
 | Pointer arithmetic | `p + 1` stays at `p`; `p - p` is `0` | index a list or fixed array |
-| Pointer ↔ integer round trips | casting back does not compare equal to the original pointer | compare pointers directly with `==` and `!=` |
+| Pointer ↔ integer casts | casts are unsafe; interpreter casts back can fail when the address is not a live pointer in the current interpreter scope, while native backends lower address conversions | compare pointers directly with `==` and `!=`; do not rely on cross-backend integer round trips |
 | `null` as a general missing value | `null` is a raw-pointer literal only | `Option<T>` with `??` or `match` |
 | Truthy and falsy values | conditions must be `Bool` | compare explicitly or use `match` |
 | Foreign C calls under `noct run` | interpreter stops: `extern function ... cannot be called by the interpreter` | `noct build`, then run the executable |

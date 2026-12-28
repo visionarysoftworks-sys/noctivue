@@ -73,7 +73,7 @@ For the working syntax, see the [syntax cheat sheet](/docs/reference/syntax).
 | Feature in other languages | Today in Noctivue | Write this instead |
 |---|---|---|
 | Pointer arithmetic | `p + 1` stays at `p`; `p - p` is `0` | index a list or fixed array instead |
-| Reliable pointer ↔ integer round trips | pointer cast to `UInt` and back does not compare equal to the original pointer | compare pointers directly with `==` and `!=` |
+| Reliable pointer ↔ integer round trips | casts are unsafe; the interpreter may reject a cast back when the address is not a live pointer in the current scope, while native backends lower address conversions | compare pointers directly with `==` and `!=`; do not rely on cross-backend integer round trips |
 | Calling C functions from `noct run` | the interpreter stops: `extern function ... cannot be called by the interpreter` | build a native executable with `noct build` and run it |
 | `export extern "C" fn` order | rejected by the parser | write `extern "C" export fn` |
 
