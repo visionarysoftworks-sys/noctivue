@@ -87,6 +87,7 @@ async function main() {
     const heading = page.getByRole("heading", { name: initialHeading, level: 1 });
     const metrics = page.getByRole("region", { name: "Key metrics" });
     const refresh = page.getByRole("button", { name: "Refresh dashboard snapshot" });
+    const archived = page.getByRole("checkbox", { name: "Include archived metrics" });
     const status = page.getByRole("status");
     assert.deepEqual(pageErrors, [], `browser startup should not throw: ${await page.locator("body").innerText()}`);
     assert.ok(
@@ -98,6 +99,10 @@ async function main() {
     assert.equal(await refresh.evaluate((element) => element.tagName), "BUTTON");
     assert.equal(await refresh.getAttribute("role"), null, "native button semantics should be preserved");
     assert.equal(await refresh.getAttribute("aria-label"), "Refresh dashboard snapshot");
+    assert.equal(await archived.evaluate((element) => element.tagName), "INPUT");
+    assert.equal(await archived.evaluate((element) => element.type), "checkbox");
+    assert.equal(await archived.isChecked(), true, "checked widget state should be rendered");
+    assert.equal(await archived.evaluate((element) => element.labels.length), 1);
     assert.deepEqual(await page.locator(".metric-card h2").allTextContents(), [
       "Revenue",
       "Active users",
@@ -117,6 +122,13 @@ async function main() {
     await page.waitForFunction(
       () => document.querySelector("#status").textContent === "Noctivue received control.activated.",
     );
+    await page.keyboard.press("Tab");
+    assert.equal(await archived.evaluate((element) => element === document.activeElement), true);
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => document.querySelector("#status").textContent === "Noctivue received control.changed.",
+    );
+    assert.equal(await archived.isChecked(), false, "Space should toggle the native checkbox state");
     await page.setViewportSize({ width: 375, height: 812 });
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),

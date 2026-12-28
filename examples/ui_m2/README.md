@@ -5,11 +5,13 @@ The Windows entry point is `lib/main.nv`. The browser dashboard is
 and mapped to semantic HTML by `web/host.mjs`. `stdlib/gui/web.nv` provides the
 role-to-element contract (native HTML semantics where available, ARIA roles
 where needed); the host validates element, role, and input-type names before
-creating DOM nodes. The browser example exercises the native button mapping
-and explicit accessible-name forwarding. DOM button clicks are translated
-through the existing `GuiEvent` decoder; the Playwright test verifies an
-Enter-activated button reaches Noctivue as a `ControlActivated` event. Other
-DOM event types are not yet bridged.
+creating DOM nodes. The browser example exercises native button and checkbox
+mappings, explicit accessible names, visible checkbox label association, and
+initial checked-state rendering. DOM button clicks and checkbox changes are
+translated through the existing `GuiEvent` decoder; the Playwright test verifies
+Enter and Space keyboard activation, checkbox toggling, and delivery of
+`ControlActivated` and `ControlChanged` events to Noctivue. Changed control
+values are not yet synchronized back into the Noctivue widget model.
 
 Build the browser module from the repository root:
 
@@ -30,7 +32,7 @@ WASM bundle renders the rebuilt application.
 
 ```powershell
 npm ci --prefix examples/wasm_ui_demo
-cargo test -p noct-cli --test wasm_browser_demo ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh -- --ignored --exact
+cargo test -p noct-cli --test wasm_browser_demo ui_m2_browser_dashboard_renders_accessible_controls_and_supports_keyboard_events -- --ignored --exact
 ```
 
 This is an incremental DOM-target milestone, not yet the complete managed
