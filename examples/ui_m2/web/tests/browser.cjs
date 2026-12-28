@@ -15,10 +15,13 @@ const { chromium } = require(path.resolve(
 async function main() {
   const wasmPath = process.argv[2];
   assert.ok(wasmPath, "provide the compiled UI-M2 browser module");
-  const wasm = fs.readFileSync(path.resolve(wasmPath));
+  let wasm = fs.readFileSync(path.resolve(wasmPath));
   const webRoot = process.argv[3]
     ? path.resolve(process.argv[3])
     : path.resolve(__dirname, "..");
+  const rebuiltWasmPath = process.argv[4];
+  const initialHeading = process.argv[5] || "Noctivue Operations";
+  const rebuiltHeading = process.argv[6] || initialHeading;
   const iconFiles = new Map([
     ["/icons/favicon.ico", ["icons/favicon.ico", "image/vnd.microsoft.icon"]],
     ["/icons/favicon-32x32.png", ["icons/favicon-32x32.png", "image/png"]],
@@ -39,7 +42,10 @@ async function main() {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(fs.readFileSync(path.join(webRoot, "host.mjs")));
     } else if (request.url === "/target/ui-m2-browser.wasm") {
-      response.writeHead(200, { "content-type": "application/wasm" });
+      response.writeHead(200, {
+        "content-type": "application/wasm",
+        "cache-control": "no-store",
+      });
       response.end(wasm);
     } else {
       response.writeHead(404);
@@ -78,7 +84,7 @@ async function main() {
       assert.equal(iconResponse.headers()["content-type"], "image/png");
     }
 
-    const heading = page.getByRole("heading", { name: "Noctivue Operations", level: 1 });
+    const heading = page.getByRole("heading", { name: initialHeading, level: 1 });
     const metrics = page.getByRole("region", { name: "Key metrics" });
     const refresh = page.getByRole("button", { name: "Refresh dashboard snapshot" });
     const status = page.getByRole("status");
@@ -118,6 +124,15 @@ async function main() {
       "dashboard should fit a mobile viewport without horizontal scrolling",
     );
     assert.deepEqual(pageErrors, []);
+
+    if (rebuiltWasmPath) {
+      wasm = fs.readFileSync(path.resolve(rebuiltWasmPath));
+      await page.reload();
+      const rebuiltTitle = page.getByRole("heading", { name: rebuiltHeading, level: 1 });
+      await rebuiltTitle.waitFor();
+      assert.equal(await rebuiltTitle.textContent(), rebuiltHeading);
+      assert.deepEqual(pageErrors, []);
+    }
   } finally {
     if (browser) await browser.close();
     await new Promise((resolve, reject) =>

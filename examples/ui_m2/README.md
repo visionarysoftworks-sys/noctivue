@@ -23,7 +23,10 @@ Open <http://localhost:8000/examples/ui_m2/web/> to run the packaged static
 output. To run directly from the repository, use `python -m http.server 8000`
 and open the same path. The Playwright acceptance test is ignored by default
 because it needs Chromium and the pinned npm dependencies installed for
-`examples/wasm_ui_demo`:
+`examples/wasm_ui_demo`.
+
+The acceptance test also verifies that a browser reload after rebuilding the
+WASM bundle renders the rebuilt application.
 
 ```powershell
 npm ci --prefix examples/wasm_ui_demo

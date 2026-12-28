@@ -79,6 +79,9 @@ fn ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh() {
     std::fs::create_dir_all(&dir).expect("create test directory");
     let wasm = dir.join("ui-m2-browser.wasm");
     let release = dir.join("release");
+    let initial_packaged_wasm = dir.join("initial-packaged.wasm");
+    let rebuilt_source = dir.join("browser-rebuilt.nv");
+    let rebuilt_wasm = dir.join("browser-rebuilt.wasm");
 
     let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
         .arg("build")
@@ -108,15 +111,62 @@ fn ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh() {
         .current_dir(&root)
         .output()
         .expect("package static UI-M2 browser output");
-    let packaged_browser = if package.status.success() {
+    let initial_copy = if package.status.success() {
+        Some(
+            std::fs::copy(
+                release.join("target").join("ui-m2-browser.wasm"),
+                &initial_packaged_wasm,
+            )
+            .expect("preserve initial packaged WASM"),
+        )
+    } else {
+        None
+    };
+    let source_text = std::fs::read_to_string(&source).expect("read UI-M2 browser source");
+    let rebuilt_text = source_text.replace("\"Noctivue Operations\"", "\"Noctivue Rebuilt\"");
+    assert_ne!(
+        source_text, rebuilt_text,
+        "replace the initial dashboard title"
+    );
+    std::fs::write(&rebuilt_source, rebuilt_text).expect("write rebuilt UI-M2 source");
+    let rebuilt_build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("build")
+        .arg(&rebuilt_source)
+        .arg("--backend")
+        .arg("wasm")
+        .arg(format!("--emit-wasm={}", rebuilt_wasm.display()))
+        .current_dir(&root)
+        .output()
+        .expect("run rebuilt UI-M2 browser WASM build");
+    let rebuilt_package = if package.status.success() && rebuilt_build.status.success() {
+        Some(
+            Command::new("node")
+                .arg(&package_script)
+                .arg(&rebuilt_wasm)
+                .arg(&release)
+                .current_dir(&root)
+                .output()
+                .expect("package rebuilt static UI-M2 browser output"),
+        )
+    } else {
+        None
+    };
+    let reload_browser = if rebuilt_package
+        .as_ref()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+    {
         Some(
             Command::new("node")
                 .arg(&browser_test)
-                .arg(release.join("target").join("ui-m2-browser.wasm"))
+                .arg(&initial_packaged_wasm)
                 .arg(release.join("examples").join("ui_m2").join("web"))
+                .arg(release.join("target").join("ui-m2-browser.wasm"))
+                .arg("Noctivue Operations")
+                .arg("Noctivue Rebuilt")
                 .current_dir(&root)
                 .output()
-                .expect("run packaged UI-M2 Playwright browser test"),
+                .expect("verify browser refresh after WASM rebuild"),
         )
     } else {
         None
@@ -134,12 +184,29 @@ fn ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh() {
         String::from_utf8_lossy(&package.stdout),
         String::from_utf8_lossy(&package.stderr)
     );
-    let packaged_browser = packaged_browser.expect("static bundle should be packaged");
+    let initial_copy = initial_copy.expect("initial WASM should be packaged");
     assert!(
-        packaged_browser.status.success(),
-        "static UI-M2 browser output failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&packaged_browser.stdout),
-        String::from_utf8_lossy(&packaged_browser.stderr)
+        initial_copy > 0,
+        "initial packaged WASM should not be empty"
+    );
+    assert!(
+        rebuilt_build.status.success(),
+        "rebuilt UI-M2 browser WASM build failed:\n{}",
+        String::from_utf8_lossy(&rebuilt_build.stderr)
+    );
+    let rebuilt_package = rebuilt_package.expect("rebuilt static bundle should be packaged");
+    assert!(
+        rebuilt_package.status.success(),
+        "rebuilt static UI-M2 packaging failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&rebuilt_package.stdout),
+        String::from_utf8_lossy(&rebuilt_package.stderr)
+    );
+    let reload_browser = reload_browser.expect("rebuilt browser page should be tested");
+    assert!(
+        reload_browser.status.success(),
+        "browser did not refresh after WASM rebuild:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&reload_browser.stdout),
+        String::from_utf8_lossy(&reload_browser.stderr)
     );
     cleanup.expect("remove test directory");
 }
