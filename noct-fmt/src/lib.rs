@@ -316,6 +316,16 @@ impl<'a> Cx<'a> {
         }
     }
 
+    fn indent_level_at(&self, off: usize) -> usize {
+        let line = self.line_of(off).saturating_sub(1);
+        let start = self.line_starts.get(line).copied().unwrap_or(0);
+        self.source[start..off.min(self.source.len())]
+            .chars()
+            .take_while(|ch| *ch == ' ')
+            .count()
+            / INDENT.len()
+    }
+
     fn take_moddocs(&mut self) -> Vec<String> {
         let mut out = Vec::new();
         for (i, c) in self.comments.iter().enumerate() {
@@ -517,7 +527,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
         .collect();
     let mut body = match item {
         Item::BareDecl(b) => {
-            let mut head = format!("{}{}", b.name, print_params_opt(&b.params));
+            let mut head = format!("{}{}", b.name, print_params_opt(&b.params, cx));
             if let Some(t) = &b.return_ty {
                 head.push_str(&format!(" -> {}", print_type(t)));
             }
@@ -527,10 +537,18 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v
         }
         Item::Function(f) => {
-            let text = cx.source.get(f.span.start..).unwrap_or("");
-            let role = text.trim_start().split_whitespace().next();
-            if role == Some("derive") || role == Some("shift") {
-                print_redesign_function_decl(f, level, cx, suffix, role.unwrap())
+            if f.extern_abi.is_none() && !f.is_c_abi_export {
+                match f.effect {
+                    FunctionEffect::Pure => {
+                        print_redesign_function_decl(f, level, cx, suffix, "derive")
+                    }
+                    FunctionEffect::Effectful => {
+                        print_redesign_function_decl(f, level, cx, suffix, "shift")
+                    }
+                    FunctionEffect::Unspecified => {
+                        print_function_decl(f, level, cx, true, "")
+                    }
+                }
             } else {
                 print_function_decl(f, level, cx, true, "")
             }
@@ -600,7 +618,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                 for l in cx.leading_for(m.span.start) {
                     v.push(indent_lines(&l, level + 1));
                 }
-                let mut line = indent_lines(&print_sig(m), level + 1);
+                let mut line = indent_lines(&print_sig(m, cx), level + 1);
                 line.push_str(&suffix);
                 v.push(line);
             }
@@ -627,7 +645,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                 "const {}: {} = {}",
                 c.name,
                 print_type(&c.ty),
-                print_expr(&c.value)
+                print_expr(&c.value, cx)
             ),
             level,
         )],
@@ -637,7 +655,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                 if s.mutable { "mut " } else { "" },
                 s.name,
                 print_type(&s.ty),
-                print_expr(&s.value)
+                print_expr(&s.value, cx)
             ),
             level,
         )],
@@ -722,13 +740,13 @@ fn print_generics(params: &[GenericParam]) -> String {
     format!("<{}>", parts.join(", "))
 }
 
-fn print_params(params: &[Param]) -> String {
+fn print_params(params: &[Param], cx: &mut Cx) -> String {
     params
         .iter()
         .map(|p| {
             let mut s = format!("{}: {}", p.name, print_type(&p.ty));
             if let Some(d) = &p.default {
-                s.push_str(&format!(" = {}", print_expr(d)));
+                s.push_str(&format!(" = {}", print_expr(d, cx)));
             }
             s
         })
@@ -736,15 +754,15 @@ fn print_params(params: &[Param]) -> String {
         .join(", ")
 }
 
-fn print_params_opt(params: &Option<Vec<Param>>) -> String {
+fn print_params_opt(params: &Option<Vec<Param>>, cx: &mut Cx) -> String {
     match params {
         None => String::new(),
-        Some(ps) => format!("({})", print_params(ps)),
+        Some(ps) => format!("({})", print_params(ps, cx)),
     }
 }
 
-fn print_sig(sig: &FunctionSig) -> String {
-    let mut s = format!("fn {}({})", sig.name, print_params(&sig.params));
+fn print_sig(sig: &FunctionSig, cx: &mut Cx) -> String {
+    let mut s = format!("fn {}({})", sig.name, print_params(&sig.params, cx));
     if let Some(t) = &sig.return_ty {
         s.push_str(&format!(" -> {}", print_type(t)));
     }
@@ -757,7 +775,15 @@ fn print_variant(v: &EnumVariant) -> String {
         // binding (the L-001 trap), never a variant test.
         format!("{}()", v.name)
     } else {
-        let parts: Vec<String> = v.fields.iter().map(print_type).collect();
+        let parts: Vec<String> = v
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| match v.field_names.get(index).and_then(Option::as_deref) {
+                Some(name) => format!("{name}: {}", print_type(ty)),
+                None => print_type(ty),
+            })
+            .collect();
         format!("{}({})", v.name, parts.join(", "))
     }
 }
@@ -782,14 +808,14 @@ fn print_redesign_function_decl(
         "{role} {}{}({})",
         f.name,
         print_generics(&f.generic_params),
-        print_params(&f.params)
+        print_params(&f.params, cx)
     );
     if let Some(t) = &f.return_ty {
         head.push_str(&format!(" -> {}", print_type(t)));
     }
     match &f.body {
         FunctionBody::Expr(e) => {
-            let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e)), level)];
+            let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e, cx)), level)];
             append_suffix(&mut v, suffix);
             v
         }
@@ -821,7 +847,7 @@ fn print_function_decl(
     let parens = if !with_fn && !expr_body && f.params.is_empty() {
         String::new()
     } else {
-        format!("({})", print_params(&f.params))
+        format!("({})", print_params(&f.params, cx))
     };
     let mut head = format!(
         "{abi_prefix}{kw}{}{}{parens}",
@@ -840,7 +866,7 @@ fn print_function_decl(
         // Single-expression bodies stay inline (`f(x): x`) — block vs
         // inline is a real AST distinction, not a density choice.
         FunctionBody::Expr(e) => {
-            let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e)), level)];
+            let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e, cx)), level)];
             append_suffix(&mut v, suffix);
             v
         }
@@ -861,7 +887,7 @@ fn print_function_decl(
 /// haunts bare functions does not apply. No return type, no generics,
 /// always a block body.
 fn print_task_decl(t: &TaskDecl, level: usize, cx: &mut Cx) -> Vec<String> {
-    let head = format!("task {}({})", t.name, print_params(&t.params));
+    let head = format!("task {}({})", t.name, print_params(&t.params, cx));
     let mut v = vec![indent_lines(&format!("{head}:"), level)];
     v.extend(print_block(&t.body, level + 1, cx));
     v
@@ -952,8 +978,8 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
                     "{pad}let {}{}",
                     l.name,
                     l.ty.as_ref()
-                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&l.value)))
-                        .unwrap_or_else(|| format!(": {}", print_expr(&l.value)))
+                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&l.value, cx)))
+                        .unwrap_or_else(|| format!(": {}", print_expr(&l.value, cx)))
                 ));
             } else {
                 lines.push(format!(
@@ -962,7 +988,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
                     l.ty.as_ref()
                         .map(|t| format!(": {}", print_type(t)))
                         .unwrap_or_default(),
-                    print_expr(&l.value)
+                    print_expr(&l.value, cx)
                 ));
             }
         }
@@ -976,8 +1002,8 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
                     "{pad}var {}{}",
                     v.name,
                     v.ty.as_ref()
-                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&v.value)))
-                        .unwrap_or_else(|| format!(": {}", print_expr(&v.value)))
+                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&v.value, cx)))
+                        .unwrap_or_else(|| format!(": {}", print_expr(&v.value, cx)))
                 ));
             } else {
                 lines.push(format!(
@@ -986,13 +1012,15 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
                     v.ty.as_ref()
                         .map(|t| format!(": {}", print_type(t)))
                         .unwrap_or_default(),
-                    print_expr(&v.value)
+                    print_expr(&v.value, cx)
                 ));
             }
         }
         // The parser discards `state` annotations (StateStmt has no
         // field for them) — printed without, AST-equal by construction.
-        Stmt::State(s) => lines.push(format!("{pad}state {} = {}", s.name, print_expr(&s.value))),
+        Stmt::State(s) => {
+            lines.push(format!("{pad}state {} = {}", s.name, print_expr(&s.value, cx)))
+        }
         Stmt::Assign(a) => {
             let text = cx.source.get(a.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
             let op = if matches!(a.op, AssignOp::Eq) && text.contains(':') {
@@ -1002,9 +1030,9 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             };
             lines.push(format!(
                 "{pad}{} {} {}",
-                print_expr(&a.target),
+                print_expr(&a.target, cx),
                 op,
-                print_expr(&a.value)
+                print_expr(&a.value, cx)
             ));
         }
         Stmt::Expr(e) => {
@@ -1015,21 +1043,21 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             lines.extend(expr_lines);
         }
         Stmt::Return(r) => lines.push(match &r.value {
-            Some(v) => format!("{pad}return {}", print_expr(v)),
+            Some(v) => format!("{pad}return {}", print_expr(v, cx)),
             None => format!("{pad}return"),
         }),
         Stmt::Break(b) => lines.push(match &b.value {
-            Some(v) => format!("{pad}break {}", print_expr(v)),
+            Some(v) => format!("{pad}break {}", print_expr(v, cx)),
             None => format!("{pad}break"),
         }),
         Stmt::Continue(_) => lines.push(format!("{pad}continue")),
-        Stmt::Defer(d) => lines.push(format!("{pad}defer {}", print_expr(&d.value))),
+        Stmt::Defer(d) => lines.push(format!("{pad}defer {}", print_expr(&d.value, cx))),
         Stmt::If(i) => {
             joinable = false;
-            lines.push(format!("{pad}if {}:", print_expr(&i.condition)));
+            lines.push(format!("{pad}if {}:", print_expr(&i.condition, cx)));
             lines.extend(print_block(&i.then_block, level + 1, cx));
             for (cond, blk) in &i.else_if_clauses {
-                lines.push(format!("{pad}else if {}:", print_expr(cond)));
+                lines.push(format!("{pad}else if {}:", print_expr(cond, cx)));
                 lines.extend(print_block(blk, level + 1, cx));
             }
             if let Some(b) = &i.else_block {
@@ -1039,7 +1067,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         }
         Stmt::While(w) => {
             joinable = false;
-            lines.push(format!("{pad}while {}:", print_expr(&w.condition)));
+            lines.push(format!("{pad}while {}:", print_expr(&w.condition, cx)));
             lines.extend(print_block(&w.body, level + 1, cx));
         }
         Stmt::Loop(l) => {
@@ -1052,7 +1080,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             lines.push(format!(
                 "{pad}for {} in {}:",
                 f.binding,
-                print_expr(&f.iterable)
+                print_expr(&f.iterable, cx)
             ));
             lines.extend(print_block(&f.body, level + 1, cx));
         }
@@ -1060,7 +1088,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             joinable = false;
             let text = cx.source.get(m.span.start..).unwrap_or("");
             let kw = if text.trim_start().starts_with("route ") { "route" } else { "match" };
-            lines.push(format!("{pad}{kw} {}:", print_expr(&m.scrutinee)));
+            lines.push(format!("{pad}{kw} {}:", print_expr(&m.scrutinee, cx)));
             let arm_starts: Vec<usize> = m.arms.iter().map(|a| a.span.start).collect();
             let arm_suffixes = cx.trailing_suffixes(&arm_starts);
             for (arm, suffix) in m.arms.iter().zip(arm_suffixes) {
@@ -1100,7 +1128,9 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             }
         }
         Stmt::BareField(f) => lines.push(format!("{pad}{}: {}", f.name, print_type(&f.ty))),
-        Stmt::Decl(d) => lines.push(format!("{pad}{}: {}", d.name, print_expr(&d.value))),
+        Stmt::Decl(d) => {
+            lines.push(format!("{pad}{}: {}", d.name, print_expr(&d.value, cx)))
+        }
     }
     // Same-line trailing comment (precomputed across siblings so
     // `;`-shared lines attach to their last starter): lands on the
@@ -1155,6 +1185,7 @@ fn expr_span(e: &Expr) -> compiler::diagnostics::Span {
         Expr::ListLit(l) => l.span.clone(),
         Expr::Tuple(_, span) => span.clone(),
         Expr::Closure(c) => c.span.clone(),
+        Expr::Route(route) => route.span.clone(),
         Expr::Spread(s) => s.span.clone(),
     }
 }
@@ -1181,9 +1212,13 @@ fn assign_op(op: AssignOp) -> &'static str {
 /// on the head line (the only placement stable across reparses).
 fn print_arm(arm: &MatchArm, level: usize, cx: &mut Cx, suffix: &str) -> Vec<String> {
     let pad = INDENT.repeat(level);
-    let mut head = print_pattern(&arm.pattern);
+    let mut head = if arm.is_otherwise {
+        "otherwise".to_string()
+    } else {
+        print_pattern(&arm.pattern)
+    };
     if let Some(g) = &arm.guard {
-        head.push_str(&format!(" if {}", print_expr(g)));
+        head.push_str(&format!(" if {}", print_expr(g, cx)));
     }
     let mut lines: Vec<String> = cx
         .leading_for(arm.span.start)
@@ -1191,7 +1226,7 @@ fn print_arm(arm: &MatchArm, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Str
         .map(|l| indent_lines(&l, level))
         .collect();
     match &arm.body {
-        MatchBody::Expr(e) => lines.push(format!("{pad}{head}: {}", print_expr(e))),
+        MatchBody::Expr(e) => lines.push(format!("{pad}{head}: {}", print_expr(e, cx))),
         MatchBody::Block(b) => {
             lines.push(format!("{pad}{head}:"));
             lines.extend(print_block(b, level + 1, cx));
@@ -1216,6 +1251,13 @@ fn print_pattern(p: &Pattern) -> String {
                 format!("{name}({})", parts.join(", "))
             }
         }
+        Pattern::NamedVariant(name, fields, _) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(label, pattern)| format!("{label}: {}", print_pattern(pattern)))
+                .collect();
+            format!("{name}({})", parts.join(", "))
+        }
     }
 }
 
@@ -1227,7 +1269,7 @@ fn print_expr_stmt(e: &Expr, level: usize, cx: &mut Cx) -> Vec<String> {
     let pad = INDENT.repeat(level);
     match e {
         Expr::Call(c) if c.trailing_block.is_some() => {
-            let mut v = vec![format!("{pad}{}:", print_call_head(c, level))];
+            let mut v = vec![format!("{pad}{}:", print_call_head(c, level, cx))];
             v.extend(print_block(
                 c.trailing_block.as_ref().unwrap(),
                 level + 1,
@@ -1235,7 +1277,7 @@ fn print_expr_stmt(e: &Expr, level: usize, cx: &mut Cx) -> Vec<String> {
             ));
             v
         }
-        _ => vec![format!("{pad}{}", print_expr(e))],
+        _ => vec![format!("{pad}{}", print_expr(e, cx))],
     }
 }
 
@@ -1309,7 +1351,7 @@ fn is_atom(e: &Expr) -> bool {
 /// unary/`try` bind tightest and never need them as children.
 /// Trailing-block calls cannot occur here per the grammar — meeting
 /// one panics loud via `print_expr`, never prints garbage.
-fn print_bin_child(e: &Expr, parent_prec: u8, is_right: bool) -> String {
+fn print_bin_child(e: &Expr, parent_prec: u8, is_right: bool, cx: &mut Cx) -> String {
     let need = match e {
         Expr::BinOp(inner) => {
             let p = bin_prec(&inner.op);
@@ -1321,9 +1363,9 @@ fn print_bin_child(e: &Expr, parent_prec: u8, is_right: bool) -> String {
         _ => true,
     };
     if need {
-        format!("({})", print_expr(e))
+        format!("({})", print_expr(e, cx))
     } else {
-        print_expr(e)
+        print_expr(e, cx)
     }
 }
 
@@ -1332,15 +1374,15 @@ fn print_bin_child(e: &Expr, parent_prec: u8, is_right: bool) -> String {
 /// bare, as does a nested `try` (postfix binds tightest, so
 /// `await x?` needs no parens); everything else — including nested
 /// unary (`-(-x)`, never `- -x`) — parenthesizes.
-fn print_operand(e: &Expr) -> String {
+fn print_operand(e: &Expr, cx: &mut Cx) -> String {
     match e {
-        _ if is_atom(e) => print_expr(e),
-        Expr::Try(_) => print_expr(e),
-        _ => format!("({})", print_expr(e)),
+        _ if is_atom(e) => print_expr(e, cx),
+        Expr::Try(_) => print_expr(e, cx),
+        _ => format!("({})", print_expr(e, cx)),
     }
 }
 
-fn print_expr(e: &Expr) -> String {
+fn print_expr(e: &Expr, cx: &mut Cx) -> String {
     match e {
         Expr::Literal(lit, _) => print_literal(lit),
         Expr::Ident(name, _) => name.clone(),
@@ -1352,29 +1394,29 @@ fn print_expr(e: &Expr) -> String {
             if c.trailing_block.is_some() {
                 panic!("v2 cannot place a trailing-block call in value position");
             }
-            print_call_head(c, 0)
+            print_call_head(c, 0, cx)
         }
         Expr::Member(m) => {
             let base = if is_atom(&m.object) {
-                print_expr(&m.object)
+                print_expr(&m.object, cx)
             } else {
-                print_operand(&m.object)
+                print_operand(&m.object, cx)
             };
             format!("{base}.{}", m.field)
         }
         Expr::Index(i) => {
             let base = if is_atom(&i.object) {
-                print_expr(&i.object)
+                print_expr(&i.object, cx)
             } else {
-                print_operand(&i.object)
+                print_operand(&i.object, cx)
             };
-            format!("{base}[{}]", print_expr(&i.index))
+            format!("{base}[{}]", print_expr(&i.index, cx))
         }
         Expr::BinOp(b) => {
             let op = bin_op_str(&b.op);
             let prec = bin_prec(&b.op);
-            let left = print_bin_child(&b.left, prec, false);
-            let right = print_bin_child(&b.right, prec, true);
+            let left = print_bin_child(&b.left, prec, false, cx);
+            let right = print_bin_child(&b.right, prec, true, cx);
             format!("{left} {op} {right}")
         }
         Expr::UnaryOp(u) => {
@@ -1387,17 +1429,21 @@ fn print_expr(e: &Expr) -> String {
                 UnaryOp::AddressOfMut => "&mut ",
                 UnaryOp::Deref => "*",
             };
-            format!("{op}{}", print_operand(&u.operand))
+            format!("{op}{}", print_operand(&u.operand, cx))
         }
         Expr::Cast(c) => format!(
             "{} as {}",
-            print_operand(&c.expression),
+            print_operand(&c.expression, cx),
             print_type(&c.target)
         ),
-        Expr::Try(t) => format!("{}?", print_operand(&t.expr)),
+        Expr::Try(t) => format!("{}?", print_operand(&t.expr, cx)),
         Expr::Range(r) => {
             let op = if r.inclusive { "..=" } else { ".." };
-            format!("{}{op}{}", print_operand(&r.start), print_operand(&r.end))
+            format!(
+                "{}{op}{}",
+                print_operand(&r.start, cx),
+                print_operand(&r.end, cx)
+            )
         }
         Expr::StringInterp(s) => {
             let mut out = String::from("\"");
@@ -1406,7 +1452,7 @@ fn print_expr(e: &Expr) -> String {
                     InterpPart::Literal(text) => out.push_str(&escape_string(text)),
                     InterpPart::Expr(e) => {
                         out.push('{');
-                        out.push_str(&print_expr(e));
+                        out.push_str(&print_expr(e, cx));
                         out.push('}');
                     }
                 }
@@ -1414,21 +1460,33 @@ fn print_expr(e: &Expr) -> String {
             out.push('"');
             out
         }
-        Expr::StructLit(s) => print_struct_lit(s),
+        Expr::StructLit(s) => print_struct_lit(s, cx),
+        Expr::Route(route) => print_route_expr(route, cx),
         Expr::ListLit(l) => {
-            let elems: Vec<String> = l.elements.iter().map(print_expr).collect();
+            let elems: Vec<String> = l.elements.iter().map(|element| print_expr(element, cx)).collect();
             print_broken("[", "]", &elems, ",")
         }
         Expr::Tuple(elements, _) => {
-            let elems: Vec<String> = elements.iter().map(print_expr).collect();
+            let elems: Vec<String> = elements.iter().map(|element| print_expr(element, cx)).collect();
             format!("({},)", elems.join(", "))
         }
         Expr::Closure(c) => {
             let params = c.params.join(", ");
-            format!("|{params}| {}", print_expr(&c.body))
+            format!("|{params}| {}", print_expr(&c.body, cx))
         }
-        Expr::Spread(s) => format!("...{}", print_expr(&s.expr)),
+        Expr::Spread(s) => format!("...{}", print_expr(&s.expr, cx)),
     }
+}
+
+fn print_route_expr(route: &RouteExpr, cx: &mut Cx) -> String {
+    let scrutinee = print_expr(&route.scrutinee, cx);
+    let level = cx.indent_level_at(route.span.start);
+    let mut rows = Vec::new();
+    for arm in &route.arms {
+        rows.extend(print_arm(arm, level + 1, cx, ""));
+    }
+    let pad = INDENT.repeat(level);
+    format!("route {scrutinee}: {{\n{}\n{pad}}}", rows.join("\n"))
 }
 
 // ── Calls, struct literals, breaking ──────────────────────────────────────────
@@ -1437,18 +1495,18 @@ fn print_expr(e: &Expr) -> String {
 /// the cap (SYNTAX §7 works both directions); `level` feeds only the
 /// width estimate (nested calls approximate — deterministic, so the
 /// idempotency gate still holds exactly).
-fn print_call_head(c: &CallExpr, level: usize) -> String {
+fn print_call_head(c: &CallExpr, level: usize, cx: &mut Cx) -> String {
     let callee = if is_atom(&c.callee) {
-        print_expr(&c.callee)
+        print_expr(&c.callee, cx)
     } else {
-        print_operand(&c.callee)
+        print_operand(&c.callee, cx)
     };
     let args: Vec<String> = c
         .args
         .iter()
         .map(|a| match &a.label {
-            Some(l) => format!("{l}: {}", print_expr(&a.value)),
-            None => print_expr(&a.value),
+            Some(l) => format!("{l}: {}", print_expr(&a.value, cx)),
+            None => print_expr(&a.value, cx),
         })
         .collect();
     let one_line = format!("{callee}({})", args.join(", "));
@@ -1469,7 +1527,7 @@ fn print_call_head(c: &CallExpr, level: usize) -> String {
     out
 }
 
-fn print_struct_lit(s: &StructLitExpr) -> String {
+fn print_struct_lit(s: &StructLitExpr, cx: &mut Cx) -> String {
     if s.fields.is_empty() {
         return format!("{} {{}}", s.name);
     }
@@ -1477,8 +1535,8 @@ fn print_struct_lit(s: &StructLitExpr) -> String {
         .fields
         .iter()
         .map(|f| match f {
-            StructField::Named(name, v) => format!("{name}: {}", print_expr(v)),
-            StructField::Spread(e) => format!("...{}", print_expr(e)),
+            StructField::Named(name, v) => format!("{name}: {}", print_expr(v, cx)),
+            StructField::Spread(e) => format!("...{}", print_expr(e, cx)),
         })
         .collect();
     let one_line = format!("{} {{ {} }}", s.name, fields.join(", "));
@@ -1662,6 +1720,7 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
                             .iter()
                             .zip(&w.fields)
                             .all(|(s, t)| ast_eq_type(s, t))
+                        && v.field_names == w.field_names
                 })
         }
         (Item::Trait(x), Item::Trait(y)) => {
@@ -1700,6 +1759,7 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
 
 fn ast_eq_function(a: &FunctionDecl, b: &FunctionDecl) -> bool {
     a.name == b.name
+        && a.effect == b.effect
         && ast_eq_generics(&a.generic_params, &b.generic_params)
         && ast_eq_params(&a.params, &b.params)
         && ast_eq_type_opt(&a.return_ty, &b.return_ty)
@@ -1800,19 +1860,10 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
         (Stmt::Match(x), Stmt::Match(y)) => {
             ast_eq_expr(&x.scrutinee, &y.scrutinee)
                 && x.arms.len() == y.arms.len()
-                && x.arms.iter().zip(&y.arms).all(|(p, q)| {
-                    ast_eq_pattern(&p.pattern, &q.pattern)
-                        && match (&p.guard, &q.guard) {
-                            (None, None) => true,
-                            (Some(u), Some(v)) => ast_eq_expr(u, v),
-                            _ => false,
-                        }
-                        && match (&p.body, &q.body) {
-                            (MatchBody::Block(u), MatchBody::Block(v)) => ast_eq_block(u, v),
-                            (MatchBody::Expr(u), MatchBody::Expr(v)) => ast_eq_expr(u, v),
-                            _ => false,
-                        }
-                })
+                && x.arms
+                    .iter()
+                    .zip(&y.arms)
+                    .all(|(p, q)| ast_eq_match_arm(p, q))
         }
         (Stmt::Unsafe(x), Stmt::Unsafe(y)) => ast_eq_block(x, y),
         (Stmt::Function(x), Stmt::Function(y)) => ast_eq_function(x, y),
@@ -1838,8 +1889,31 @@ fn ast_eq_pattern(a: &Pattern, b: &Pattern) -> bool {
         (Pattern::Variant(x, xs, _), Pattern::Variant(y, ys, _)) => {
             x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(p, q)| ast_eq_pattern(p, q))
         }
+        (Pattern::NamedVariant(x, xs, _), Pattern::NamedVariant(y, ys, _)) => {
+            x == y
+                && xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys)
+                    .all(|((xn, xp), (yn, yp))| xn == yn && ast_eq_pattern(xp, yp))
+        }
         _ => false,
     }
+}
+
+fn ast_eq_match_arm(a: &MatchArm, b: &MatchArm) -> bool {
+    a.is_otherwise == b.is_otherwise
+        && ast_eq_pattern(&a.pattern, &b.pattern)
+        && match (&a.guard, &b.guard) {
+            (None, None) => true,
+            (Some(x), Some(y)) => ast_eq_expr(x, y),
+            _ => false,
+        }
+        && match (&a.body, &b.body) {
+            (MatchBody::Block(x), MatchBody::Block(y)) => ast_eq_block(x, y),
+            (MatchBody::Expr(x), MatchBody::Expr(y)) => ast_eq_expr(x, y),
+            _ => false,
+        }
 }
 
 fn ast_eq_literal(a: &Literal, b: &Literal) -> bool {
@@ -1956,6 +2030,14 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
         (Expr::Closure(x), Expr::Closure(y)) => {
             x.params == y.params && ast_eq_expr(&x.body, &y.body)
         }
+        (Expr::Route(x), Expr::Route(y)) => {
+            ast_eq_expr(&x.scrutinee, &y.scrutinee)
+                && x.arms.len() == y.arms.len()
+                && x.arms
+                    .iter()
+                    .zip(&y.arms)
+                    .all(|(p, q)| ast_eq_match_arm(p, q))
+        }
         (Expr::Spread(x), Expr::Spread(y)) => ast_eq_expr(&x.expr, &y.expr),
         _ => false,
     }
@@ -1972,6 +2054,26 @@ mod tests {
         assert!(out.contains("archetype Point:"), "{out}");
         assert!(out.contains("derive twice(value: Int) -> Int:"), "{out}");
         assert!(out.contains("route value:"), "{out}");
+    }
+
+    #[test]
+    fn redesign_named_state_payloads_round_trip() {
+        let source = r#"state Region:
+    Empty
+    Point(x: Int, label: String)
+
+derive make_point() -> Region:
+    Region.Point(label: "home", x: 7)
+
+derive point_x(region: Region) -> Int:
+    route region:
+        Region.Empty: 0
+        Region.Point(label: _, x: value): value
+"#;
+        let out = format_v2(source).expect("format named state payloads");
+        assert!(out.contains("Point(x: Int, label: String)"), "{out}");
+        assert!(out.contains("Region.Point(label: \"home\", x: 7)"), "{out}");
+        assert!(out.contains("Region.Point(label: _, x: value)"), "{out}");
     }
 
     /// Gates hold on a representative snippet (the CLI suite covers

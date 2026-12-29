@@ -5360,6 +5360,80 @@ mod tests {
     }
 
     #[test]
+    fn route_expression_selects_and_returns_the_matching_value() {
+        run_ok(
+            r#"
+derive choose(flag: Bool) -> Int:
+    route flag:
+        true: 7
+        false: 4
+
+fn main():
+    if choose(true) != 7:
+        panic("route returned the wrong arm")
+"#,
+        );
+    }
+
+    #[test]
+    fn named_state_payloads_reorder_construction_and_route_patterns() {
+        run_ok(
+            r#"
+state Region:
+    Empty
+    Point(x: Int, label: String)
+
+derive make_point() -> Region:
+    Region.Point(label: "home", x: 7)
+
+derive point_x(region: Region) -> Int:
+    route region:
+        Region.Empty: 0
+        Region.Point(label: _, x: value): value
+
+fn main():
+    if point_x(make_point()) != 7:
+        panic("named payload order was not preserved")
+"#,
+        );
+    }
+
+    #[test]
+    fn qualified_state_variants_remain_distinct_across_types() {
+        run_ok(
+            r#"
+state First:
+    Only
+
+state Second:
+    Other
+    Only
+
+derive first_value() -> First:
+    First.Only
+
+derive second_value() -> Second:
+    Second.Only
+
+derive is_first(value: First) -> Bool:
+    route value:
+        First.Only: true
+
+derive is_second(value: Second) -> Bool:
+    route value:
+        Second.Other: false
+        Second.Only: true
+
+fn main():
+    if !is_first(first_value()):
+        panic("First.Only did not match")
+    if !is_second(second_value()):
+        panic("Second.Only did not match")
+"#,
+        );
+    }
+
+    #[test]
     fn interp_compound_assignments_preserve_arithmetic_and_lvalues() {
         run_ok(
             "struct Counter:\n    value: Int\n\nfn main():\n    var count = 20\n    count += 5\n    count -= 3\n    count *= 2\n    count /= 4\n    count %= 7\n    var counter = Counter { value: 3 }\n    counter.value += 4\n    var items = [10, 20]\n    items[1] -= 5\n    var greeting = \"Noct\"\n    greeting += \"ivue\"\n    if count != 4:\n        panic(\"wrong compound arithmetic\")\n    if counter.value != 7:\n        panic(\"wrong compound field assignment\")\n    if items[1] != 15:\n        panic(\"wrong compound index assignment\")\n    if greeting != \"Noctivue\":\n        panic(\"wrong compound string assignment\")\n",

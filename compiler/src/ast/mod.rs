@@ -137,6 +137,7 @@ pub struct BareDecl {
 #[derive(Debug, Clone)]
 pub struct FunctionDecl {
     pub name: String,
+    pub effect: FunctionEffect,
     pub generic_params: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub return_ty: Option<TypeExpr>,
@@ -152,6 +153,16 @@ pub struct FunctionDecl {
     /// True if this function was declared with `managed` prefix
     /// (UI-S0: managed mode / ARC runtime)
     pub is_managed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FunctionEffect {
+    /// Compatibility form used by declarations outside the redesigned syntax.
+    Unspecified,
+    /// `derive`: a computation that must not perform observable effects.
+    Pure,
+    /// `shift`: a computation that may perform observable effects.
+    Effectful,
 }
 
 /// A concurrent task declaration (`task name(params): block`).
@@ -209,6 +220,9 @@ pub struct EnumDecl {
 pub struct EnumVariant {
     pub name: String,
     pub fields: Vec<TypeExpr>,
+    /// Optional source labels, aligned with `fields`; `None` denotes a legacy
+    /// positional payload field.
+    pub field_names: Vec<Option<String>>,
     pub span: Span,
 }
 
@@ -435,6 +449,16 @@ pub struct MatchArm {
     pub pattern: Pattern,
     pub guard: Option<Expr>,
     pub body: MatchBody,
+    /// True only for the contextual `otherwise` route row.
+    pub is_otherwise: bool,
+    pub span: Span,
+}
+
+/// Value-producing ordered decision: `route value: ...`.
+#[derive(Debug, Clone)]
+pub struct RouteExpr {
+    pub scrutinee: Expr,
+    pub arms: Vec<MatchArm>,
     pub span: Span,
 }
 
@@ -452,6 +476,7 @@ pub enum Pattern {
     Ident(String, Span),
     Literal(Literal, Span),
     Variant(String, Vec<Pattern>, Span),
+    NamedVariant(String, Vec<(String, Pattern)>, Span),
 }
 
 // ── Expressions ──────────────────────────────────────────────────────────────
@@ -478,6 +503,8 @@ pub enum Expr {
     Tuple(Vec<Expr>, Span),
     /// Closure: `|params| body`
     Closure(ClosureExpr),
+    /// Exhaustive, ordered value-producing route.
+    Route(Box<RouteExpr>),
     /// Spread expression: `...expr`
     Spread(SpreadExpr),
 }
@@ -499,6 +526,7 @@ impl Expr {
             Expr::ListLit(e) => e.span.clone(),
             Expr::Tuple(_, s) => s.clone(),
             Expr::Closure(e) => e.span.clone(),
+            Expr::Route(e) => e.span.clone(),
             Expr::Spread(e) => e.span.clone(),
         }
     }

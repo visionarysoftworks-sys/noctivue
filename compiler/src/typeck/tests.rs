@@ -456,6 +456,87 @@ fn typeck_rejects_misspelled_enum_variant_patterns() {
 }
 
 #[test]
+fn typeck_route_is_exhaustive_and_produces_a_typed_value() {
+    let source = r#"
+state Region:
+    Empty
+    Disk(radius: Int)
+
+derive measure(region: Region) -> Int:
+    route region:
+        Region.Empty: 0
+        Region.Disk(_): 1
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "unexpected route errors: {:?}",
+        sink.diagnostics()
+    );
+    let measure = module
+        .functions
+        .iter()
+        .find(|function| function.name == "measure")
+        .expect("measure function");
+    assert_eq!(measure.return_ty, Ty::Int);
+    assert!(measure.body.iter().any(|statement| {
+        matches!(
+            &statement.kind,
+            hir::items::TypedStmtKind::Expr(expression)
+                if matches!(expression.kind, hir::items::TypedExprKind::MatchExpr { .. })
+        )
+    }));
+}
+
+#[test]
+fn typeck_route_reports_missing_alternatives_and_nonfinal_otherwise() {
+    let source = r#"
+state Region:
+    Empty
+    Disk(radius: Int)
+
+derive incomplete(region: Region) -> Int:
+    route region:
+        Region.Empty: 0
+
+derive misplaced(region: Region) -> Int:
+    route region:
+        otherwise: 0
+        Region.Empty: 1
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+
+    let route_errors = sink
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0210"))
+        .collect::<Vec<_>>();
+    assert!(
+        route_errors
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("not exhaustive")),
+        "expected missing alternative error: {:?}",
+        route_errors
+    );
+    assert!(
+        route_errors
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("final route row")),
+        "expected final otherwise error: {:?}",
+        route_errors
+    );
+}
+
+#[test]
 fn typeck_enums_area_function_return_type() {
     let (module, sink) = typecheck_fixture("tests/fixtures/enums_match/basic.nv");
     assert!(
@@ -1170,4 +1251,166 @@ fn main():
     let nir = crate::nir::lower(module);
     assert!(nir.functions.len() >= 2);
     assert!(nir.functions.iter().any(|f| f.name.starts_with("__closure_")));
+}
+
+#[test]
+fn redesign_derive_rejects_shift_calls_and_allows_derive_calls() {
+    let src = r#"
+derive increment(value: Int) -> Int:
+    value + 1
+
+shift load_value() -> Int:
+    2
+
+derive valid() -> Int:
+    increment(1)
+
+derive invalid() -> Int:
+    load_value()
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0208")
+                && diagnostic.message.contains("load_value")),
+        "calling a shift from derive must be rejected: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        !sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0208")
+                && diagnostic.message.contains("increment")
+        }),
+        "calling a derive from derive should remain valid: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn redesign_derive_rejects_mutable_static_access() {
+    let src = r#"
+static mut hits: Int = 0
+
+derive read_hits() -> Int:
+    hits
+
+shift update_hits():
+    hits = hits + 1
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0208")
+                && diagnostic.message.contains("read mutable shared static")
+        }),
+        "reading mutable shared state in derive must be rejected: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        !sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0208")
+                && diagnostic.message.contains("mutate shared static")
+        }),
+        "shift may mutate shared state: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn redesign_state_payloads_resolve_named_constructor_and_route_fields() {
+    let src = r#"
+state Region:
+    Empty
+    Point(x: Int, label: String)
+
+derive make_point() -> Region:
+    Region.Point(label: "home", x: 7)
+
+derive point_x(region: Region) -> Int:
+    route region:
+        Region.Empty: 0
+        Region.Point(label: _, x: value): value
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "named payloads should resolve by label: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn redesign_state_payloads_reject_unknown_named_fields() {
+    let src = r#"
+state Point:
+    Pair(x: Int, y: Int)
+
+derive invalid() -> Point:
+    Point.Pair(z: 1, x: 2)
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic.message.contains("no payload field named `z`")
+        }),
+        "unknown payload labels must be diagnosed: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic.message.contains("missing payload field `y`")
+        }),
+        "omitted payload labels must be diagnosed: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn redesign_route_guards_are_pure_even_inside_shifts() {
+    let src = r#"
+shift check() -> Bool:
+    true
+
+shift classify(value: Int) -> Int:
+    route value:
+        candidate if check(): candidate
+        otherwise: 0
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0208")
+                && diagnostic.message.contains("check")
+        }),
+        "effectful route guards must be rejected in shifts: {:?}",
+        sink.diagnostics()
+    );
 }

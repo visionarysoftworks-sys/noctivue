@@ -52,7 +52,64 @@ derive incremented(values: List[Int]) -> List[Int]:
     assert_eq!(prog.items.len(), 5);
     assert!(matches!(prog.items[0], Item::Struct(_)));
     assert!(matches!(prog.items[1], Item::Enum(_)));
-    assert!(matches!(prog.items[2], Item::Function(_)));
+    assert!(matches!(
+        &prog.items[2],
+        Item::Function(function) if function.effect == FunctionEffect::Pure
+    ));
+    assert!(matches!(
+        &prog.items[4],
+        Item::Function(function) if function.effect == FunctionEffect::Pure
+    ));
+}
+
+#[test]
+fn redesign_shift_is_marked_effectful() {
+    let prog = parse_clean("shift load() -> Int: 1\n");
+    assert!(matches!(
+        &prog.items[0],
+        Item::Function(function) if function.effect == FunctionEffect::Effectful
+    ));
+}
+
+#[test]
+fn route_is_a_value_expression_with_contextual_final_otherwise() {
+    let prog = parse_clean(
+        r#"
+derive classify(value: Bool) -> Int:
+    route value:
+        true: 1
+        otherwise: 0
+
+derive classify_number(value: Int) -> String:
+    route value: { 0: "zero"; otherwise: "other" }
+"#,
+    );
+    let function = match &prog.items[0] {
+        Item::Function(function) => function,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &function.body {
+        FunctionBody::Block(block) => block,
+        other => panic!("expected block body, got {other:?}"),
+    };
+    let route = match &body.stmts[0] {
+        Stmt::Expr(Expr::Route(route)) => route,
+        other => panic!("expected route expression, got {other:?}"),
+    };
+    assert!(route.arms.last().unwrap().is_otherwise);
+
+    let function = match &prog.items[1] {
+        Item::Function(function) => function,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &function.body {
+        FunctionBody::Block(block) => block,
+        other => panic!("expected block body, got {other:?}"),
+    };
+    assert!(matches!(
+        &body.stmts[0],
+        Stmt::Expr(Expr::Route(route)) if route.arms.len() == 2
+    ));
 }
 
 #[test]

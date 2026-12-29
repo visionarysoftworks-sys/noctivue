@@ -658,16 +658,20 @@ impl<'a> Parser<'a> {
     fn parse_redesign_derive_decl(&mut self) -> Option<FunctionDecl> {
         let start = self.current_span().start;
         self.expect(&Token::Derive)?;
-        self.parse_redesign_function_parts(start)
+        self.parse_redesign_function_parts(start, FunctionEffect::Pure)
     }
 
     fn parse_redesign_shift_decl(&mut self) -> Option<FunctionDecl> {
         let start = self.current_span().start;
         self.advance();
-        self.parse_redesign_function_parts(start)
+        self.parse_redesign_function_parts(start, FunctionEffect::Effectful)
     }
 
-    fn parse_redesign_function_parts(&mut self, start: usize) -> Option<FunctionDecl> {
+    fn parse_redesign_function_parts(
+        &mut self,
+        start: usize,
+        effect: FunctionEffect,
+    ) -> Option<FunctionDecl> {
         let name = self.parse_ident()?;
         let generic_params = self.parse_generic_params_opt();
         let params = if *self.peek() == Token::LParen {
@@ -684,6 +688,7 @@ impl<'a> Parser<'a> {
         let body = self.parse_function_body()?;
         Some(FunctionDecl {
             name,
+            effect,
             generic_params,
             params,
             return_ty,
@@ -804,6 +809,7 @@ impl<'a> Parser<'a> {
         let end = self.current_span().start;
         Some(FunctionDecl {
             name,
+            effect: FunctionEffect::Unspecified,
             generic_params,
             params,
             return_ty,
@@ -894,6 +900,7 @@ impl<'a> Parser<'a> {
         let end = self.current_span().start;
         Some(FunctionDecl {
             name,
+            effect: FunctionEffect::Effectful,
             generic_params,
             params,
             return_ty,
@@ -1312,38 +1319,43 @@ impl<'a> Parser<'a> {
     fn parse_enum_variant(&mut self) -> Option<EnumVariant> {
         let start = self.current_span().start;
         let name = self.parse_ident()?;
-        let fields = if *self.peek() == Token::LParen {
+        let (fields, field_names) = if *self.peek() == Token::LParen {
             self.advance();
             let mut types = Vec::new();
+            let mut field_names = Vec::new();
             loop {
                 self.skip_newlines();
                 if matches!(self.peek(), Token::RParen | Token::Eof) {
                     break;
                 }
-                // Named field in variant: `name: Type` — skip name if present.
-                if let Token::Ident(_) = self.peek() {
-                    if *self.peek2() == Token::Colon {
-                        self.advance(); // name
-                        self.advance(); // colon
-                    }
-                }
+                let field_name = if matches!(self.peek(), Token::Ident(_))
+                    && *self.peek2() == Token::Colon
+                {
+                    let name = self.parse_ident()?;
+                    self.advance();
+                    Some(name)
+                } else {
+                    None
+                };
                 if let Some(ty) = self.parse_type_expr() {
                     types.push(ty);
+                    field_names.push(field_name);
                 }
                 if !self.eat(&Token::Comma) {
                     break;
                 }
             }
             self.expect(&Token::RParen);
-            types
+            (types, field_names)
         } else {
-            vec![]
+            (vec![], vec![])
         };
         let end = self.current_span().start;
         self.skip_newlines();
         Some(EnumVariant {
             name,
             fields,
+            field_names,
             span: Span { start, end },
         })
     }
@@ -1658,7 +1670,8 @@ impl<'a> Parser<'a> {
                 self.parse_stmt()
             }
             Token::Ident(s) if s == "state" => self.parse_state_stmt().map(Stmt::State),
-            Token::Ident(s) if s == "route" => self.parse_route_stmt().map(Stmt::Match),
+            Token::Ident(s) if s == "route" => self
+                .parse_expr_or_assign_stmt(),
             Token::Ident(_) => {
                 if *self.peek2() == Token::LParen {
                     self.parse_ident_paren_stmt()
@@ -1727,6 +1740,7 @@ impl<'a> Parser<'a> {
             let end = body.span.end;
             let func = FunctionDecl {
                 name,
+                effect: FunctionEffect::Unspecified,
                 generic_params,
                 params,
                 return_ty,
@@ -1824,6 +1838,7 @@ impl<'a> Parser<'a> {
         let end = body.span.end;
         let func = FunctionDecl {
             name,
+            effect: FunctionEffect::Unspecified,
             generic_params,
             params,
             return_ty,
@@ -2127,43 +2142,117 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_route_stmt(&mut self) -> Option<MatchStmt> {
+    fn parse_route_expr(&mut self) -> Option<RouteExpr> {
         let start = self.current_span().start;
         self.advance();
         let scrutinee = self.parse_header_expr()?;
         self.expect(&Token::Colon)?;
         self.skip_newlines();
-        if *self.peek() != Token::Indent {
-            self.sink.emit(
-                Diagnostic::error("expected indented block after `route`")
-                    .with_span(self.current_span(), "here")
-                    .with_code("E0103"),
-            );
-            return None;
-        }
-        self.advance();
         let mut arms = Vec::new();
-        loop {
-            self.skip_newlines();
-            if matches!(self.peek(), Token::Dedent | Token::Eof) {
-                break;
-            }
-            if let Some(arm) = self.parse_match_arm() {
-                arms.push(arm);
-            } else {
-                break;
-            }
-        }
-        if *self.peek() == Token::Dedent {
+
+        if *self.peek() == Token::LBrace {
             self.advance();
+            loop {
+                self.skip_newlines_and_semis();
+                if matches!(self.peek(), Token::RBrace | Token::Eof) {
+                    break;
+                }
+                arms.push(self.parse_route_arm()?);
+            }
+            self.expect(&Token::RBrace)?;
+        } else {
+            if *self.peek() != Token::Indent {
+                self.sink.emit(
+                    Diagnostic::error("expected an indented or braced suite after `route`")
+                        .with_span(self.current_span(), "here")
+                        .with_code("E0103"),
+                );
+                return None;
+            }
+            self.advance();
+            loop {
+                self.skip_newlines();
+                if matches!(self.peek(), Token::Dedent | Token::Eof) {
+                    break;
+                }
+                arms.push(self.parse_route_arm()?);
+            }
+            if *self.peek() == Token::Dedent {
+                self.advance();
+            }
         }
-        Some(MatchStmt {
+        Some(RouteExpr {
             scrutinee,
             arms,
             span: Span {
                 start,
                 end: self.current_span().start,
             },
+        })
+    }
+
+    fn parse_route_arm(&mut self) -> Option<MatchArm> {
+        let start = self.current_span().start;
+        let is_otherwise = matches!(self.peek(), Token::Ident(word) if word == "otherwise");
+        let pattern = if is_otherwise {
+            let span = self.current_span();
+            self.advance();
+            Pattern::Wildcard(span)
+        } else {
+            self.parse_pattern()?
+        };
+        let guard = if *self.peek() == Token::If {
+            self.advance();
+            Some(self.parse_header_expr()?)
+        } else {
+            None
+        };
+        if is_otherwise && guard.is_some() {
+            self.sink.emit(
+                Diagnostic::error("`otherwise` route rows cannot have guards")
+                    .with_span(Span { start, end: self.current_span().start }, "guard is not allowed")
+                    .with_code("E0104"),
+            );
+        }
+        let body = if *self.peek() == Token::Colon {
+            self.advance();
+            match self.peek() {
+                Token::Newline => {
+                    self.advance();
+                    MatchBody::Block(self.parse_indented_block()?)
+                }
+                Token::LBrace => {
+                    let block_start = self.current_span().start;
+                    self.advance();
+                    let stmts = self.parse_stmt_list_braced();
+                    let end = self.current_span().end;
+                    self.expect(&Token::RBrace)?;
+                    MatchBody::Block(Block {
+                        stmts,
+                        span: Span {
+                            start: block_start,
+                            end,
+                        },
+                    })
+                }
+                _ => MatchBody::Expr(self.parse_expr()?),
+            }
+        } else {
+            self.sink.emit(
+                Diagnostic::error("expected `:` after route pattern")
+                    .with_span(self.current_span(), "here")
+                    .with_code("E0104"),
+            );
+            return None;
+        };
+        let end = self.current_span().start;
+        self.skip_newlines();
+        Some(MatchArm {
+            pattern,
+            guard,
+            body,
+            is_otherwise,
+            span: Span { start, end },
         })
     }
 
@@ -2244,6 +2333,7 @@ impl<'a> Parser<'a> {
             pattern,
             guard,
             body,
+            is_otherwise: false,
             span: Span { start, end },
         })
     }
@@ -2348,57 +2438,20 @@ impl<'a> Parser<'a> {
             }
             Token::Ident(_) => {
                 let name = self.parse_ident()?;
-                if *self.peek() == Token::Dot {
+                let variant = if *self.peek() == Token::Dot {
                     self.advance();
-                    let variant = self.parse_ident()?;
-                    let qualified = format!("{name}.{variant}");
-                    if *self.peek() == Token::LParen {
-                        self.advance();
-                        let mut sub = Vec::new();
-                        loop {
-                            self.skip_newlines();
-                            if matches!(self.peek(), Token::RParen | Token::Eof) {
-                                break;
-                            }
-                            if matches!(self.peek(), Token::Ident(_)) && *self.peek2() == Token::Colon {
-                                self.advance();
-                                self.advance();
-                            }
-                            if let Some(p) = self.parse_pattern() {
-                                sub.push(p);
-                            }
-                            if !self.eat(&Token::Comma) {
-                                break;
-                            }
-                        }
-                        self.expect(&Token::RParen);
-                        let end = self.current_span().start;
-                        return Some(Pattern::Variant(qualified, sub, Span { start, end }));
-                    }
-                    let end = self.current_span().start;
-                    return Some(Pattern::Variant(qualified, Vec::new(), Span { start, end }));
-                }
+                    format!("{name}.{}", self.parse_ident()?)
+                } else {
+                    name
+                };
                 if *self.peek() == Token::LParen {
-                    self.advance();
-                    let mut sub = Vec::new();
-                    loop {
-                        self.skip_newlines();
-                        if matches!(self.peek(), Token::RParen | Token::Eof) {
-                            break;
-                        }
-                        if let Some(p) = self.parse_pattern() {
-                            sub.push(p);
-                        }
-                        if !self.eat(&Token::Comma) {
-                            break;
-                        }
-                    }
-                    self.expect(&Token::RParen);
+                    self.parse_variant_pattern(variant, start)
+                } else if variant.contains('.') {
                     let end = self.current_span().start;
-                    Some(Pattern::Variant(name, sub, Span { start, end }))
+                    Some(Pattern::Variant(variant, Vec::new(), Span { start, end }))
                 } else {
                     let end = self.current_span().start;
-                    Some(Pattern::Ident(name, Span { start, end }))
+                    Some(Pattern::Ident(variant, Span { start, end }))
                 }
             }
             Token::IntLit(n) => {
@@ -2432,6 +2485,53 @@ impl<'a> Parser<'a> {
                 );
                 None
             }
+        }
+    }
+
+    fn parse_variant_pattern(&mut self, name: String, start: usize) -> Option<Pattern> {
+        self.expect(&Token::LParen)?;
+        let mut positional = Vec::new();
+        let mut named = Vec::new();
+        let mut saw_named = false;
+        let mut saw_positional = false;
+        loop {
+            self.skip_newlines();
+            if matches!(self.peek(), Token::RParen | Token::Eof) {
+                break;
+            }
+            let label = if matches!(self.peek(), Token::Ident(_)) && *self.peek2() == Token::Colon {
+                let label = self.parse_ident()?;
+                self.advance();
+                Some(label)
+            } else {
+                None
+            };
+            let pattern = self.parse_pattern()?;
+            if let Some(label) = label {
+                saw_named = true;
+                named.push((label, pattern));
+            } else {
+                saw_positional = true;
+                positional.push(pattern);
+            }
+            if !self.eat(&Token::Comma) {
+                break;
+            }
+        }
+        self.expect(&Token::RParen)?;
+        let end = self.current_span().start;
+        if saw_named && saw_positional {
+            self.sink.emit(
+                Diagnostic::error("variant payload patterns cannot mix named and positional fields")
+                    .with_span(Span { start, end }, "use all named fields or all positional fields")
+                    .with_code("E0101"),
+            );
+            return Some(Pattern::Variant(name, positional, Span { start, end }));
+        }
+        if saw_named {
+            Some(Pattern::NamedVariant(name, named, Span { start, end }))
+        } else {
+            Some(Pattern::Variant(name, positional, Span { start, end }))
         }
     }
 
@@ -3129,6 +3229,9 @@ impl<'a> Parser<'a> {
                     },
                 }))
             }
+            Token::Ident(ref s) if s == "route" => self
+                .parse_route_expr()
+                .map(|route| Expr::Route(Box::new(route))),
             Token::Ident(ref s) => {
                 let mut s = s.clone();
                 let span = self.current_span();
@@ -3640,6 +3743,7 @@ fn expr_span(expr: &Expr) -> &Span {
         Expr::ListLit(e) => &e.span,
         Expr::Tuple(_, span) => span,
         Expr::Closure(e) => &e.span,
+        Expr::Route(e) => &e.span,
         Expr::Spread(e) => &e.span,
     }
 }

@@ -1184,7 +1184,14 @@ fn find_variant_definition(resolved: &Program, source: &str, ident: &str) -> Opt
                     let parts: Vec<String> = v
                         .fields
                         .iter()
-                        .map(crate::ast::type_expr_to_string)
+                        .enumerate()
+                        .map(|(index, ty)| {
+                            let ty = crate::ast::type_expr_to_string(ty);
+                            match v.field_names.get(index).and_then(Option::as_deref) {
+                                Some(name) => format!("{name}: {ty}"),
+                                None => ty,
+                            }
+                        })
                         .collect();
                     format!("({})", parts.join(", "))
                 };
@@ -1400,6 +1407,18 @@ fn find_enclosing_struct_literal(
             Expr::Tuple(elements, _) => {
                 for e in elements {
                     in_expr(e, offset, best);
+                }
+            }
+            Expr::Route(route) => {
+                in_expr(&route.scrutinee, offset, best);
+                for arm in &route.arms {
+                    if let Some(guard) = &arm.guard {
+                        in_expr(guard, offset, best);
+                    }
+                    match &arm.body {
+                        crate::ast::MatchBody::Block(block) => in_block(block, offset, best),
+                        crate::ast::MatchBody::Expr(expr) => in_expr(expr, offset, best),
+                    }
                 }
             }
             Expr::Closure(c) => in_expr(&c.body, offset, best),
@@ -1971,6 +1990,9 @@ fn find_in_pattern(pat: &crate::ast::Pattern, _source: &str, ident: &str) -> Opt
         Pattern::Variant(_, subs, _) => {
             subs.iter().find_map(|p| find_in_pattern(p, _source, ident))
         }
+        Pattern::NamedVariant(_, fields, _) => fields
+            .iter()
+            .find_map(|(_, pattern)| find_in_pattern(pattern, _source, ident)),
         _ => None,
     }
 }

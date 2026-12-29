@@ -62,6 +62,9 @@ struct TypeChecker<'s> {
     current_self_ty: Option<Ty>,
     /// Maps top-level function names to their signature `Ty::Fn(params, ret)`.
     fn_sigs: HashMap<String, (Vec<Ty>, Ty)>,
+    /// Compile-time effect category for callable declarations.
+    fn_effects: HashMap<String, ast::FunctionEffect>,
+    current_effect: ast::FunctionEffect,
     /// Maps top-level constants to their resolved types.
     const_types: HashMap<String, Ty>,
     /// Maps top-level statics to their declared types and mutability.
@@ -69,11 +72,15 @@ struct TypeChecker<'s> {
     mutable_statics: HashSet<String>,
     /// Maps enum variant names to (enum_name, payload_tys) for payload-less variants.
     enum_variants: HashMap<String, (String, Vec<Ty>)>,
+    enum_variants_by_qualified: HashMap<(String, String), Vec<Ty>>,
     /// Maps payload-bearing enum variant names to their constructor signatures.
     enum_payload_variants: HashMap<String, (String, Vec<Ty>)>,
+    enum_payload_variants_by_qualified: HashMap<(String, String), Vec<Ty>>,
+    enum_payload_field_names_by_qualified: HashMap<(String, String), Vec<Option<String>>>,
     extern_functions: HashSet<String>,
     c_abi_functions: HashSet<String>,
     unsafe_depth: usize,
+    lvalue_depth: usize,
     /// Loop-nesting depth, for validating `break`/`continue`. Reset on
     /// every function entry (a `break` inside a nested `fn` does not see
     /// the outer loop); match arms do not touch it (transparent).
@@ -213,6 +220,7 @@ fn collect_const_dependencies(
         Expr::Ident(_, _)
         | Expr::Try(_)
         | Expr::Closure(_)
+        | Expr::Route(_)
         | Expr::Spread(_)
         | Expr::UnaryOp(_) => None,
     }
@@ -287,6 +295,7 @@ struct TraitMethodImpl {
     receiver_ty: Ty,
     method_name: String,
     function_name: String,
+    effect: ast::FunctionEffect,
     params: Vec<Ty>,
     return_ty: Ty,
 }
@@ -323,6 +332,56 @@ fn substitute_trait_self(ty: &Ty, receiver_ty: &Ty) -> Ty {
             Box::new(substitute_trait_self(ret, receiver_ty)),
         ),
         primitive => primitive.clone(),
+    }
+}
+
+fn is_pure_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "to_string"
+            | "to_int"
+            | "to_float"
+            | "json_quote_builtin"
+            | "json_object_string_pair_builtin"
+            | "json_serialize_builtin"
+            | "abs"
+            | "min"
+            | "max"
+    )
+}
+
+fn is_pure_method(name: &str) -> bool {
+    matches!(
+        name,
+        "trim"
+            | "trim_start"
+            | "trim_end"
+            | "to_lowercase"
+            | "to_uppercase"
+            | "contains"
+            | "starts_with"
+            | "ends_with"
+            | "is_empty"
+            | "len"
+            | "clone"
+            | "abs"
+            | "floor"
+            | "ceil"
+            | "round"
+            | "sqrt"
+    )
+}
+
+fn expr_contains_deref(expr: &Expr) -> bool {
+    match expr {
+        Expr::UnaryOp(unary) => {
+            unary.op == UnaryOp::Deref || expr_contains_deref(&unary.operand)
+        }
+        Expr::Member(member) => expr_contains_deref(&member.object),
+        Expr::Index(index) => {
+            expr_contains_deref(&index.object) || expr_contains_deref(&index.index)
+        }
+        _ => false,
     }
 }
 
@@ -514,14 +573,20 @@ impl<'s> TypeChecker<'s> {
             trait_impl_methods: Vec::new(),
             current_self_ty: None,
             fn_sigs: HashMap::new(),
+            fn_effects: HashMap::new(),
+            current_effect: ast::FunctionEffect::Unspecified,
             const_types: HashMap::new(),
             static_types: HashMap::new(),
             mutable_statics: HashSet::new(),
             enum_variants: HashMap::new(),
+            enum_variants_by_qualified: HashMap::new(),
             enum_payload_variants: HashMap::new(),
+            enum_payload_variants_by_qualified: HashMap::new(),
+            enum_payload_field_names_by_qualified: HashMap::new(),
             extern_functions: HashSet::new(),
             c_abi_functions: HashSet::new(),
             unsafe_depth: 0,
+            lvalue_depth: 0,
             loop_depth: 0,
         };
         // Register built-in functions so calls to them type-check.
@@ -934,6 +999,14 @@ impl<'s> TypeChecker<'s> {
                 Ty::Result(Box::new(Ty::String), Box::new(Ty::String)),
             ),
         );
+        for name in tc.fn_sigs.keys() {
+            let effect = if is_pure_builtin(name) {
+                ast::FunctionEffect::Pure
+            } else {
+                ast::FunctionEffect::Effectful
+            };
+            tc.fn_effects.insert(name.clone(), effect);
+        }
         tc
     }
 
@@ -948,6 +1021,7 @@ impl<'s> TypeChecker<'s> {
                         native_link_libraries.push(library.clone());
                     }
                 }
+
             }
         }
 
@@ -1010,7 +1084,9 @@ impl<'s> TypeChecker<'s> {
                         TypeDef::Enum(hir_enum.variants.clone()),
                     );
                     // Register enum variant constructors
-                    for (variant_name, payload_tys) in &hir_enum.variants {
+                    for ((variant_name, payload_tys), source_variant) in
+                        hir_enum.variants.iter().zip(&e.variants)
+                    {
                         if !payload_tys.is_empty() {
                             // For payload variants, the constructor is a function from payload to enum
                             let constructor_ty = Ty::Named(hir_enum.name.clone(), vec![]);
@@ -1022,11 +1098,23 @@ impl<'s> TypeChecker<'s> {
                                 variant_name.clone(),
                                 (hir_enum.name.clone(), payload_tys.clone()),
                             );
+                            self.enum_payload_variants_by_qualified.insert(
+                                (hir_enum.name.clone(), variant_name.clone()),
+                                payload_tys.clone(),
+                            );
+                            self.enum_payload_field_names_by_qualified.insert(
+                                (hir_enum.name.clone(), variant_name.clone()),
+                                source_variant.field_names.clone(),
+                            );
                         } else {
                             // For payload-less variants, register in enum_variants map
                             self.enum_variants.insert(
                                 variant_name.clone(),
                                 (hir_enum.name.clone(), payload_tys.clone()),
+                            );
+                            self.enum_variants_by_qualified.insert(
+                                (hir_enum.name.clone(), variant_name.clone()),
+                                payload_tys.clone(),
                             );
                         }
                     }
@@ -1121,6 +1209,7 @@ impl<'s> TypeChecker<'s> {
                         None => Ty::Unit,
                     };
                     self.fn_sigs.insert(f.name.clone(), (params, ret));
+                    self.fn_effects.insert(f.name.clone(), f.effect);
                     if f.extern_abi.is_some() {
                         self.extern_functions.insert(f.name.clone());
                     }
@@ -1133,6 +1222,8 @@ impl<'s> TypeChecker<'s> {
                     // signature (Phase 5/M4): calls yield `Int`.
                     let params: Vec<Ty> = t.params.iter().map(|p| self.lower_ty(&p.ty)).collect();
                     self.fn_sigs.insert(t.name.clone(), (params, Ty::Int));
+                    self.fn_effects
+                        .insert(t.name.clone(), ast::FunctionEffect::Effectful);
                 }
                 Item::BareDecl(decl) if decl.name == "main" => {
                     // Special case: treat `main` as a function even if classified as component.
@@ -1148,6 +1239,8 @@ impl<'s> TypeChecker<'s> {
                         None => Ty::Unit,
                     };
                     self.fn_sigs.insert(decl.name.clone(), (params, ret));
+                    self.fn_effects
+                        .insert(decl.name.clone(), ast::FunctionEffect::Unspecified);
                 }
                 // Other BareDecls (components) — skip.
                 _ => {}
@@ -1217,6 +1310,7 @@ impl<'s> TypeChecker<'s> {
                     receiver_ty: receiver_ty.clone(),
                     method_name: method.name.clone(),
                     function_name,
+                    effect: method.effect,
                     params: trait_params
                         .iter()
                         .map(|ty| substitute_trait_self(ty, &receiver_ty))
@@ -1250,6 +1344,7 @@ impl<'s> TypeChecker<'s> {
                 // flag routes calls through the spawn path in later stages.
                 let f = FunctionDecl {
                     name: t.name.clone(),
+                    effect: ast::FunctionEffect::Effectful,
                     generic_params: Vec::new(),
                     params: t.params.clone(),
                     return_ty: None,
@@ -1268,6 +1363,7 @@ impl<'s> TypeChecker<'s> {
                 if decl.name == "main" {
                     let f = FunctionDecl {
                         name: decl.name.clone(),
+                        effect: ast::FunctionEffect::Unspecified,
                         generic_params: Vec::new(),
                         params: decl.params.clone().unwrap_or_default(),
                         return_ty: decl.return_ty.clone(),
@@ -1541,6 +1637,8 @@ impl<'s> TypeChecker<'s> {
     // ── Function checking ─────────────────────────────────────────────────────
 
     fn check_function(&mut self, f: FunctionDecl, is_task: bool, mode: Mode) -> Option<Function> {
+        let previous_effect = self.current_effect;
+        self.current_effect = f.effect;
         // Validate: every parameter must have a type annotation (always true
         // for our AST since `Param.ty: TypeExpr` is not optional).
         // Validate: return type must be annotated (E0202 if missing and body
@@ -1658,6 +1756,7 @@ impl<'s> TypeChecker<'s> {
             }
         };
 
+        self.current_effect = previous_effect;
         Some(Function {
             name: f.name.clone(),
             params,
@@ -1668,6 +1767,57 @@ impl<'s> TypeChecker<'s> {
             is_extern: f.extern_abi.is_some(),
             is_exported: false,
         })
+    }
+
+    fn emit_effect_error(&mut self, span: &Span, message: String) {
+        self.sink.emit(
+            Diagnostic::error(message)
+                .with_span(span.clone(), "effect is not allowed in a `derive`")
+                .with_code("E0208"),
+        );
+    }
+
+    fn check_call_effect(&mut self, call: &ast::CallExpr) {
+        if self.current_effect != ast::FunctionEffect::Pure {
+            return;
+        }
+
+        let (name, is_pure) = match call.callee.as_ref() {
+            Expr::Ident(name, _) => {
+                let is_constructor = matches!(name.as_str(), "Some" | "None" | "Ok" | "Err");
+                let is_pure = is_constructor
+                    || self.fn_effects.get(name) == Some(&ast::FunctionEffect::Pure);
+                (name.clone(), is_pure)
+            }
+            Expr::Member(member) => {
+                let is_variant = matches!(
+                    member.field.as_str(),
+                    "Some" | "None" | "Ok" | "Err"
+                ) || self.enum_variants.contains_key(&member.field)
+                    || self.enum_payload_variants.contains_key(&member.field);
+                let method_implementations: Vec<_> = self
+                    .trait_impl_methods
+                    .iter()
+                    .filter(|implementation| implementation.method_name == member.field)
+                    .collect();
+                let method_is_pure = if method_implementations.is_empty() {
+                    is_pure_method(&member.field)
+                } else {
+                    method_implementations
+                        .iter()
+                        .all(|implementation| implementation.effect == ast::FunctionEffect::Pure)
+                };
+                let is_pure = is_variant || method_is_pure;
+                (member.field.clone(), is_pure)
+            }
+            _ => ("indirect call".to_string(), false),
+        };
+        if !is_pure {
+            self.emit_effect_error(
+                &call.span,
+                format!("`derive` cannot call effectful or unverified function `{name}`"),
+            );
+        }
     }
 
     // ── Block / statement checking ────────────────────────────────────────────
@@ -1797,7 +1947,9 @@ impl<'s> TypeChecker<'s> {
 
             // ── assignment ───────────────────────────────────────────────────
             Stmt::Assign(as_) => {
+                self.lvalue_depth += 1;
                 let target = self.infer_expr(&as_.target, env);
+                self.lvalue_depth -= 1;
                 if let TypedExprKind::Ident(name) = &target.kind {
                     if env.lookup(name).is_none()
                         && self.static_types.contains_key(name)
@@ -1811,6 +1963,22 @@ impl<'s> TypeChecker<'s> {
                             .with_code("E0200"),
                         );
                     }
+                    if self.current_effect == ast::FunctionEffect::Pure
+                        && self.mutable_statics.contains(name)
+                    {
+                        self.emit_effect_error(
+                            &as_.span,
+                            format!("`derive` cannot mutate shared static `{name}`"),
+                        );
+                    }
+                }
+                if self.current_effect == ast::FunctionEffect::Pure
+                    && expr_contains_deref(&as_.target)
+                {
+                    self.emit_effect_error(
+                        &as_.span,
+                        "`derive` cannot mutate through a pointer".to_string(),
+                    );
                 }
                 match &target.kind {
                     TypedExprKind::UnaryOp {
@@ -2044,7 +2212,7 @@ impl<'s> TypeChecker<'s> {
                 let arms = ms
                     .arms
                     .iter()
-                    .map(|arm| self.check_match_arm(arm, &scrutinee.ty, env))
+                    .map(|arm| self.check_match_arm(arm, &scrutinee.ty, env, false))
                     .collect();
                 Some(TypedStmt {
                     ty: Ty::Unit,
@@ -2076,6 +2244,7 @@ impl<'s> TypeChecker<'s> {
                     .unwrap_or(Ty::Unit);
                 self.fn_sigs
                     .insert(f.name.clone(), (params.clone(), ret.clone()));
+                self.fn_effects.insert(f.name.clone(), f.effect);
 
                 // Also bind the function name in the local env.
                 let fn_ty = Ty::Fn(params, Box::new(ret));
@@ -2105,6 +2274,7 @@ impl<'s> TypeChecker<'s> {
                 env.bind(t.name.clone(), Ty::Int);
                 let f = FunctionDecl {
                     name: t.name.clone(),
+                    effect: ast::FunctionEffect::Effectful,
                     generic_params: Vec::new(),
                     params: t.params.clone(),
                     return_ty: None,
@@ -2197,11 +2367,17 @@ impl<'s> TypeChecker<'s> {
         arm: &ast::MatchArm,
         scrutinee_ty: &Ty,
         env: &mut LocalEnv,
+        guard_must_be_pure: bool,
     ) -> TypedArm {
         let mut arm_env = env.child();
         let pattern = self.check_pattern(&arm.pattern, scrutinee_ty, &mut arm_env);
         let guard = arm.guard.as_ref().map(|g| {
+            let previous_effect = self.current_effect;
+            if guard_must_be_pure {
+                self.current_effect = ast::FunctionEffect::Pure;
+            }
             let typed_guard = self.infer_expr(g, &mut arm_env);
+            self.current_effect = previous_effect;
             // NIR.md §6: previously unchecked here, so a non-Bool guard
             // type-checked successfully and diverged at runtime (the
             // interpreter panics on a non-Bool guard value, the VM instead
@@ -2235,6 +2411,194 @@ impl<'s> TypeChecker<'s> {
             body,
             ty: arm_ty,
             span: arm.span.clone(),
+        }
+    }
+
+    fn infer_route_expr(&mut self, route: &ast::RouteExpr, env: &mut LocalEnv) -> TypedExpr {
+        let scrutinee = self.infer_expr(&route.scrutinee, env);
+        self.validate_route(route, &scrutinee.ty);
+        let mut arms = route
+            .arms
+            .iter()
+            .map(|arm| self.check_match_arm(arm, &scrutinee.ty, env, true))
+            .collect::<Vec<_>>();
+
+        let result_ty = arms
+            .iter()
+            .map(|arm| arm.ty.clone())
+            .find(|ty| !matches!(ty, Ty::Unknown | Ty::Error))
+            .unwrap_or(Ty::Unit);
+        for arm in &mut arms {
+            if let Some(last) = arm.body.last_mut() {
+                if let TypedStmtKind::Expr(expr) = &mut last.kind {
+                    coerce_numeric_literal(expr, &result_ty);
+                    last.ty = expr.ty.clone();
+                    arm.ty = expr.ty.clone();
+                }
+            }
+            if !arm.ty.compatible_with(&result_ty) {
+                self.emit_mismatch(&result_ty, &arm.ty, &arm.span, "route result");
+            }
+        }
+
+        TypedExpr {
+            kind: TypedExprKind::MatchExpr {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            },
+            ty: result_ty,
+            span: route.span.clone(),
+        }
+    }
+
+    fn validate_route(&mut self, route: &ast::RouteExpr, scrutinee_ty: &Ty) {
+        let mut required = match scrutinee_ty {
+            Ty::Bool => Some(vec!["true".to_string(), "false".to_string()]),
+            Ty::Option(_) => Some(vec!["Some".to_string(), "None".to_string()]),
+            Ty::Result(_, _) => Some(vec!["Ok".to_string(), "Err".to_string()]),
+            Ty::Named(name, _) => match self.type_defs.get(name) {
+                Some(TypeDef::Enum(variants)) => {
+                    Some(variants.iter().map(|(variant, _)| variant.clone()).collect())
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut covered = HashSet::new();
+        let mut total_row_seen = false;
+
+        for (index, arm) in route.arms.iter().enumerate() {
+            if total_row_seen {
+                self.sink.emit(
+                    Diagnostic::error("route row is unreachable after an exhaustive row")
+                        .with_span(arm.span.clone(), "unreachable route row")
+                        .with_code("E0210"),
+                );
+            }
+            if arm.is_otherwise {
+                if arm.guard.is_some() {
+                    self.sink.emit(
+                        Diagnostic::error("`otherwise` route rows cannot have guards")
+                            .with_span(arm.span.clone(), "guard is not allowed")
+                            .with_code("E0210"),
+                    );
+                }
+                if index + 1 != route.arms.len() {
+                    self.sink.emit(
+                        Diagnostic::error("`otherwise` must be the final route row")
+                            .with_span(arm.span.clone(), "move this row to the end")
+                            .with_code("E0210"),
+                    );
+                }
+                if arm.guard.is_none() {
+                    total_row_seen = true;
+                    required = Some(Vec::new());
+                }
+                continue;
+            }
+            if arm.guard.is_some() {
+                continue;
+            }
+
+            match &arm.pattern {
+                ast::Pattern::Ident(_, _) => {
+                    total_row_seen = true;
+                    required = Some(Vec::new());
+                }
+                ast::Pattern::Wildcard(span) => {
+                    self.sink.emit(
+                        Diagnostic::error(
+                            "use `otherwise` for a route fallback; `_` is for ignored payloads",
+                        )
+                        .with_span(span.clone(), "not a fallback row")
+                        .with_code("E0210"),
+                    );
+                    total_row_seen = true;
+                    required = Some(Vec::new());
+                }
+                ast::Pattern::Variant(name, payloads, _) => {
+                    if payloads.iter().any(|pattern| {
+                        !matches!(pattern, ast::Pattern::Ident(_, _) | ast::Pattern::Wildcard(_))
+                    }) {
+                        continue;
+                    }
+                    let Some(variant) = self.resolve_variant_name(name, scrutinee_ty) else {
+                        continue;
+                    };
+                    if covered.insert(variant.clone()) {
+                        if let Some(remaining) = required.as_mut() {
+                            remaining.retain(|expected| expected != &variant);
+                        }
+                    } else {
+                        self.sink.emit(
+                            Diagnostic::error(format!("route row for `{variant}` is unreachable"))
+                                .with_span(arm.span.clone(), "already covered above")
+                                .with_code("E0210"),
+                        );
+                    }
+                }
+                ast::Pattern::NamedVariant(name, fields, _) => {
+                    if fields.iter().any(|(_, pattern)| {
+                        !matches!(pattern, ast::Pattern::Ident(_, _) | ast::Pattern::Wildcard(_))
+                    }) {
+                        continue;
+                    }
+                    let Some(variant) = self.resolve_variant_name(name, scrutinee_ty) else {
+                        continue;
+                    };
+                    if covered.insert(variant.clone()) {
+                        if let Some(remaining) = required.as_mut() {
+                            remaining.retain(|expected| expected != &variant);
+                        }
+                    } else {
+                        self.sink.emit(
+                            Diagnostic::error(format!("route row for `{variant}` is unreachable"))
+                                .with_span(arm.span.clone(), "already covered above")
+                                .with_code("E0210"),
+                        );
+                    }
+                }
+                ast::Pattern::Literal(ast::Literal::Bool(value), _) => {
+                    let literal = value.to_string();
+                    if covered.insert(literal.clone()) {
+                        if let Some(remaining) = required.as_mut() {
+                            remaining.retain(|expected| expected != &literal);
+                        }
+                    } else {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "route row for `{literal}` is unreachable"
+                            ))
+                            .with_span(arm.span.clone(), "already covered above")
+                            .with_code("E0210"),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if !total_row_seen {
+            if let Some(missing) = required {
+                if !missing.is_empty() {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "route is not exhaustive; missing {}",
+                            missing.join(", ")
+                        ))
+                        .with_span(route.span.clone(), "add the missing rows or a final `otherwise`")
+                        .with_code("E0210"),
+                    );
+                }
+            } else {
+                self.sink.emit(
+                    Diagnostic::error(
+                        "route over this type requires a final `otherwise` row",
+                    )
+                    .with_span(route.span.clone(), "cannot prove this route exhaustive")
+                    .with_code("E0210"),
+                );
+            }
         }
     }
 
@@ -2286,38 +2650,182 @@ impl<'s> TypeChecker<'s> {
                 TypedPattern::Literal(tl)
             }
             ast::Pattern::Variant(name, sub_pats, span) => {
-                let Some(payload_tys) = self.variant_payload_tys(name, scrutinee_ty) else {
+                self.check_variant_pattern(
+                    name,
+                    sub_pats.iter().map(|pattern| (None, pattern)).collect(),
+                    span,
+                    scrutinee_ty,
+                    env,
+                )
+            }
+            ast::Pattern::NamedVariant(name, fields, span) => {
+                self.check_variant_pattern(
+                    name,
+                    fields
+                        .iter()
+                        .map(|(label, pattern)| (Some(label.as_str()), pattern))
+                        .collect(),
+                    span,
+                    scrutinee_ty,
+                    env,
+                )
+            }
+        }
+    }
+
+    fn check_variant_pattern(
+        &mut self,
+        name: &str,
+        supplied: Vec<(Option<&str>, &ast::Pattern)>,
+        span: &Span,
+        scrutinee_ty: &Ty,
+        env: &mut LocalEnv,
+    ) -> TypedPattern {
+        let Some(variant) = self.resolve_variant_name(name, scrutinee_ty) else {
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "unknown variant `{name}` for type `{scrutinee_ty}`"
+                ))
+                .with_span(span.clone(), "variant does not belong to this type")
+                .with_code("E0200"),
+            );
+            return TypedPattern::Wildcard;
+        };
+        let Some(payload_tys) = self.variant_payload_tys(&variant, scrutinee_ty) else {
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "unknown variant `{name}` for type `{scrutinee_ty}`"
+                ))
+                .with_span(span.clone(), "variant does not belong to this type")
+                .with_code("E0200"),
+            );
+            return TypedPattern::Wildcard;
+        };
+        let named_fields = match (scrutinee_ty, variant.as_str()) {
+            (Ty::Option(_), "Some") => vec![Some("value".to_string())],
+            (Ty::Result(_, _), "Ok") => vec![Some("value".to_string())],
+            (Ty::Result(_, _), "Err") => vec![Some("error".to_string())],
+            (Ty::Named(type_name, _), _) => self
+                .enum_payload_field_names_by_qualified
+                .get(&(type_name.clone(), variant.clone()))
+                .cloned()
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let has_labels = supplied.iter().any(|(label, _)| label.is_some());
+        let ordered_patterns = if has_labels {
+            let mut ordered = vec![None; payload_tys.len()];
+            for (label, pattern) in &supplied {
+                let Some(label) = label else {
+                    self.sink.emit(
+                        Diagnostic::error("variant payload patterns cannot mix named and positional fields")
+                            .with_span(span.clone(), "use all named fields or all positional fields")
+                            .with_code("E0200"),
+                    );
+                    continue;
+                };
+                let Some(index) = named_fields
+                    .iter()
+                    .position(|field| field.as_deref() == Some(*label))
+                else {
                     self.sink.emit(
                         Diagnostic::error(format!(
-                            "unknown variant `{name}` for type `{scrutinee_ty}`"
+                            "variant `{name}` has no payload field named `{label}`"
                         ))
-                        .with_span(span.clone(), "variant does not belong to this type")
+                        .with_span(span.clone(), "unknown payload field")
                         .with_code("E0200"),
                     );
-                    return TypedPattern::Wildcard;
+                    continue;
                 };
-                if payload_tys.len() != sub_pats.len() {
+                if ordered[index].replace(*pattern).is_some() {
                     self.sink.emit(
                         Diagnostic::error(format!(
-                            "variant `{name}` expects {} payload pattern(s), got {}",
-                            payload_tys.len(),
-                            sub_pats.len()
+                            "payload field `{label}` is matched more than once"
                         ))
-                        .with_span(span.clone(), "incorrect number of payload patterns")
+                        .with_span(span.clone(), "duplicate payload field")
                         .with_code("E0200"),
                     );
                 }
-                let typed_subs: Vec<TypedPattern> = sub_pats
-                    .iter()
-                    .enumerate()
-                    .map(|(i, sp)| {
-                        let inner_ty = payload_tys.get(i).cloned().unwrap_or(Ty::Unknown);
-                        self.check_pattern(sp, &inner_ty, env)
-                    })
-                    .collect();
-                TypedPattern::Variant(name.clone(), typed_subs)
+            }
+            if named_fields.len() != payload_tys.len()
+                || named_fields.iter().any(Option::is_none)
+            {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "variant `{name}` does not declare named payload fields"
+                    ))
+                    .with_span(span.clone(), "use positional payload patterns")
+                    .with_code("E0200"),
+                );
+            }
+            for (index, pattern) in ordered.iter().enumerate() {
+                if pattern.is_none() {
+                    let field_name = named_fields
+                        .get(index)
+                        .and_then(Option::as_deref)
+                        .unwrap_or("payload");
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "variant `{name}` pattern is missing payload field `{field_name}`"
+                        ))
+                        .with_span(span.clone(), "missing payload field")
+                        .with_code("E0200"),
+                    );
+                }
+            }
+            ordered
+                .into_iter()
+                .collect::<Vec<_>>()
+        } else {
+            if payload_tys.len() != supplied.len() {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "variant `{name}` expects {} payload pattern(s), got {}",
+                        payload_tys.len(),
+                        supplied.len()
+                    ))
+                    .with_span(span.clone(), "incorrect number of payload patterns")
+                    .with_code("E0200"),
+                );
+            }
+            supplied
+                .into_iter()
+                .map(|(_, pattern)| Some(pattern))
+                .collect::<Vec<_>>()
+        };
+        let typed_subs = ordered_patterns
+            .iter()
+            .enumerate()
+            .map(|(index, pattern)| {
+                let inner_ty = payload_tys.get(index).cloned().unwrap_or(Ty::Unknown);
+                match pattern {
+                    Some(pattern) => self.check_pattern(pattern, &inner_ty, env),
+                    None => TypedPattern::Wildcard,
+                }
+            })
+            .collect();
+        TypedPattern::Variant(variant, typed_subs)
+    }
+
+    fn resolve_variant_name(&self, name: &str, scrutinee_ty: &Ty) -> Option<String> {
+        let (owner, variant) = name
+            .rsplit_once('.')
+            .map(|(owner, variant)| (Some(owner), variant))
+            .unwrap_or((None, name));
+        if let Some(owner) = owner {
+            let matches_owner = match scrutinee_ty {
+                Ty::Option(_) => owner == "Option",
+                Ty::Result(_, _) => owner == "Result",
+                Ty::Named(type_name, _) => {
+                    owner == type_name || owner.rsplit("::").next() == type_name.rsplit("::").next()
+                }
+                _ => false,
+            };
+            if !matches_owner {
+                return None;
             }
         }
+        Some(variant.to_string())
     }
 
     /// Return the payload types for a named enum variant, given the scrutinee
@@ -2382,6 +2890,15 @@ impl<'s> TypeChecker<'s> {
                         span: span.clone(),
                     }
                 } else if let Some(ty) = self.static_types.get(name).cloned() {
+                    if self.current_effect == ast::FunctionEffect::Pure
+                        && self.mutable_statics.contains(name)
+                        && self.lvalue_depth == 0
+                    {
+                        self.emit_effect_error(
+                            span,
+                            format!("`derive` cannot read mutable shared static `{name}`"),
+                        );
+                    }
                     TypedExpr {
                         ty,
                         kind: TypedExprKind::Ident(name.clone()),
@@ -2429,6 +2946,37 @@ impl<'s> TypeChecker<'s> {
 
             // ── Member access ─────────────────────────────────────────────────
             Expr::Member(me) => {
+                if let Expr::Ident(owner, _) = me.object.as_ref() {
+                    if owner == "Option" && me.field == "None" {
+                        return TypedExpr {
+                            ty: Ty::Option(Box::new(Ty::Unknown)),
+                            kind: TypedExprKind::None,
+                            span: me.span.clone(),
+                        };
+                    }
+                    if let Some((enum_name, payload_tys)) = self
+                        .enum_variants_by_qualified
+                        .iter()
+                        .find(|((enum_name, variant), _)| {
+                            variant == &me.field
+                                && (owner == enum_name
+                                    || owner.rsplit("::").next()
+                                        == enum_name.rsplit("::").next())
+                        })
+                        .map(|((enum_name, _), payload_tys)| {
+                            (enum_name.clone(), payload_tys.clone())
+                        })
+                    {
+                        return TypedExpr {
+                            ty: Ty::Named(enum_name.clone(), payload_tys),
+                            kind: TypedExprKind::EnumVariant {
+                                enum_name,
+                                variant: me.field.clone(),
+                            },
+                            span: me.span.clone(),
+                        };
+                    }
+                }
                 let obj = self.infer_expr(&me.object, env);
                 let field_ty = self.resolve_field(&obj.ty, &me.field, &me.span);
                 TypedExpr {
@@ -2788,6 +3336,8 @@ impl<'s> TypeChecker<'s> {
                     span: cl.span.clone(),
                 }
             }
+
+            Expr::Route(route) => self.infer_route_expr(route, env),
         }
     }
 
@@ -2908,7 +3458,240 @@ impl<'s> TypeChecker<'s> {
         }
     }
 
+    fn infer_enum_constructor_call(
+        &mut self,
+        call: &ast::CallExpr,
+        env: &mut LocalEnv,
+    ) -> Option<TypedExpr> {
+        let (owner, variant, payload_tys) = match call.callee.as_ref() {
+            Expr::Ident(variant, _) => {
+                if call.args.is_empty() {
+                    if let Some((owner, payload_tys)) = self.enum_variants.get(variant) {
+                        return Some(TypedExpr {
+                            ty: Ty::Named(owner.clone(), payload_tys.clone()),
+                            kind: TypedExprKind::EnumConstruct {
+                                enum_name: owner.clone(),
+                                variant: variant.clone(),
+                                payloads: Vec::new(),
+                            },
+                            span: call.span.clone(),
+                        });
+                    }
+                }
+                let (owner, payload_tys) = self.enum_payload_variants.get(variant)?;
+                (owner.clone(), variant.clone(), payload_tys.clone())
+            }
+            Expr::Member(member) => {
+                let Expr::Ident(owner, _) = member.object.as_ref() else {
+                    return None;
+                };
+                if call.args.is_empty() {
+                    if let Some((enum_name, payload_tys)) = self
+                        .enum_variants_by_qualified
+                        .iter()
+                        .find(|((enum_name, variant), _)| {
+                            variant == &member.field
+                                && (owner == enum_name
+                                    || owner.rsplit("::").next()
+                                        == enum_name.rsplit("::").next())
+                        })
+                        .map(|((enum_name, _), payload_tys)| {
+                            (enum_name.clone(), payload_tys.clone())
+                        })
+                    {
+                        return Some(TypedExpr {
+                            ty: Ty::Named(enum_name.clone(), payload_tys),
+                            kind: TypedExprKind::EnumConstruct {
+                                enum_name,
+                                variant: member.field.clone(),
+                                payloads: Vec::new(),
+                            },
+                            span: call.span.clone(),
+                        });
+                    }
+                }
+                let (key, payload_tys) = self
+                    .enum_payload_variants_by_qualified
+                    .iter()
+                    .find(|((enum_name, variant), _)| {
+                        variant == &member.field
+                            && (owner == enum_name
+                                || owner.rsplit("::").next()
+                                    == enum_name.rsplit("::").next())
+                    })?;
+                (key.0.clone(), member.field.clone(), payload_tys.clone())
+            }
+            _ => return None,
+        };
+        let field_names = self
+            .enum_payload_field_names_by_qualified
+            .get(&(owner.clone(), variant.clone()))
+            .cloned()
+            .unwrap_or_default();
+        let has_labels = call.args.iter().any(|arg| arg.label.is_some());
+        let mut payloads: Vec<Option<TypedExpr>> = vec![None; payload_tys.len()];
+
+        if has_labels {
+            if field_names.len() != payload_tys.len()
+                || field_names.iter().any(Option::is_none)
+            {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "variant `{variant}` does not declare named payload fields"
+                    ))
+                    .with_span(call.span.clone(), "use positional payload arguments")
+                    .with_code("E0200"),
+                );
+            }
+            for arg in &call.args {
+                let value = self.infer_expr(&arg.value, env);
+                let Some(label) = arg.label.as_deref() else {
+                    self.sink.emit(
+                        Diagnostic::error("enum constructor arguments cannot mix named and positional fields")
+                            .with_span(arg.span.clone(), "use all named fields or all positional fields")
+                            .with_code("E0200"),
+                    );
+                    continue;
+                };
+                let Some(index) = field_names
+                    .iter()
+                    .position(|field| field.as_deref() == Some(label))
+                else {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "variant `{variant}` has no payload field named `{label}`"
+                        ))
+                        .with_span(arg.span.clone(), "unknown payload field")
+                        .with_code("E0200"),
+                    );
+                    continue;
+                };
+                if payloads[index].is_some() {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "payload field `{label}` is supplied more than once"
+                        ))
+                        .with_span(arg.span.clone(), "duplicate payload field")
+                        .with_code("E0200"),
+                    );
+                    continue;
+                }
+                payloads[index] = Some(value);
+            }
+            for (index, payload) in payloads.iter().enumerate() {
+                if payload.is_none() {
+                    let field_name = field_names
+                        .get(index)
+                        .and_then(Option::as_deref)
+                        .unwrap_or("payload");
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "constructor `{variant}` is missing payload field `{field_name}`"
+                        ))
+                        .with_span(call.span.clone(), "missing payload field")
+                        .with_code("E0200"),
+                    );
+                }
+            }
+        } else {
+            if call.args.len() != payload_tys.len() {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "expected {} enum payload value(s), found {}",
+                        payload_tys.len(),
+                        call.args.len()
+                    ))
+                    .with_span(call.span.clone(), "incorrect enum payload arity")
+                    .with_code("E0200"),
+                );
+            }
+            for (index, arg) in call.args.iter().enumerate() {
+                if index < payloads.len() {
+                    payloads[index] = Some(self.infer_expr(&arg.value, env));
+                } else {
+                    self.infer_expr(&arg.value, env);
+                }
+            }
+        }
+
+        let mut typed_payloads = Vec::with_capacity(payload_tys.len());
+        for (index, (payload, expected)) in payloads.into_iter().zip(&payload_tys).enumerate() {
+            let mut payload = payload.unwrap_or_else(|| TypedExpr {
+                ty: Ty::Error,
+                kind: TypedExprKind::Ident("_".into()),
+                span: call.span.clone(),
+            });
+            coerce_numeric_literal(&mut payload, expected);
+            if !payload.ty.compatible_with(expected) {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "enum payload {} type mismatch: expected `{expected}`, found `{}`",
+                        index + 1,
+                        payload.ty
+                    ))
+                    .with_span(payload.span.clone(), "payload type mismatch")
+                    .with_code("E0200"),
+                );
+            }
+            typed_payloads.push(payload);
+        }
+        Some(TypedExpr {
+            ty: Ty::Named(owner.clone(), Vec::new()),
+            kind: TypedExprKind::EnumConstruct {
+                enum_name: owner,
+                variant,
+                payloads: typed_payloads,
+            },
+            span: call.span.clone(),
+        })
+    }
+
+    fn infer_builtin_constructor_argument(
+        &mut self,
+        call: &ast::CallExpr,
+        expected_label: &str,
+        env: &mut LocalEnv,
+    ) -> TypedExpr {
+        if call.args.len() != 1 {
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "constructor expects exactly one payload value, found {}",
+                    call.args.len()
+                ))
+                .with_span(call.span.clone(), "incorrect payload arity")
+                .with_code("E0200"),
+            );
+        }
+        for extra in call.args.iter().skip(1) {
+            self.infer_expr(&extra.value, env);
+        }
+        if let Some(arg) = call.args.first() {
+            if let Some(label) = &arg.label {
+                if label != expected_label {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "constructor payload field is `{expected_label}`, not `{label}`"
+                        ))
+                        .with_span(arg.span.clone(), "incorrect payload field")
+                        .with_code("E0200"),
+                    );
+                }
+            }
+            self.infer_expr(&arg.value, env)
+        } else {
+            TypedExpr {
+                ty: Ty::Error,
+                kind: TypedExprKind::Ident("_".into()),
+                span: call.span.clone(),
+            }
+        }
+    }
+
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
+        self.check_call_effect(call);
+        if let Some(constructor) = self.infer_enum_constructor_call(call, env) {
+            return constructor;
+        }
         if let Expr::Member(member) = call.callee.as_ref() {
             if let Some(method_call) = self.infer_trait_method_call(call, member, env) {
                 return method_call;
@@ -2958,18 +3741,20 @@ impl<'s> TypeChecker<'s> {
             }
         }
         // Special handling for well-known constructors: Some, Ok, Err.
-        if let Expr::Ident(name, _) = call.callee.as_ref() {
-            match name.as_str() {
+        let builtin_variant = match call.callee.as_ref() {
+            Expr::Ident(name, _) => Some(name.as_str()),
+            Expr::Member(member) if matches!(member.object.as_ref(), Expr::Ident(owner, _) if
+                (owner == "Option" && matches!(member.field.as_str(), "Some" | "None"))
+                    || (owner == "Result" && matches!(member.field.as_str(), "Ok" | "Err"))) =>
+            {
+                Some(member.field.as_str())
+            }
+            _ => None,
+        };
+        if let Some(name) = builtin_variant {
+            match name {
                 "Some" => {
-                    let arg = call
-                        .args
-                        .first()
-                        .map(|a| self.infer_expr(&a.value, env))
-                        .unwrap_or_else(|| TypedExpr {
-                            ty: Ty::Unknown,
-                            kind: TypedExprKind::Ident("_".into()),
-                            span: call.span.clone(),
-                        });
+                    let arg = self.infer_builtin_constructor_argument(call, "value", env);
                     let inner_ty = arg.ty.clone();
                     return TypedExpr {
                         ty: Ty::Option(Box::new(inner_ty)),
@@ -2978,15 +3763,7 @@ impl<'s> TypeChecker<'s> {
                     };
                 }
                 "Ok" => {
-                    let arg = call
-                        .args
-                        .first()
-                        .map(|a| self.infer_expr(&a.value, env))
-                        .unwrap_or_else(|| TypedExpr {
-                            ty: Ty::Unknown,
-                            kind: TypedExprKind::Ident("_".into()),
-                            span: call.span.clone(),
-                        });
+                    let arg = self.infer_builtin_constructor_argument(call, "value", env);
                     let inner_ty = arg.ty.clone();
                     return TypedExpr {
                         ty: Ty::Result(Box::new(inner_ty), Box::new(Ty::Unknown)),
@@ -2995,15 +3772,7 @@ impl<'s> TypeChecker<'s> {
                     };
                 }
                 "Err" => {
-                    let arg = call
-                        .args
-                        .first()
-                        .map(|a| self.infer_expr(&a.value, env))
-                        .unwrap_or_else(|| TypedExpr {
-                            ty: Ty::Unknown,
-                            kind: TypedExprKind::Ident("_".into()),
-                            span: call.span.clone(),
-                        });
+                    let arg = self.infer_builtin_constructor_argument(call, "error", env);
                     let err_ty = arg.ty.clone();
                     return TypedExpr {
                         ty: Ty::Result(Box::new(Ty::Unknown), Box::new(err_ty)),

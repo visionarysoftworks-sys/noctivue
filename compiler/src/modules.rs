@@ -1681,6 +1681,18 @@ fn collect_qualified_expr(expr: &Expr, out: &mut Vec<(String, String, Span)>) {
                 collect_qualified_expr(e, out);
             }
         }
+        Expr::Route(route) => {
+            collect_qualified_expr(&route.scrutinee, out);
+            for arm in &route.arms {
+                if let Some(guard) = &arm.guard {
+                    collect_qualified_expr(guard, out);
+                }
+                match &arm.body {
+                    ast::MatchBody::Block(block) => collect_qualified_block(block, out),
+                    ast::MatchBody::Expr(expr) => collect_qualified_expr(expr, out),
+                }
+            }
+        }
         Expr::Closure(x) => collect_qualified_expr(&x.body, out),
         Expr::Spread(x) => collect_qualified_expr(&x.expr, out),
         _ => {}
@@ -1917,6 +1929,18 @@ fn collect_used_expr(expr: &Expr, used: &mut HashMap<String, Span>) {
                 collect_used_expr(e, used);
             }
         }
+        Expr::Route(route) => {
+            collect_used_expr(&route.scrutinee, used);
+            for arm in &route.arms {
+                if let Some(guard) = &arm.guard {
+                    collect_used_expr(guard, used);
+                }
+                match &arm.body {
+                    ast::MatchBody::Block(block) => collect_used_block(block, used),
+                    ast::MatchBody::Expr(expr) => collect_used_expr(expr, used),
+                }
+            }
+        }
         Expr::Closure(x) => collect_used_expr(&x.body, used),
         Expr::Spread(x) => collect_used_expr(&x.expr, used),
         _ => {}
@@ -2064,6 +2088,11 @@ fn collect_bound_pattern(pattern: &ast::Pattern, bound: &mut HashSet<String>) {
         ast::Pattern::Variant(_, args, _) => {
             for a in args {
                 collect_bound_pattern(a, bound);
+            }
+        }
+        ast::Pattern::NamedVariant(_, fields, _) => {
+            for (_, pattern) in fields {
+                collect_bound_pattern(pattern, bound);
             }
         }
         _ => {}
@@ -2382,6 +2411,18 @@ fn rewrite_expr(expr: &mut Expr, aliases: &ModuleAliases) {
         Expr::Tuple(elements, _) => {
             for e in elements {
                 rewrite_expr(e, aliases);
+            }
+        }
+        Expr::Route(route) => {
+            rewrite_expr(&mut route.scrutinee, aliases);
+            for arm in &mut route.arms {
+                if let Some(guard) = &mut arm.guard {
+                    rewrite_expr(guard, aliases);
+                }
+                match &mut arm.body {
+                    ast::MatchBody::Block(block) => rewrite_block(block, aliases),
+                    ast::MatchBody::Expr(expr) => rewrite_expr(expr, aliases),
+                }
             }
         }
         Expr::Closure(x) => rewrite_expr(&mut x.body, aliases),

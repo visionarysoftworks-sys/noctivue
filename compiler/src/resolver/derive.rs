@@ -307,6 +307,7 @@ impl Cx {
                 stmts: body,
                 span: self.span.clone(),
             }),
+            is_otherwise: false,
             span: self.span.clone(),
         }
     }
@@ -332,6 +333,7 @@ impl Cx {
                 stmts: body,
                 span: self.span.clone(),
             }),
+            is_otherwise: false,
             span: self.span.clone(),
         }
     }
@@ -378,6 +380,7 @@ impl Cx {
                         stmts: some_body,
                         span: self.span.clone(),
                     }),
+                    is_otherwise: false,
                     span: self.span.clone(),
                 },
                 MatchArm {
@@ -391,6 +394,7 @@ impl Cx {
                         stmts: none_body,
                         span: self.span.clone(),
                     }),
+                    is_otherwise: false,
                     span: self.span.clone(),
                 },
             ],
@@ -540,6 +544,7 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
                                 stmts: pair_some,
                                 span: cx.span.clone(),
                             }),
+                            is_otherwise: false,
                             span: cx.span.clone(),
                         },
                         MatchArm {
@@ -553,6 +558,7 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
                                 stmts: vec![pair_none],
                                 span: cx.span.clone(),
                             }),
+                            is_otherwise: false,
                             span: cx.span.clone(),
                         },
                     ],
@@ -578,6 +584,7 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
     stmts.push(Stmt::Expr(cx.ident("out")));
     FunctionDecl {
         name: format!("to_json_{tname}"),
+        effect: FunctionEffect::Unspecified,
         generic_params: Vec::new(),
         params: vec![Param {
             name: "v".to_string(),
@@ -964,6 +971,7 @@ fn build_from_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> 
     flat.extend(tail);
     FunctionDecl {
         name: format!("from_json_{tname}"),
+        effect: FunctionEffect::Unspecified,
         generic_params: Vec::new(),
         params: vec![Param {
             name: "doc".to_string(),

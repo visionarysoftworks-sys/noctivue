@@ -97,6 +97,15 @@ fn nullary_enum_constructors_keep_their_declared_type() {
 }
 
 #[test]
+fn qualified_nullary_state_constructors_keep_their_owner() {
+    compile_source_to_object(
+        "qualified-nullary-state",
+        "state First:\n    Only\n\nstate Second:\n    Other\n    Only\n\nderive first() -> First:\n    First.Only()\n\nderive second() -> Second:\n    Second.Only()\n\nmain():\n    let first_value = first()\n    let second_value = second()\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
 fn sizeof_and_alignof_lower_to_native_code() {
     compile_source_to_object(
         "layout-intrinsics",

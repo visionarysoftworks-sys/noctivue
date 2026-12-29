@@ -20,7 +20,8 @@ pub struct LoweringContext {
     func_infos: Vec<(String, FuncId, FuncSig)>,
     next_local_index: u32,
     enum_variants: HashMap<String, (String, u32)>,
-    enum_payload_types: HashMap<String, Vec<Ty>>,
+    enum_variants_by_qualified: HashMap<(String, String), u32>,
+    enum_payload_types_by_qualified: HashMap<(String, String), Vec<Ty>>,
     /// Mode tag applied to every type/signature this lowering produces.
     /// The single-IR invariant (NIR.md §2) is that lowering the same HIR
     /// under either mode yields the same instruction *shape* — mode may
@@ -52,7 +53,8 @@ impl LoweringContext {
         let mut nir_module = NirModule::new();
 
         let mut enum_variants = HashMap::new();
-        let mut enum_payload_types = HashMap::new();
+        let mut enum_variants_by_qualified = HashMap::new();
+        let mut enum_payload_types_by_qualified = HashMap::new();
         let mut const_values = HashMap::new();
 
         for s in &module.structs {
@@ -68,7 +70,10 @@ impl LoweringContext {
             nir_module.add_type_def(e.name.clone(), Ty::Named(e.name.clone(), vec![]));
             for (i, (variant_name, payload_types)) in e.variants.iter().enumerate() {
                 enum_variants.insert(variant_name.clone(), (e.name.clone(), i as u32));
-                enum_payload_types.insert(variant_name.clone(), payload_types.clone());
+                enum_variants_by_qualified
+                    .insert((e.name.clone(), variant_name.clone()), i as u32);
+                enum_payload_types_by_qualified
+                    .insert((e.name.clone(), variant_name.clone()), payload_types.clone());
             }
         }
         for t in &module.traits {
@@ -102,7 +107,8 @@ impl LoweringContext {
             func_infos: Vec::new(),
             next_local_index: 0,
             enum_variants,
-            enum_payload_types,
+            enum_variants_by_qualified,
+            enum_payload_types_by_qualified,
             mode: Mode::Native,
             loop_exit: None,
             loop_cont: None,
@@ -128,6 +134,18 @@ impl LoweringContext {
         {
             nir_func.add_block(block);
         }
+    }
+
+    fn enum_variant_tag(&self, enum_name: &str, variant: &str) -> Option<u32> {
+        self.enum_variants_by_qualified
+            .get(&(enum_name.to_string(), variant.to_string()))
+            .copied()
+            .or_else(|| {
+                self.enum_variants
+                    .get(variant)
+                    .filter(|(owner, _)| owner == enum_name)
+                    .map(|(_, tag)| *tag)
+            })
     }
 
     /// Redirect emission after a control-flow split inside an expression.
@@ -1843,14 +1861,20 @@ impl LoweringContext {
                             else_block: next_id,
                         });
                     }
-                    _ if self.enum_variants.contains_key(name) => {
+                    _ if matches!(scrut_ty, Ty::Named(enum_name, _)
+                        if self.enum_variant_tag(enum_name, name).is_some()) => {
                         let tag = self.fresh_value();
                         test.add_instr(Instr::EnumTag {
                             dst: tag,
                             src: scrut_val,
                         });
                         let expected = self.fresh_value();
-                        let idx = self.enum_variants.get(name).map(|(_, t)| *t).unwrap_or(0);
+                        let idx = match scrut_ty {
+                            Ty::Named(enum_name, _) => {
+                                self.enum_variant_tag(enum_name, name).unwrap_or(0)
+                            }
+                            _ => 0,
+                        };
                         test.add_instr(Instr::Const {
                             dst: expected,
                             value: ConstValue::Int(idx as i128),
@@ -1904,15 +1928,24 @@ impl LoweringContext {
             TypedPattern::Wildcard | TypedPattern::Literal(_) => {}
             TypedPattern::Variant(name, subs) => {
                 let is_prelude_ctor = matches!(name.as_str(), "Some" | "Ok" | "Err");
-                if (is_prelude_ctor && subs.len() == 1) || self.enum_variants.contains_key(name) {
+                let enum_name = match scrut_ty {
+                    Ty::Named(enum_name, _) => Some(enum_name.as_str()),
+                    _ => None,
+                };
+                let is_user_variant = enum_name
+                    .and_then(|enum_name| self.enum_variant_tag(enum_name, name))
+                    .is_some();
+                if (is_prelude_ctor && subs.len() == 1) || is_user_variant {
                     for (i, sub) in subs.iter().enumerate() {
                         let payload_ty = match (scrut_ty, name.as_str()) {
                             (Ty::Option(inner), "Some") => inner.as_ref().clone(),
                             (Ty::Result(ok, _), "Ok") => ok.as_ref().clone(),
                             (Ty::Result(_, err), "Err") => err.as_ref().clone(),
-                            _ => self
-                                .enum_payload_types
-                                .get(name)
+                            _ => enum_name
+                                .and_then(|enum_name| {
+                                    self.enum_payload_types_by_qualified
+                                        .get(&(enum_name.to_string(), name.clone()))
+                                })
                                 .and_then(|types| types.get(i))
                                 .cloned()
                                 .unwrap_or(Ty::Unknown),
@@ -2201,21 +2234,25 @@ impl LoweringContext {
                     } else {
                         self.fresh_value()
                     }
-                } else if let Some((enum_name, tag)) = self.enum_variants.get(name).cloned() {
-                    let tag_val = self.fresh_value();
-                    nir_block.add_instr(Instr::Const {
-                        dst: tag_val,
-                        value: ConstValue::Int(tag as i128),
-                        ty: NirTy::new(Ty::Int, self.mode),
-                    });
-                    let dst = self.fresh_value();
-                    nir_block.add_instr(Instr::EnumNew {
-                        dst,
-                        tag: tag_val,
-                        fields: Vec::new(),
-                        ty: NirTy::new(enum_expression_type(&expr.ty, &enum_name), self.mode),
-                    });
-                    dst
+                } else if let Ty::Named(enum_name, _) = &expr.ty {
+                    if let Some(tag) = self.enum_variant_tag(enum_name, name) {
+                        let tag_val = self.fresh_value();
+                        nir_block.add_instr(Instr::Const {
+                            dst: tag_val,
+                            value: ConstValue::Int(tag as i128),
+                            ty: NirTy::new(Ty::Int, self.mode),
+                        });
+                        let dst = self.fresh_value();
+                        nir_block.add_instr(Instr::EnumNew {
+                            dst,
+                            tag: tag_val,
+                            fields: Vec::new(),
+                            ty: NirTy::new(enum_expression_type(&expr.ty, enum_name), self.mode),
+                        });
+                        dst
+                    } else {
+                        self.fresh_value()
+                    }
                 } else {
                     self.fresh_value()
                 }
@@ -2252,23 +2289,25 @@ impl LoweringContext {
 
                 if let TypedExprKind::Ident(name) = &callee.kind {
                     if args.is_empty() {
-                        if let Some((enum_name, tag)) = self.enum_variants.get(name).cloned() {
-                            let tag_dst = self.fresh_value();
-                            nir_block.add_instr(Instr::Const {
-                                dst: tag_dst,
-                                value: ConstValue::Int(tag as i128),
-                                ty: NirTy::new(Ty::Int, self.mode),
-                            });
-                            nir_block.add_instr(Instr::EnumNew {
-                                dst,
-                                tag: tag_dst,
-                                fields: Vec::new(),
-                                ty: NirTy::new(
-                                    enum_expression_type(&expr.ty, &enum_name),
-                                    self.mode,
-                                ),
-                            });
-                            return dst;
+                        if let Ty::Named(enum_name, _) = &expr.ty {
+                            if let Some(tag) = self.enum_variant_tag(enum_name, name) {
+                                let tag_dst = self.fresh_value();
+                                nir_block.add_instr(Instr::Const {
+                                    dst: tag_dst,
+                                    value: ConstValue::Int(tag as i128),
+                                    ty: NirTy::new(Ty::Int, self.mode),
+                                });
+                                nir_block.add_instr(Instr::EnumNew {
+                                    dst,
+                                    tag: tag_dst,
+                                    fields: Vec::new(),
+                                    ty: NirTy::new(
+                                        enum_expression_type(&expr.ty, enum_name),
+                                        self.mode,
+                                    ),
+                                });
+                                return dst;
+                            }
                         }
                     }
                 }
@@ -2972,11 +3011,7 @@ impl LoweringContext {
                 }
             }
             TypedExprKind::EnumVariant { enum_name, variant } => {
-                let tag = self
-                    .enum_variants
-                    .get(variant)
-                    .map(|(_, t)| *t)
-                    .unwrap_or(0);
+                let tag = self.enum_variant_tag(enum_name, variant).unwrap_or(0);
                 let tag_dst = ValueId(self.next_local_index);
                 self.next_local_index += 1;
                 nir_block.add_instr(Instr::Const {
@@ -2999,11 +3034,7 @@ impl LoweringContext {
                 variant,
                 payloads,
             } => {
-                let tag = self
-                    .enum_variants
-                    .get(variant)
-                    .map(|(_, tag)| *tag)
-                    .unwrap_or(0);
+                let tag = self.enum_variant_tag(enum_name, variant).unwrap_or(0);
                 let tag_value = self.fresh_value();
                 nir_block.add_instr(Instr::Const {
                     dst: tag_value,

@@ -29,7 +29,9 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{BareDecl, Expr, FieldDecl, FunctionBody, FunctionDecl, Stmt, StructDecl};
+use crate::ast::{
+    BareDecl, Expr, FieldDecl, FunctionBody, FunctionDecl, FunctionEffect, Stmt, StructDecl,
+};
 use crate::diagnostics::{Diagnostic, DiagnosticSink};
 
 /// The outcome of classifying a [`BareDecl`].
@@ -229,6 +231,7 @@ fn is_call_expr(stmt: &Stmt) -> bool {
 fn bare_to_function(decl: &BareDecl) -> FunctionDecl {
     FunctionDecl {
         name: decl.name.clone(),
+        effect: FunctionEffect::Unspecified,
         generic_params: Vec::new(),
         params: decl.params.clone().unwrap_or_default(),
         return_ty: decl.return_ty.clone(),
