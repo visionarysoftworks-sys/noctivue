@@ -34,6 +34,9 @@ image = { version = "0.25.9", default-features = false, features = ["bmp", "gif"
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 winit = { version = "0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = { version = "0.10", optional = true, features = ["v4_10"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 fontdb = "0.23.0"
 fontdue = "0.9.5"
@@ -49,3 +52,4 @@ skia = ["dep:skia-safe"]
 skia-gl = ["skia", "skia-safe/gl", "dep:glutin", "dep:raw-window-handle"]
 accesskit = ["dep:accesskit"]
 a11y = ["accesskit", "dep:accesskit_winit", "dep:accesskit_windows"]
+gtk4-spike = ["dep:gtk4", "skia"]

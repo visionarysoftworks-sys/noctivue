@@ -58,6 +58,8 @@ pub mod skia_gl;
 pub mod gui_text;
 pub mod gui_window_registry;
 pub mod ui_engine;
+#[cfg(all(test, target_os = "linux", feature = "gtk4-spike"))]
+mod ui_engine_gtk4_composition_spike;
 #[cfg(all(test, windows, feature = "skia-gl"))]
 mod ui_engine_win32_composition_spike;
 #[cfg(windows)]

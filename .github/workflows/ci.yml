@@ -34,6 +34,92 @@ jobs:
       - name: Win64 UI-M2 app build and PE architecture gate
         run: cargo test --target x86_64-pc-windows-msvc -p noct-cli --test gui_m2
 
+  ui-engine-gtk4-composition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      GTK_A11Y: atspi
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install GTK4, Skia, virtual display, and AT-SPI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            at-spi2-core \
+            dbus-x11 \
+            libegl1-mesa-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libgl1-mesa-dev \
+            libgtk-4-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            imagemagick \
+            pkg-config \
+            python3-pyatspi \
+            xauth \
+            xvfb
+
+      - name: Run GTK4/Skia sibling composition and AT-SPI probes
+        run: |
+          mkdir -p artifacts
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" bash -euo pipefail -c '
+            log="$RUNNER_TEMP/gtk4-composition-test.log"
+            GDK_SCALE=1 cargo test -p runtime-native --features gtk4-spike --lib \
+              ui_engine_gtk4_composition_spike::gtk4_sibling_composition_preserves_order_input_clip_and_accessibility \
+              -- --nocapture >"$log" 2>&1 &
+            test_pid=$!
+
+            ready=false
+            for attempt in $(seq 1 1200); do
+              if grep -q "GTK4 composition spike ready" "$log"; then
+                ready=true
+                break
+              fi
+              if ! kill -0 "$test_pid" 2>/dev/null; then
+                cat "$log"
+                wait "$test_pid"
+              fi
+              sleep 1
+            done
+            if [ "$ready" != true ]; then
+              cat "$log"
+              echo "GTK4 test did not open its window in time" >&2
+              kill "$test_pid" 2>/dev/null || true
+              wait "$test_pid"
+            fi
+
+            import -window root "$GITHUB_WORKSPACE/artifacts/gtk4-composition.png"
+            /usr/bin/python3 runtime-native/tests/gtk4_atspi_probe.py
+            wait "$test_pid"
+            cat "$log"
+
+            GDK_SCALE=2 cargo test -p runtime-native --features gtk4-spike --lib \
+              ui_engine_gtk4_composition_spike::gtk4_sibling_composition_preserves_order_input_clip_and_accessibility \
+              -- --nocapture
+          '
+
+      - name: Upload GTK4 composition screenshot and trace
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gtk4-composition-evidence
+          path: |
+            artifacts/gtk4-composition.png
+            ${{ runner.temp }}/gtk4-composition-test.log
+          if-no-files-found: warn
+
   gates:
     runs-on: ubuntu-latest
     steps:

@@ -164,8 +164,9 @@ ownership was not proven in the isolated spike. DirectComposition is not
 selected by this gate because the sibling-HWND path supplies tested z-order
 and no DirectComposition binding is available in `windows-sys 0.61.2`.
 Multiple custom islands and production resource/performance measurements
-remain separate performance work. GTK 4 is blocked by the absent WSL
-distribution and GTK 4 runtime, not by a code failure.
+remain separate performance work. GitHub Actions provides the GTK 4 host via
+an Ubuntu runner, so local WSL installation is not required; the first
+headless GTK4/AT-SPI run is being added as an opt-in CI spike.
 
 **Exit:** record which operations work, their thread/lifetime requirements,
 the minimum surface/window structure required for arbitrary ordering, and any
@@ -181,6 +182,19 @@ Create a GTK 4 host with a native control and one custom-rendered node in a
 shared scene. Determine GTK/GLib event-loop ownership and how the existing
 window/render path can integrate without nested-loop deadlocks. Exercise
 ordering, clipping, transforms, input, focus, and AT-SPI.
+
+**Linux runner implementation:** `runtime-native/src/ui_engine_gtk4_composition_spike.rs`
+is compiled only for Linux tests with the opt-in `gtk4-spike` feature. A
+`GtkFixed` scene places a semantic GTK button over a `GtkDrawingArea`; the
+drawing callback renders a retained Skia display list to a CPU raster and
+hands the pixels to GTK's Cairo drawing context. The spike changes sibling
+order, checks GTK hit-testing and focus, exercises clipping, resize, and a
+GSK child transform, and leaves GTK/GLib in sole ownership of the event loop.
+`.github/workflows/ci.yml` installs GTK4, Skia, Xvfb, DBus, and AT-SPI on
+`ubuntu-latest`, runs the probe at `GDK_SCALE=1` and `2`, verifies the live
+accessible tree, and uploads a root-window screenshot plus trace. This is a
+software-raster/widget-composition feasibility test, not the production GPU
+adapter or a physical-display performance result.
 
 **Exit:** the same composition contract is either demonstrated on GTK 4 or
 the exact limitation is recorded. If required arbitrary composition cannot
