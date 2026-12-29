@@ -108,11 +108,11 @@ fn gtk4_sibling_composition_preserves_order_input_clip_and_accessibility() {
                         [36, 48, 64],
                         None,
                     )
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| format!("{error:?}"))?;
                 let mut pixels = vec![0u32; width as usize * height as usize];
                 renderer
                     .read_xrgb(&mut pixels)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| format!("{error:?}"))?;
                 let bytes = pixels
                     .into_iter()
                     .flat_map(u32::to_ne_bytes)
@@ -179,6 +179,7 @@ fn gtk4_sibling_composition_preserves_order_input_clip_and_accessibility() {
             area_for_timeout.set_size_request(300, 170);
             fixed_for_timeout.move_(&area_for_timeout, 4.0, 2.0);
             fixed_for_timeout.queue_draw();
+            let app_for_quit = app_for_timeout.clone();
             gtk4::glib::timeout_add_local_once(Duration::from_millis(250), move || {
                 let surface_resized =
                     area_for_timeout.width() > old_size.0 && area_for_timeout.height() > old_size.1;
