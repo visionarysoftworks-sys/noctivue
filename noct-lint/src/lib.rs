@@ -471,8 +471,11 @@ fn collect_item_refs(item: &Item, refs: &mut HashSet<String>) {
                 collect_item_refs(&Item::Function(m.clone()), refs);
             }
         }
+        Item::Alias(alias) => collect_type_refs(&alias.target, refs),
         Item::Const(c) => {
-            collect_type_refs(&c.ty, refs);
+            if let Some(ty) = &c.ty {
+                collect_type_refs(ty, refs);
+            }
             collect_expr_refs(&c.value, refs);
         }
         Item::Static(s) => {
@@ -634,6 +637,18 @@ fn collect_expr_refs(expr: &Expr, refs: &mut HashSet<String>) {
             }
         }
         Expr::Closure(c) => collect_expr_refs(&c.body, refs),
+        Expr::Route(route) => {
+            collect_expr_refs(&route.scrutinee, refs);
+            for arm in &route.arms {
+                if let Some(guard) = &arm.guard {
+                    collect_expr_refs(guard, refs);
+                }
+                match &arm.body {
+                    compiler::ast::MatchBody::Block(block) => collect_block_refs(block, refs),
+                    compiler::ast::MatchBody::Expr(expr) => collect_expr_refs(expr, refs),
+                }
+            }
+        }
         Expr::Spread(s) => collect_expr_refs(&s.expr, refs),
     }
 }
@@ -654,6 +669,7 @@ fn collect_type_refs(ty: &TypeExpr, refs: &mut HashSet<String>) {
         TypeExpr::Collection(inner, _) => collect_type_refs(inner, refs),
         TypeExpr::FixedArray(inner, _, _) => collect_type_refs(inner, refs),
         TypeExpr::Pointer(inner, _, _) => collect_type_refs(inner, refs),
+        TypeExpr::Reference(inner, _, _) => collect_type_refs(inner, refs),
         TypeExpr::Function(params, ret, _) => {
             for p in params {
                 collect_type_refs(p, refs);

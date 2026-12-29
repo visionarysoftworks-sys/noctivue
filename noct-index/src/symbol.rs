@@ -206,6 +206,21 @@ fn walk_items(
             }
             Item::Trait(decl) => push_trait(out, path, source, decl, container, exported),
             Item::Impl(block) => push_impl(out, path, source, block, container, exported),
+            Item::Alias(alias) => push(
+                out,
+                path,
+                &alias.name,
+                SymbolKind::Other,
+                alias.span.clone(),
+                container,
+                format!(
+                    "alias {}: {}",
+                    alias.name,
+                    type_string(&alias.target)
+                ),
+                exported,
+                source,
+            ),
             Item::Derive(_) => {}
             Item::Const(decl) => push(
                 out,
@@ -214,7 +229,14 @@ fn walk_items(
                 SymbolKind::Const,
                 decl.span.clone(),
                 container,
-                format!("const {}: {}", decl.name, type_string(&decl.ty)),
+                format!(
+                    "const {}: {}",
+                    decl.name,
+                    decl.ty
+                        .as_ref()
+                        .map(type_string)
+                        .unwrap_or_else(|| "inferred".to_string())
+                ),
                 exported,
                 source,
             ),

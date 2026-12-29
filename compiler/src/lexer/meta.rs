@@ -47,6 +47,35 @@ impl Keyword {
     }
 }
 
+/// One parser-contextual syntax role. These spellings remain identifiers in
+/// the lexer and are recognized by the parser only in their documented roles.
+pub struct ContextualForm {
+    /// The exact source spelling.
+    pub text: &'static str,
+    /// The TextMate scope used to distinguish role words from identifiers.
+    pub textmate_scope: &'static str,
+}
+
+const CONTEXTUAL_FORMS: &[ContextualForm] = &[
+    ContextualForm { text: "alias", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "archetype", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "contract", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "extend", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "ffi", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "layout", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "otherwise", textmate_scope: "keyword.control.noctivue" },
+    ContextualForm { text: "private", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "route", textmate_scope: "keyword.control.noctivue" },
+    ContextualForm { text: "shift", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "state", textmate_scope: "keyword.declaration.noctivue" },
+];
+
+/// Contextual language forms; unlike [`keywords`], these are not lexer
+/// keywords and remain valid identifiers outside their syntactic roles.
+pub fn contextual_forms() -> &'static [ContextualForm] {
+    CONTEXTUAL_FORMS
+}
+
 /// Every keyword and literal word, grouped per LANGUAGE_SPEC.md section 7.
 const KEYWORD_TABLE: &[Keyword] = &[
     // 7.1 Core keywords.
@@ -160,6 +189,20 @@ mod tests {
                 kw.text
             );
             assert_eq!(len, kw.text.len(), "keyword {:?} not fully consumed", kw.text);
+        }
+    }
+
+    #[test]
+    fn contextual_forms_remain_identifiers() {
+        for form in contextual_forms() {
+            let (token, len) = first_token(form.text);
+            assert_eq!(
+                token,
+                Token::Ident(form.text.to_string()),
+                "contextual spelling {:?} must remain an identifier",
+                form.text
+            );
+            assert_eq!(len, form.text.len());
         }
     }
 

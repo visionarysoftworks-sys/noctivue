@@ -352,7 +352,20 @@ fn current_language_symbols_and_keyword_completions_are_exposed() {
     let completion =
         serde_json::to_string(completion.get("result").unwrap_or(&serde_json::Value::Null))
             .expect("serialize completions");
-    for keyword in ["managed", "spawn", "yield"] {
+    for keyword in [
+        "managed",
+        "spawn",
+        "yield",
+        "archetype",
+        "state",
+        "shift",
+        "route",
+        "otherwise",
+        "contract",
+        "extend",
+        "alias",
+        "private",
+    ] {
         assert!(
             completion.contains(keyword),
             "completion missing {keyword:?}: {completion}"
@@ -1031,6 +1044,35 @@ fn completion_after_member_access_lists_struct_fields() {
         assert!(
             text.contains(field),
             "member completion missing {field}: {text}"
+        );
+    }
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn route_arm_completion_uses_qualified_state_variants() {
+    let app = "state Direction:\n    North\n    South\n\nderive number(direction: Direction) -> Int:\n    route direction:\n        Direction.North: 1\n        Direction.South: 2\n";
+    let base = feature_workspace("route-completion", app);
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    let uri = file_uri(&app_main_path(&base));
+    open_document(&mut conn, &uri, app, 1);
+    let (line, character) = position_of(app, "Direction.South: 2");
+    let result = request_result(
+        &mut conn,
+        2,
+        "textDocument/completion",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": line, "character": character }
+        }),
+    );
+    let text = serde_json::to_string(&result).unwrap_or_default();
+    for label in ["Direction.North", "Direction.South", "otherwise"] {
+        assert!(
+            text.contains(&format!("\"label\":\"{label}\"")),
+            "route completion missing {label:?}: {text}"
         );
     }
     let _ = child.kill();

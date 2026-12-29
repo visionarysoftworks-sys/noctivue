@@ -89,6 +89,9 @@ fn complete(
     if let Some(items) = import_completions(context, text, offset) {
         return items;
     }
+    if let Some(items) = route_arm_completions(context, analysis, offset) {
+        return items;
+    }
     if let Some(items) = match_arm_completions(context, analysis, offset) {
         return items;
     }
@@ -610,6 +613,11 @@ struct MatchFinder {
     best: Option<compiler::ast::MatchStmt>,
 }
 
+struct RouteFinder {
+    offset: usize,
+    best: Option<ast::RouteExpr>,
+}
+
 impl AstVisitor for MatchFinder {
     fn stmt(&mut self, stmt: &Stmt) {
         if let Stmt::Match(decl) = stmt {
@@ -624,6 +632,40 @@ impl AstVisitor for MatchFinder {
             }
         }
     }
+}
+
+impl AstVisitor for RouteFinder {
+    fn expr(&mut self, expr: &Expr) {
+        if let Expr::Route(route) = expr {
+            if route.span.start <= self.offset
+                && self.offset <= route.span.end
+                && self
+                    .best
+                    .as_ref()
+                    .is_none_or(|best| route.span.start >= best.span.start)
+            {
+                self.best = Some((**route).clone());
+            }
+        }
+    }
+}
+
+fn route_arm_completions(
+    context: &RequestContext,
+    analysis: &AnalysisResult,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let mut finder = RouteFinder { offset, best: None };
+    ast_util::visit_program(&analysis.resolved, &mut finder);
+    let route = finder.best?;
+    arm_completions(
+        context,
+        analysis,
+        offset,
+        &route.scrutinee,
+        route.span.start,
+        true,
+    )
 }
 
 fn match_arm_completions(
@@ -643,10 +685,37 @@ fn match_arm_completions(
     let mut finder = MatchFinder { offset, best: None };
     ast_util::visit_program(&analysis.resolved, &mut finder);
     let match_stmt = finder.best?;
+    arm_completions(
+        context,
+        analysis,
+        offset,
+        &match_stmt.scrutinee,
+        match_stmt.span.start,
+        false,
+    )
+}
+
+fn arm_completions(
+    context: &RequestContext,
+    analysis: &AnalysisResult,
+    offset: usize,
+    scrutinee: &Expr,
+    arm_span_start: usize,
+    qualified_variants: bool,
+) -> Option<Vec<CompletionItem>> {
+    let text = &analysis.source;
+    // Pattern position only: the line so far is blank or a partial name
+    // (a body line carries `:` or other syntax and is left alone).
+    let before = &text[..offset];
+    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let prefix = before[line_start..].trim_start();
+    if !prefix.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
     // The cursor must be on a line inside the arm block, not on the match
     // line itself.
     let index = LineIndex::new(text);
-    let match_line = index.line_of(match_stmt.span.start.min(text.len()));
+    let match_line = index.line_of(arm_span_start.min(text.len()));
     let cursor_line = index.line_of(offset.min(text.len()));
     if cursor_line <= match_line {
         return None;
@@ -660,12 +729,15 @@ fn match_arm_completions(
     if indent(cursor_line) <= indent(match_line) {
         return None;
     }
-    let type_name = scrutinee_enum_name(analysis, &match_stmt.scrutinee, offset)?;
+    let type_name = scrutinee_enum_name(analysis, scrutinee, offset)?;
     let mut items: Vec<CompletionItem> = ast_member_items(&analysis.resolved, &type_name)
         .into_iter()
         .filter(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER))
         .map(|mut item| {
             item.label = pattern_label(&item.label);
+            if qualified_variants {
+                item.label = format!("{type_name}.{}", item.label);
+            }
             item
         })
         .collect();
@@ -675,13 +747,26 @@ fn match_arm_completions(
             .filter(|symbol| symbol.kind == noct_index::SymbolKind::Variant)
         {
             let payload = variant_payload(&symbol.name, &symbol.signature);
-            items.push(variant_item(&symbol.name, &payload, VariantStyle::Pattern));
+            let name = if qualified_variants {
+                format!("{type_name}.{}", symbol.name)
+            } else {
+                symbol.name.clone()
+            };
+            items.push(variant_item(&name, &payload, VariantStyle::Pattern));
         }
     }
     items.push(CompletionItem {
-        label: "_".to_string(),
+        label: if qualified_variants {
+            "otherwise".to_string()
+        } else {
+            "_".to_string()
+        },
         kind: Some(CompletionItemKind::KEYWORD),
-        detail: Some("wildcard arm".to_string()),
+        detail: Some(if qualified_variants {
+            "fallback route row".to_string()
+        } else {
+            "wildcard arm".to_string()
+        }),
         ..Default::default()
     });
     dedup_items(&mut items);

@@ -301,7 +301,24 @@ fn append_item_symbols(
                 SymbolKind::CONSTANT,
                 &decl.span,
                 &name_span_in(text, &decl.span, &decl.name),
-                Some(compiler::ast::type_expr_to_string(&decl.ty)),
+                Some(
+                    decl.ty
+                        .as_ref()
+                        .map(compiler::ast::type_expr_to_string)
+                        .unwrap_or_else(|| "inferred".to_string()),
+                ),
+                Vec::new(),
+            )),
+            Item::Alias(alias) => symbols.push(ast_symbol(
+                text,
+                &alias.name,
+                SymbolKind::TYPE_PARAMETER,
+                &alias.span,
+                &name_span_in(text, &alias.span, &alias.name),
+                Some(format!(
+                    "alias: {}",
+                    compiler::ast::type_expr_to_string(&alias.target)
+                )),
                 Vec::new(),
             )),
             Item::Static(decl) => symbols.push(ast_symbol(

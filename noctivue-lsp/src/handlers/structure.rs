@@ -148,6 +148,7 @@ fn fold_item(text: &str, index: &LineIndex, item: &Item, out: &mut Vec<FoldingRa
                 fold_function_body(text, index, &method.body, out);
             }
         }
+        Item::Alias(_) => {}
         Item::Mod(decl) => {
             for stmt in &decl.items {
                 fold_stmt(text, index, stmt, out);
@@ -473,8 +474,11 @@ fn collect_item_spans(item: &Item, out: &mut Vec<Span>) {
                 collect_function_body_spans(&method.body, out);
             }
         }
+        Item::Alias(alias) => out.push(alias.span.clone()),
         Item::Const(decl) => {
-            collect_type_spans(&decl.ty, out);
+            if let Some(ty) = &decl.ty {
+                collect_type_spans(ty, out);
+            }
             collect_expr_spans(&decl.value, out);
         }
         Item::Static(decl) => {
@@ -643,6 +647,20 @@ fn collect_expr_spans(expr: &Expr, out: &mut Vec<Span>) {
             }
         }
         Expr::Closure(closure) => collect_expr_spans(&closure.body, out),
+        Expr::Route(route) => {
+            collect_expr_spans(&route.scrutinee, out);
+            for arm in &route.arms {
+                out.push(arm.span.clone());
+                collect_pattern_spans(&arm.pattern, out);
+                if let Some(guard) = &arm.guard {
+                    collect_expr_spans(guard, out);
+                }
+                match &arm.body {
+                    MatchBody::Block(block) => collect_block_spans(block, out),
+                    MatchBody::Expr(expr) => collect_expr_spans(expr, out),
+                }
+            }
+        }
         Expr::Spread(spread) => collect_expr_spans(&spread.expr, out),
     }
 }
@@ -662,7 +680,8 @@ fn collect_type_spans(ty: &TypeExpr, out: &mut Vec<Span>) {
         }
         TypeExpr::Collection(inner, _)
         | TypeExpr::FixedArray(inner, _, _)
-        | TypeExpr::Pointer(inner, _, _) => collect_type_spans(inner, out),
+        | TypeExpr::Pointer(inner, _, _)
+        | TypeExpr::Reference(inner, _, _) => collect_type_spans(inner, out),
         TypeExpr::Function(params, ret, _) | TypeExpr::CFunction(params, ret, _) => {
             for param in params {
                 collect_type_spans(param, out);
@@ -683,6 +702,12 @@ fn collect_pattern_spans(pattern: &AstPattern, out: &mut Vec<Span>) {
                 collect_pattern_spans(sub, out);
             }
         }
+        AstPattern::NamedVariant(_, fields, span) => {
+            out.push(span.clone());
+            for (_, pattern) in fields {
+                collect_pattern_spans(pattern, out);
+            }
+        }
     }
 }
 
@@ -698,6 +723,7 @@ fn item_span(item: &Item) -> Span {
         Item::Enum(decl) => decl.span.clone(),
         Item::Trait(decl) => decl.span.clone(),
         Item::Impl(decl) => decl.span.clone(),
+        Item::Alias(decl) => decl.span.clone(),
         Item::Const(decl) => decl.span.clone(),
         Item::Static(decl) => decl.span.clone(),
         Item::Mod(decl) => decl.span.clone(),

@@ -73,6 +73,15 @@ fn main() {
             format!(r"\b{}\b", regex::escape(kw.text)),
         ));
     }
+    // Contextual role words stay identifiers in the lexer; TextMate highlights
+    // their spellings for discoverability while semantic tokens retain the
+    // compiler's lexical classification.
+    for form in meta::contextual_forms() {
+        patterns.push(Pattern::simple(
+            form.textmate_scope,
+            format!(r"\b{}\b", regex::escape(form.text)),
+        ));
+    }
 
     // 5b. Package imports (`@ui`, `@std`): one distinct namespace token,
     // before operators so the `@` punctuation rule does not split it.

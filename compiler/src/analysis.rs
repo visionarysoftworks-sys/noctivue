@@ -2109,17 +2109,19 @@ pub fn get_completions(resolved: &Program) -> Vec<CompletionItem> {
             detail: Some(def.detail),
         });
     }
-    // Keep this aligned with the lexer keyword table. Reserved words are
-    // included so completion does not imply they are implemented syntax.
-    for kw in &[
-        "as", "async", "await", "break", "const", "continue", "else", "export", "false", "for",
-        "if", "import", "in", "let", "loop", "match", "mod", "return", "true", "use", "var",
-        "while", "derive", "enum", "fn", "impl", "struct", "trait", "type", "unsafe", "owned",
-        "borrow", "managed", "weak", "unowned", "task", "actor", "defer", "extern", "macro",
-        "native", "operator", "protocol", "reflect", "spawn", "static", "where", "yield",
-    ] {
+    // Source vocabulary comes from the same metadata consumed by the syntax
+    // highlighter. Contextual forms are suggestions, not reserved identifiers.
+    for kw in crate::lexer::meta::keywords()
+        .iter()
+        .map(|keyword| keyword.text)
+        .chain(
+            crate::lexer::meta::contextual_forms()
+                .iter()
+                .map(|form| form.text),
+        )
+    {
         items.push(CompletionItem {
-            label: (*kw).to_string(),
+            label: kw.to_string(),
             kind: CompletionKind::Keyword,
             detail: Some("keyword".to_string()),
         });
@@ -3211,11 +3213,36 @@ fn push_type_hint(
 mod tests {
     use super::*;
     use crate::diagnostics::Severity;
+    use std::collections::HashSet;
 
     /// Distinguishes concurrent tests' scratch directories.
     static NEXT_TMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     const DEMO: &str = "fn greet(name: String) -> String:\n    name\n\nfn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    print(greet(\"World\"))\n    let user = greet(\"Bob\")\n    print(\"User 99: {user}\")\n";
+
+    #[test]
+    fn completions_include_contextual_redesign_forms() {
+        let program = parse_resolved("");
+        let labels: HashSet<String> = get_completions(&program)
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        for form in [
+            "archetype",
+            "state",
+            "shift",
+            "route",
+            "otherwise",
+            "contract",
+            "extend",
+            "alias",
+            "private",
+            "ffi",
+            "layout",
+        ] {
+            assert!(labels.contains(form), "missing completion for {form}");
+        }
+    }
 
     fn hover_text_at(source: &str, line: u32, character: u32) -> Option<String> {
         let a = analyze_file("test.nv", source);

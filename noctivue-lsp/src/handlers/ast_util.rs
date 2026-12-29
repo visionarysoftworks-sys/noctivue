@@ -33,7 +33,7 @@ fn visit_item(item: &Item, visitor: &mut impl AstVisitor) {
         }
         Item::Function(decl) => visit_function(decl, visitor),
         Item::Task(decl) => visit_block(&decl.body, visitor),
-        Item::Trait(_) | Item::Struct(_) | Item::Enum(_) | Item::Derive(_) => {}
+        Item::Trait(_) | Item::Struct(_) | Item::Enum(_) | Item::Alias(_) | Item::Derive(_) => {}
         Item::Impl(block) => {
             for method in &block.methods {
                 visit_function(method, visitor);
@@ -190,6 +190,18 @@ fn visit_expr(expr: &Expr, visitor: &mut impl AstVisitor) {
             }
         }
         Expr::Closure(closure) => visit_expr(&closure.body, visitor),
+        Expr::Route(route) => {
+            visit_expr(&route.scrutinee, visitor);
+            for arm in &route.arms {
+                if let Some(guard) = &arm.guard {
+                    visit_expr(guard, visitor);
+                }
+                match &arm.body {
+                    MatchBody::Block(block) => visit_block(block, visitor),
+                    MatchBody::Expr(expr) => visit_expr(expr, visitor),
+                }
+            }
+        }
         Expr::Spread(spread) => visit_expr(&spread.expr, visitor),
         Expr::Literal(_, _) | Expr::Ident(_, _) => {}
     }
