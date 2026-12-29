@@ -18,7 +18,7 @@ while time.monotonic() < deadline:
     nodes = list(descendants(desktop))
     button = any(
         node.name == "Native GTK button"
-        and "push button" in node.getRoleName().lower()
+        and node.getRoleName().lower() == "button"
         for node in nodes
     )
     surface = any(
