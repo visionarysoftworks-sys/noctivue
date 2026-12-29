@@ -231,6 +231,21 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     }
                     continue;
                 }
+                b'#' if !(i + 1 < src.len() && src.as_bytes()[i + 1] == b'[') => {
+                    // `#` and `##` comments do not contribute indentation.
+                    i += if i + 1 < src.len() && src.as_bytes()[i + 1] == b'#' {
+                        2
+                    } else {
+                        1
+                    };
+                    while i < src.len() && src.as_bytes()[i] != b'\n' {
+                        i += 1;
+                    }
+                    if i < src.len() {
+                        i += 1;
+                    }
+                    continue;
+                }
                 b'/' if i + 1 < src.len()
                     && (src.as_bytes()[i + 1] == b'/' || src.as_bytes()[i + 1] == b'*') =>
                 {
@@ -292,7 +307,7 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
 
             // ── Newlines ─────────────────────────────────────────────────────
             '\n' => {
-                if !self.in_continuation() {
+                if !self.in_continuation() && !self.last_token_requires_rhs() {
                     // Avoid adjacent Newline tokens.
                     let already = self
                         .tokens
@@ -467,7 +482,8 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             '\\' => self.push(Token::Backslash, start, self.pos),
             ',' => self.push(Token::Comma, start, self.pos),
             ';' => self.push(Token::Semi, start, self.pos),
-            '#' => self.push(Token::Hash, start, self.pos),
+            '#' if self.peek() == Some('[') => self.push(Token::Hash, start, self.pos),
+            '#' => self.scan_hash_comment(start),
             '@' => {
                 self.push(Token::At, start, self.pos);
                 // A built-in package name is one raw word: letters, digits,
@@ -556,6 +572,100 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             }
             _ => unreachable!(),
         }
+    }
+
+    fn scan_hash_comment(&mut self, start: usize) {
+        let is_doc = self.peek() == Some('#');
+        if is_doc {
+            self.advance();
+        }
+        let text = self.consume_line_content();
+        let token = if is_doc {
+            Token::DocComment(text)
+        } else {
+            Token::LineComment(text)
+        };
+        self.push(token, start, self.pos);
+    }
+
+    fn last_token_requires_rhs(&self) -> bool {
+        let Some(index) = self.tokens.iter().rposition(|token| {
+            !matches!(
+                token.node,
+                Token::LineComment(_) | Token::DocComment(_) | Token::ModDocComment(_)
+            )
+        }) else {
+            return false;
+        };
+        if matches!(self.tokens[index].node, Token::Gt | Token::Shr) && self.is_generic_close(index)
+        {
+            return false;
+        }
+        matches!(
+            self.tokens[index].node,
+            Token::As
+                | Token::Plus
+                | Token::Minus
+                | Token::Star
+                | Token::Slash
+                | Token::Percent
+                | Token::EqEq
+                | Token::BangEq
+                | Token::Lt
+                | Token::LtEq
+                | Token::Gt
+                | Token::GtEq
+                | Token::Shl
+                | Token::Shr
+                | Token::Amp
+                | Token::Caret
+                | Token::AmpAmp
+                | Token::PipePipe
+                | Token::Eq
+                | Token::PlusEq
+                | Token::MinusEq
+                | Token::StarEq
+                | Token::SlashEq
+                | Token::PercentEq
+                | Token::AmpEq
+                | Token::PipeEq
+                | Token::CaretEq
+                | Token::ShlEq
+                | Token::ShrEq
+                | Token::DotDot
+                | Token::DotDotEq
+                | Token::QuestionQuestion
+                | Token::LeftArrow
+                | Token::PipeGreater
+                | Token::FatArrow
+                | Token::Arrow
+                | Token::Dot
+                | Token::ColonColon
+                | Token::Comma
+        )
+    }
+
+    fn is_generic_close(&self, index: usize) -> bool {
+        let mut depth = if self.tokens[index].node == Token::Shr {
+            2
+        } else {
+            1
+        };
+        for token in self.tokens[..index].iter().rev() {
+            match token.node {
+                Token::Newline => break,
+                Token::Gt => depth += 1,
+                Token::Shr => depth += 2,
+                Token::Lt => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     fn consume_line_content(&mut self) -> String {

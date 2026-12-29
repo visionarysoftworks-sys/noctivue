@@ -8,8 +8,8 @@
 //! ## Rules (LANGUAGE_SPEC.md §2, normative)
 //!
 //! - Indentation is **structurally significant** in the default (indentation) syntax.
-//! - Recommended width: **4 spaces**. Tabs and spaces MUST NOT be mixed within
-//!   one block's indentation — mixing is a hard compiler error (E0002).
+//! - Indentation is exactly **4 spaces per level**. Tabs are a hard compiler
+//!   error (E0002).
 //! - A dedent to a level that does not match any enclosing indentation level
 //!   MUST produce a compiler error (E0003); recover by snapping to nearest level.
 //! - Blank lines and comment-only lines inside an indented block MUST NOT
@@ -141,11 +141,9 @@ impl<'sink> IndentPass<'sink> {
                         } => {
                             if has_tab {
                                 self.sink.emit(
-                                    Diagnostic::error(
-                                        "tabs and spaces must not be mixed in indentation",
-                                    )
-                                    .with_span(span.clone(), "mixed indentation here")
-                                    .with_code("E0002"),
+                                    Diagnostic::error("tabs are not allowed in indentation")
+                                        .with_span(span.clone(), "tab in indentation")
+                                        .with_code("E0002"),
                                 );
                                 // Still emit the Newline; recover by treating as same level.
                                 self.out.push(Spanned {
@@ -156,6 +154,15 @@ impl<'sink> IndentPass<'sink> {
                                 let top = *self.stack.last().unwrap();
                                 if level > top {
                                     // Indent
+                                    if level != top + 4 {
+                                        self.sink.emit(
+                                            Diagnostic::error(
+                                                "indentation must increase by exactly four spaces",
+                                            )
+                                            .with_span(span.clone(), "invalid indentation level")
+                                            .with_code("E0003"),
+                                        );
+                                    }
                                     self.out.push(Spanned {
                                         node: Token::Newline,
                                         span: newline_span,

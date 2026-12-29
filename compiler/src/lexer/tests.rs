@@ -479,6 +479,45 @@ fn comment_lines_dont_affect_indent() {
 }
 
 #[test]
+fn hash_comments_and_documentation_comments_are_lexed() {
+    let toks = clean("# ordinary comment\n## API documentation\n#[repr(C)]");
+    assert!(toks
+        .iter()
+        .any(|token| matches!(token, Token::LineComment(_))));
+    assert!(toks
+        .iter()
+        .any(|token| matches!(token, Token::DocComment(_))));
+    assert!(toks.contains(&Token::Hash));
+}
+
+#[test]
+fn newline_after_incomplete_operator_continues_expression() {
+    let toks = clean("let value: first +\n    second");
+    assert_eq!(
+        toks.iter()
+            .filter(|token| **token == Token::Newline)
+            .count(),
+        1
+    );
+    assert_eq!(
+        toks.iter().filter(|token| **token == Token::Indent).count(),
+        0
+    );
+    assert_eq!(
+        toks.iter().filter(|token| **token == Token::Dedent).count(),
+        0
+    );
+}
+
+#[test]
+fn hash_comment_lines_do_not_change_indentation() {
+    let (toks, sink) = tokens("if x:\n    y\n    # comment\n    ## docs\n    z\nw");
+    assert!(!sink.has_errors(), "{:?}", sink.diagnostics());
+    assert_eq!(toks.iter().filter(|t| **t == Token::Indent).count(), 1);
+    assert_eq!(toks.iter().filter(|t| **t == Token::Dedent).count(), 1);
+}
+
+#[test]
 fn brace_suspends_indent_tracking() {
     // Inside { } no INDENT/DEDENT should be emitted regardless of whitespace.
     let src = "x: {\n    y\n    z\n}";
@@ -506,6 +545,14 @@ fn mismatched_dedent_is_error() {
     assert!(
         has_error(src, "E0003"),
         "expected E0003 for mismatched dedent"
+    );
+}
+
+#[test]
+fn indentation_must_increase_in_four_space_steps() {
+    assert!(
+        has_error("if x:\n  y", "E0003"),
+        "a two-space suite must be rejected"
     );
 }
 
