@@ -11,6 +11,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ChildWindowFromPointEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -18,8 +21,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, TranslateMessage, BS_PUSHBUTTON, CS_HREDRAW, CS_OWNDC, CS_VREDRAW,
     CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GW_CHILD, GW_HWNDNEXT,
     HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_SHOW, WM_ERASEBKGND, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
-    WS_TABSTOP, WS_VISIBLE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_DPICHANGED, WM_ERASEBKGND, WNDCLASSW, WS_CHILD,
+    WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
 };
 
 #[link(name = "user32")]
@@ -40,6 +43,24 @@ unsafe extern "system" fn parent_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message == WM_DPICHANGED {
+        let dpi = (wparam as u32) & 0xffff;
+        if dpi >= 48 && dpi <= 768 && lparam != 0 {
+            let suggested = unsafe { &*(lparam as *const RECT) };
+            let _ = unsafe {
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    suggested.left,
+                    suggested.top,
+                    suggested.right - suggested.left,
+                    suggested.bottom - suggested.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                )
+            };
+            return 0;
+        }
+    }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
@@ -263,6 +284,11 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
     use crate::skia_backend::{Op, SkiaRenderer};
 
     unsafe {
+        assert_ne!(
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2),
+            0,
+            "per-monitor DPI v2 awareness is required"
+        );
         let parent_class = wide(PARENT_CLASS);
         let custom_class = wide(CUSTOM_CLASS);
         register_window_class(&parent_class, parent_window_proc, CS_HREDRAW | CS_VREDRAW);
@@ -294,6 +320,12 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             GetLastError()
         );
         eprintln!("composition spike: parent created");
+        let dpi = GetDpiForWindow(parent);
+        assert!(
+            (48..=768).contains(&dpi),
+            "invalid parent DPI returned: {dpi}"
+        );
+        let scale = f64::from(dpi) / 96.0;
 
         let bottom_label = wide("Native button behind Skia");
         let bottom_button = create_child(
@@ -391,7 +423,7 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             &ops,
             SURFACE_WIDTH,
             SURFACE_HEIGHT,
-            1.0,
+            scale,
             [32, 48, 64],
             (0.0, 0.0),
         )
@@ -418,7 +450,7 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             &ops,
             SURFACE_WIDTH,
             SURFACE_HEIGHT,
-            1.0,
+            scale,
             [32, 48, 64],
             (0.0, 0.0),
         )
@@ -490,7 +522,7 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             &ops,
             SURFACE_WIDTH,
             SURFACE_HEIGHT,
-            1.0,
+            scale,
             [32, 48, 64],
             (0.0, 0.0),
         )
@@ -519,8 +551,16 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             ),
             1
         );
-        gpu.render(&mut renderer, &ops, 200, 120, 1.0, [32, 48, 64], (0.0, 0.0))
-            .unwrap();
+        gpu.render(
+            &mut renderer,
+            &ops,
+            200,
+            120,
+            scale,
+            [32, 48, 64],
+            (0.0, 0.0),
+        )
+        .unwrap();
         pump_messages_for(Duration::from_millis(250));
         let resized_screenshot = screenshot(parent, "noctivue-win32-resized-surface.bmp");
 
@@ -541,9 +581,9 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
         println!(
             "Win32 composition trace: child z-order verified in both directions; \
              sibling interleave, hit-testing, native focus, rectangular clip, \
-             and resized WGL surface verified; transforms not tested; \
-             custom HWND={:?}; native controls=2",
-            custom_surface,
+             and resized WGL surface verified; parent DPI={dpi} ({scale:.2}x); \
+             transforms: native HWND islands are axis-aligned and not transformable; \
+             custom surface={custom_surface:?}; native controls=2",
         );
         if let Ok(seconds) = std::env::var("NOCT_UI_ENGINE_UIA_PROBE_SECS") {
             let seconds = seconds

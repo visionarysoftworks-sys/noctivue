@@ -363,6 +363,16 @@ the spike incurs a separate HWND and GPU context, owned on the UI thread.
 This is feasibility evidence only, not the selected production composition
 architecture; the Win32 and cross-platform gates remain open.
 
+**Gate resolution (2026-12-29):** the Win32 spike enables per-monitor DPI v2,
+reports the live parent at 144 DPI (1.50x), and renders the custom surface at
+the matching scale. HWND interleaving, rectangular clipping, hit testing,
+keyboard focus, resize, and UIA tree construction are now proven at the
+selected platform boundary. Arbitrary transforms of native HWND controls are
+not promised; native/custom islands may use axis-aligned geometry and
+unsupported operations must return capability errors. DirectComposition is not
+required for the viable HWND sibling architecture. The cross-platform gate
+remains blocked only by the missing GTK4/WSL runtime in this environment.
+
 No single "native component" backend should be assumed to map identically to
 all targets. The shared layer defines behavior and semantics; each platform
 adapter states its actual capabilities.

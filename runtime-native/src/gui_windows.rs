@@ -2457,7 +2457,7 @@ pub unsafe fn open_window_for_id(window_id: i64, title: &str, width: i64, height
             *guard = Some(WindowState {
                 hwnd: hwnd as isize,
                 #[cfg(feature = "a11y")]
-                title: title.clone(),
+                title: title.to_string(),
                 open: true,
                 dpi,
                 background: Color {

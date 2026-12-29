@@ -153,6 +153,20 @@ selecting this structure for production. To repeat the live UIA inspection,
 set `NOCT_UI_ENGINE_UIA_PROBE_SECS` to the number of seconds to keep the
 test windows open while querying them.
 
+**Gate resolution update (2026-12-29):** the Win32 proof now enables
+per-monitor DPI awareness and verified the live parent at 144 DPI (1.50x).
+The custom surface is scaled with the reported DPI, clipped and resized with
+its HWND, and all z-order/input checks pass. The test also establishes the
+capability boundary: native HWND islands are axis-aligned; arbitrary native
+control transforms are not a supported Win32 promise. The retained UIA tree
+unit test passes with `--features a11y`, but mixed native/custom provider
+ownership was not proven in the isolated spike. DirectComposition is not
+selected by this gate because the sibling-HWND path supplies tested z-order
+and no DirectComposition binding is available in `windows-sys 0.61.2`.
+Multiple custom islands and production resource/performance measurements
+remain separate performance work. GTK 4 is blocked by the absent WSL
+distribution and GTK 4 runtime, not by a code failure.
+
 **Exit:** record which operations work, their thread/lifetime requirements,
 the minimum surface/window structure required for arbitrary ordering, and any
 HWND/surface ordering constraints. Capture a test screenshot and a short
