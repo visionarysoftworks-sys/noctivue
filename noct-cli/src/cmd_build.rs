@@ -184,7 +184,9 @@ fn runtime_native_dir() -> PathBuf {
 }
 
 fn usage() {
-    eprintln!("usage: noct build [file.nv...] [-o <output>] [--android|--linux|--windows|--macos|--web] [--target <triple>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--skia-gl] [--emit-nir[=<path>]] [--emit-object[=<path>]] [--freestanding] [--emit-wasm[=<path>]]");
+    eprintln!(
+        "usage: noct build [file.nv...] [-o <output>] [--android|--linux|--windows|--macos|--web] [--ui-engine <legacy|new>] [--target <triple>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--skia-gl] [--emit-nir[=<path>]] [--emit-object[=<path>]] [--freestanding] [--emit-wasm[=<path>]]"
+    );
     eprintln!("  multiple files concatenate in order, entry point last (tank libraries first)");
     eprintln!("  --frozen: require a current lock and verified store contents; never fetch");
     eprintln!("  --offline: never fetch; a dependency missing from the store is an error");
@@ -203,6 +205,9 @@ fn usage() {
     eprintln!("  --android: build an Android package (default arm64; use --target for an explicit triple)");
     eprintln!("  --linux, --windows, --macos: build for the host platform, or select object target with --emit-object");
     eprintln!("  --web: emit a WebAssembly module (alias for --emit-wasm)");
+    eprintln!(
+        "  --ui-engine <legacy|new>: select the UI engine (default: legacy; new is not yet available)"
+    );
     eprintln!("  --target <triple>: select an explicit object/WASM/Android target triple");
     eprintln!(
         "  --android-format <apk|aab>: select Android package format (AAB needs BUNDLETOOL_JAR)"

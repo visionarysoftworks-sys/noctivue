@@ -1,0 +1,317 @@
+# ==============================================================================
+# lane_pulse.nv — Offline-First School Fee & Term Sync Console
+# ==============================================================================
+# Conceptual syntax draft; not yet accepted compiler syntax.
+#
+# Draft conventions:
+# - `derive` is pure; `shift` may perform I/O, wait, log, or update state.
+# - A declaration/body starts with `:`.
+# - `let name: value` binds an immutable local; `var name: value` introduces
+#   a local that can be updated with `name: new_value`.
+# - A state-field write uses the same update form: `state.field: new_value`.
+# - `route value:` is an ordered, finite decision; the first matching row wins.
+# - `?` propagates an `Err` from a `shift`; use `route` to handle it locally.
+# - `==` remains the equality operator. Colons replace declaration,
+#   binding, and route-result separators, not comparisons.
+
+# -- 1. STRUCTURED TERMINAL LOGGER --------------------------------------------
+
+state LogLevel:
+    Trace
+    Info
+    Warn
+    Error
+
+archetype LogEvent: {
+    ts_ms: Int,
+    level: LogLevel,
+    span: String,
+    msg: String,
+    fields: Map[String, String]
+}
+
+derive level_tag(lvl: LogLevel) -> String:
+    route lvl:
+        .Trace: "TRC"
+        .Info: "INF"
+        .Warn: "WRN"
+        .Error: "ERR"
+
+derive level_color(lvl: LogLevel) -> String:
+    route lvl:
+        .Trace: "dim"
+        .Info: "cyan"
+        .Warn: "yellow"
+        .Error: "red"
+
+derive line_fmt(ev: LogEvent) -> String:
+    let kv: ev.fields.entries
+        .map((k, v) => "{k}={v}")
+        .join(" ")
+    let suffix: if kv.is_empty then "" else " | {kv}"
+    "[{ev.ts_ms}] {level_tag(ev.level)} <{ev.span}> {ev.msg}{suffix}"
+
+# -- 2. BACKEND DOMAIN, LIFECYCLES & PURE RULES -------------------------------
+
+archetype SyncJob: {
+    id: String,
+    school_code: String,
+    term_label: String,
+    pending_records: Int,
+    retries: Int,
+    checksum: String
+}
+
+archetype SyncPolicy: {
+    max_retries: Int,
+    backoff_ms: Int,
+    batch_size: Int,
+    endpoint: String,
+    sqlite_path: String
+}
+
+state SyncPhase:
+    Idle
+    CheckingDb
+    Draining(Int)
+    Backoff(Int, String)
+    Synced(Int)
+    Quarantined(String)
+
+derive is_exhausted(job: SyncJob, policy: SyncPolicy) -> Bool:
+    job.retries >= policy.max_retries
+
+derive is_empty(job: SyncJob) -> Bool:
+    job.pending_records <= 0
+
+derive next_backoff_ms(policy: SyncPolicy, attempt: Int) -> Int:
+    policy.backoff_ms * (1 << min(attempt, 5))
+
+derive classify_job(job: SyncJob, policy: SyncPolicy) -> SyncPhase:
+    route job:
+        _ when is_empty(job): .Synced(0)
+        _ when is_exhausted(job, policy): .Quarantined("retry budget exceeded for {job.id}")
+        _ when job.retries > 0: .Backoff(next_backoff_ms(policy, job.retries), "prior attempt failed")
+        otherwise: .Draining(job.pending_records)
+
+# -- 3. BACKEND SERVICE FLOWS -------------------------------------------------
+
+shift emit_log(
+    sink: LogSink,
+    level: LogLevel,
+    span: String,
+    msg: String,
+    fields: Map[String, String]
+):
+    let ev: LogEvent(
+        ts_ms: clock.now_ms(),
+        level: level,
+        span: span,
+        msg: msg,
+        fields: fields
+    )
+    sink.write_tty(line_fmt(ev), tone: level_color(level))
+    sink.push_ring(ev, max: 250)
+
+shift verify_local_store(policy: SyncPolicy, sink: LogSink) -> Result[Int, String]:
+    emit_log(sink, .Info, "db", "opening offline ledger", { "path": policy.sqlite_path })
+    let ok_check: db.integrity_check(policy.sqlite_path)?
+    let count: db.count_unsynced(policy.sqlite_path)?
+    emit_log(
+        sink,
+        .Info,
+        "db",
+        "ledger verified",
+        { "ok": "{ok_check}", "queued": "{count}" }
+    )
+    .Ok(count)
+
+shift push_batch(job: SyncJob, policy: SyncPolicy, sink: LogSink) -> Result[Int, String]:
+    let batch: db.take_batch(policy.sqlite_path, limit: policy.batch_size)?
+    emit_log(sink, .Trace, "net", "dispatching batch", { "job": job.id, "size": "{batch.len}" })
+    let receipt: http.post_json(
+        policy.endpoint,
+        payload: batch,
+        timeout_ms: 4000
+    )?
+    db.mark_acked(policy.sqlite_path, ids: receipt.acked_ids)?
+    .Ok(receipt.acked_count)
+
+shift run_sync_cycle(
+    job: SyncJob,
+    policy: SyncPolicy,
+    sink: LogSink
+) -> Result[SyncPhase, String]:
+    emit_log(sink, .Info, "sync", "cycle start", { "job": job.id, "school": job.school_code })
+    let queued: verify_local_store(policy, sink)?
+    let current_job: job.with(pending_records: queued)
+    let phase: classify_job(current_job, policy)
+
+    route phase:
+        .Synced(_):
+            emit_log(sink, .Info, "sync", "nothing to push", { "job": job.id })
+            return .Ok(.Synced(0))
+
+        .Quarantined(reason):
+            emit_log(sink, .Error, "sync", reason, { "job": job.id, "retries": "{job.retries}" })
+            return .Ok(phase)
+
+        .Backoff(wait_ms, reason):
+            emit_log(
+                sink,
+                .Warn,
+                "sync",
+                "backing off",
+                { "wait_ms": "{wait_ms}", "reason": reason }
+            )
+            clock.sleep_ms(wait_ms)
+            route push_batch(job, policy, sink):
+                .Ok(n): return .Ok(.Synced(n))
+                .Err(msg): return .Ok(.Quarantined(msg))
+
+        .Draining(total):
+            var sent: 0
+            while sent < total:
+                route push_batch(job, policy, sink):
+                    .Ok(n):
+                        sent: sent + n
+                        emit_log(
+                            sink,
+                            .Info,
+                            "sync",
+                            "batch acked",
+                            { "sent": "{sent}/{total}" }
+                        )
+                    .Err(msg):
+                        emit_log(sink, .Warn, "sync", "batch failed", { "err": msg })
+                        return .Ok(.Backoff(next_backoff_ms(policy, job.retries + 1), msg))
+            return .Ok(.Synced(sent))
+
+# -- 4. REACTIVE MODEL, SIGNALS & ACTIONS -------------------------------------
+
+model ConsoleState:
+    policy: SyncPolicy(
+        max_retries: 4,
+        backoff_ms: 500,
+        batch_size: 50,
+        endpoint: "http://127.0.0.1:8080/v1/fees/sync",
+        sqlite_path: "./data/lane_pulse_offline.db"
+    )
+    job: SyncJob(
+        id: "SYNC-2026-T3-01",
+        school_code: "KSS-042",
+        term_label: "Term 3",
+        pending_records: 120,
+        retries: 0,
+        checksum: "sha256:9f84c2"
+    )
+    phase: SyncPhase.Idle
+    synced_total: 0
+    last_error: none
+    filter_level: LogLevel.Trace
+    sink: LogSink.memory_and_stdout()
+
+pulse visible_logs(s: ConsoleState) -> List[LogEvent]:
+    s.sink.ring.filter(
+        ev => level_rank(ev.level) >= level_rank(s.filter_level)
+    )
+
+pulse phase_badge(s: ConsoleState) -> String:
+    route s.phase:
+        .Idle: "IDLE"
+        .CheckingDb: "CHECKING"
+        .Draining(n): "DRAINING ({n})"
+        .Backoff(ms, _): "BACKOFF {ms}ms"
+        .Synced(n): "SYNCED (+{n})"
+        .Quarantined(_): "QUARANTINED"
+
+shift set_filter(s: ConsoleState, level: LogLevel):
+    s.filter_level: level
+
+shift trigger_sync(s: ConsoleState):
+    s.phase: .CheckingDb
+    s.last_error: none
+    route run_sync_cycle(s.job, s.policy, s.sink):
+        .Ok(next_phase):
+            s.phase: next_phase
+            route next_phase:
+                .Synced(n):
+                    s.synced_total: s.synced_total + n
+                    s.job.pending_records: max(0, s.job.pending_records - n)
+                .Quarantined(msg): s.last_error: some(msg)
+                .Backoff(_, msg):
+                    s.job.retries: s.job.retries + 1
+                    s.last_error: some(msg)
+                otherwise: noop
+        .Err(msg):
+            s.phase: .Quarantined(msg)
+            s.last_error: some(msg)
+            emit_log(s.sink, .Error, "ui", "fatal sync abort", { "err": msg })
+
+shift reset_retries(s: ConsoleState):
+    s.job.retries: 0
+    s.phase: .Idle
+    s.last_error: none
+    emit_log(s.sink, .Info, "ui", "retry counter reset", { "job": s.job.id })
+
+# -- 5. FRONTEND SURFACE ------------------------------------------------------
+
+surface LogRow(ev: LogEvent):
+    row(gap: 8, pad_y: 2):
+        label("{ev.ts_ms}", size: 11, mono: true, muted: true)
+        badge(level_tag(ev.level), tone: level_color(ev.level))
+        label("<{ev.span}>", size: 11, mono: true)
+        label(ev.msg, size: 12, mono: true)
+
+surface LanePulseApp(s: ConsoleState):
+    canvas(gap: 14, pad: 18):
+        # Top bar
+        row(align: "center", justify: "between"):
+            col(gap: 2):
+                label("LanePulse — Fee & Term Sync", size: 18, weight: "bold")
+                label(
+                    "{s.job.school_code} · {s.job.term_label} · {s.job.id}",
+                    size: 12,
+                    muted: true
+                )
+            badge(
+                phase_badge(s),
+                tone: if s.last_error != none then "warn" else "ok"
+            )
+
+        # KPI strip
+        grid(cols: 3, gap: 10):
+            frame(pad: 12, radius: 8):
+                label("Queued", size: 11, muted: true)
+                label("{s.job.pending_records}", size: 22, weight: "bold")
+            frame(pad: 12, radius: 8):
+                label("Synced Total", size: 11, muted: true)
+                label("{s.synced_total}", size: 22, weight: "bold")
+            frame(pad: 12, radius: 8):
+                label("Retries", size: 11, muted: true)
+                label("{s.job.retries} / {s.policy.max_retries}", size: 22, weight: "bold")
+
+        # Controls
+        row(justify: "between", align: "center", gap: 8):
+            row(gap: 6):
+                for lvl in [.Trace, .Info, .Warn, .Error]:
+                    button(
+                        level_tag(lvl),
+                        variant: if s.filter_level == lvl then "solid" else "outline",
+                        on_tap: () => set_filter(s, lvl)
+                    )
+            row(gap: 8):
+                button("Reset Retries", variant: "outline", on_tap: () => reset_retries(s))
+                button("Sync Now", variant: "solid", on_tap: () => trigger_sync(s))
+
+        # Live terminal log panel
+        frame(pad: 12, radius: 8, fill: "surface_alt"):
+            label("Live Logger", size: 12, weight: "bold")
+            scroll(height: 220, autoscroll: true):
+                for ev in visible_logs(s):
+                    LogRow(ev)
+
+# -- 6. MOUNT -----------------------------------------------------------------
+
+bind LanePulseApp(ConsoleState):
+    window("LanePulse", width: 820, height: 540, mirror_logs: true)
