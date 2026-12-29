@@ -251,27 +251,27 @@ contracts. **Why combine them:** compact algorithms, but visible public
 structure. **Risk/cost:** two declaration idioms need clear boundaries;
 medium-high tooling work.
 
-### 6. Equations whose right sides can become flows
+### 6. Colon-led definitions whose bodies can become flows
 
 ```noct
-Point = { x: Int, y: Int }
-Zone = Origin | East(Int) | West(Int)
+shape Point { x: Int, y: Int }
+choice Zone: Origin | East(Int) | West(Int)
 
-manhattan p =
-  x = p.x |> abs
-  y = p.y |> abs
+manhattan p:
+  x: p.x |> abs
+  y: p.y |> abs
   x + y
 
-zone p =
+zone p:
   p.x |> classify_x(p)
-  where
-    classify_x x p
-      | x == 0 = Origin
-      | x > 0  = East(x)
-      | otherwise = West(-x)
+  where:
+    classify_x x p:
+      | x == 0: Origin
+      | x > 0: East(x)
+      | otherwise: West(-x)
 
-main =
-  p = Point(3, 4)
+main:
+  p: Point(3, 4)
   p |> manhattan |> print
   p |> zone |> print
 ```
@@ -279,15 +279,15 @@ main =
 **Density, same function:**
 
 ```noct
-twice n = n * 2
-twice n = n |> double
-twice n =
-  doubled = n |> double
+twice n: n * 2
+twice(n: Int) -> Int: n |> double
+twice(n: Int) -> Int:
+  doubled: n |> double
   doubled
 ```
 
-**Blend:** equations remain the declaration grammar; a pipeline is available
-inside a definition when it helps. **Why combine them:** no forced flow
+**Blend:** colon-led definitions remain the declaration grammar; a pipeline
+is available inside a definition when it helps. **Why combine them:** no forced flow
 ceremony for simple arithmetic, but long transformations stay explicit.
 **Risk/cost:** pipeline precedence and argument insertion must be predictable;
 low-to-medium compiler changes.
@@ -387,21 +387,21 @@ high formatter and editor effort.
 
 ```noct
 shape Point { x: Int, y: Int }
-choice Zone = Origin | East(Int) | West(Int)
+choice Zone: Origin | East(Int) | West(Int)
 
-flow manhattan(p: Point) -> Int
-  abs_x = p.x |> abs
-  abs_y = p.y |> abs
+flow manhattan(p: Point) -> Int:
+  abs_x: p.x |> abs
+  abs_y: p.y |> abs
   abs_x + abs_y
 
-flow zone(p: Point) -> Zone
-  route p.x
-    0        => Origin
-    positive => East(p.x)
-    negative => West(-p.x)
+flow zone(p: Point) -> Zone:
+  route p.x:
+    0: Origin
+    positive: East(p.x)
+    negative: West(-p.x)
 
-flow main() -> Unit
-  p = Point(3, 4)
+flow main() -> Unit:
+  p: Point(3, 4)
   p |> manhattan |> print
   p |> zone |> print
 ```
@@ -409,11 +409,11 @@ flow main() -> Unit
 **Density, same function:**
 
 ```noct
-flow twice(n) = n |> double
-flow twice(n: Int) -> Int = n |> double
-flow twice(n: Int) -> Int
-  route n
-    value => value |> double
+flow twice(n): n |> double
+flow twice(n: Int) -> Int: n |> double
+flow twice(n: Int) -> Int:
+  route n:
+    value: value |> double
 ```
 
 **Blend:** data moves through named stages; only a branching stage expands
@@ -671,7 +671,7 @@ semantics.
 | 3 | Named value flows | Favored | Intermediate values are visible | Branch/effect rules |
 | 4 | Prefix forms | Favored | One structural grammar | Parenthesis density |
 | 5 | Equations + left-edge roles | Combination | Compact logic, explicit declarations | Two idioms |
-| 6 | Equations + optional flows | Combination | Simple definitions, staged complex work | Pipeline precedence |
+| 6 | Colon definitions + optional flows | Combination | Simple definitions, staged complex work | Pipeline precedence |
 | 7 | Prefix + named flows | Combination | Structured, traceable transformations | Verbose nesting |
 | 8 | Prefix + left-edge roles | Combination | Explicit tree with semantic labels | Visual ceremony |
 | 9 | Flows + case rows | Combination | Branches are visible inside a flow | Exhaustiveness |
@@ -704,32 +704,33 @@ They are not claims of global uniqueness. Reserving any spelling can break
 existing identifiers; check package collisions and provide migration
 diagnostics before adoption.
 
-## Focused synthesis: equations, flows, and route rules
+## Focused synthesis: colon definitions, flows, and route rules
 
 Options 6, 9, and 11 can combine without making all Noctivue code a pipeline
-or turning the compiler into a general logic engine. Use option 6's equations
-as the default, option 9's case rows at real branch points, and option 11's
-rule-like visual form only inside those finite case tables.
+or turning the compiler into a general logic engine. Use option 6's
+colon-led definitions as the default, option 9's case rows at real branch
+points, and option 11's rule-like visual form only inside those finite case
+tables.
 
 ### Core example
 
 ```noct
 shape Point { x: Int, y: Int }
-choice Zone = Origin | East(Int) | West(Int)
+choice Zone: Origin | East(Int) | West(Int)
 
-manhattan p =
-  x = p.x |> abs
-  y = p.y |> abs
+manhattan p:
+  x: p.x |> abs
+  y: p.y |> abs
   x + y
 
-zone p =
-  route p.x
-    0 => Origin
-    x when x > 0 => East(x)
-    otherwise => West(-p.x)
+zone p:
+  route p.x:
+    0: Origin
+    x when x > 0: East(x)
+    otherwise: West(-p.x)
 
-main =
-  p = Point(3, 4)
+main:
+  p: Point(3, 4)
   p |> manhattan |> print
   p |> zone |> print
 ```
@@ -739,13 +740,13 @@ main =
 The same branch can be written at each density without changing its meaning:
 
 ```noct
-zone p = route p.x { 0 => Origin; x when x > 0 => East(x); otherwise => West(-p.x) }
-zone(p: Point) -> Zone = route p.x { 0 => Origin; x when x > 0 => East(x); otherwise => West(-p.x) }
-zone(p: Point) -> Zone =
-  route p.x
-    0 => Origin
-    x when x > 0 => East(x)
-    otherwise => West(-p.x)
+zone p: route p.x { 0: Origin; x when x > 0: East(x); otherwise: West(-p.x) }
+zone(p: Point) -> Zone: route p.x { 0: Origin; x when x > 0: East(x); otherwise: West(-p.x) }
+zone(p: Point) -> Zone:
+  route p.x:
+    0: Origin
+    x when x > 0: East(x)
+    otherwise: West(-p.x)
 ```
 
 Minimal omits inferable types. Compact keeps the typed definition and route
@@ -755,30 +756,35 @@ same route AST.
 
 ### Rules that keep the merge learnable
 
-* A plain equation `name inputs = expression` is the normal function form.
-  Do not require `flow` for ordinary functions.
+* A function body begins with a colon: `name inputs: expression`. The
+  definition separator is a colon, not an equality symbol.
 * `|>` is ordinary call sugar: `value |> f(extra)` means `f(value, extra)`.
   It never silently changes argument order or starts parallel work.
-* `route value` introduces a finite, expression-valued decision table. Each
-  row may bind a pattern and use a pure `when` guard.
+* `name: expression` binds a local value. Parameter and field type
+  annotations also use colons in their declaration positions.
+* `route value:` introduces a finite, expression-valued decision table. Each
+  row uses a colon between its pattern/guard and result.
 * Route rows run top to bottom; the first matching row wins. Require an
   `otherwise` row unless the compiler can prove full coverage, and diagnose
   unreachable rows where possible.
+* Keep `==` for equality comparisons; the colon replaces definition,
+  binding, and route-result separators, not comparison operators.
 * Route rows are not general logic rules: no backtracking, unbounded search,
   side effects, or recursive rule evaluation. The compiler lowers them to
   existing pattern-match/conditional nodes.
 
-This assigns each visual idea one job: equations define computations, pipes
-show optional linear transformations, and routes make branching visible.
-The rule-table look from option 11 improves how cases scan without importing
-its larger execution model.
+This assigns each visual idea one job: colon-led definitions declare
+computations, pipes show optional linear transformations, and routes make
+branching visible. The rule-table look from option 11 improves how cases scan
+without importing its larger execution model.
 
 ### What still needs testing
 
-The main trade-off is having both equation cases and `route` tables. A
-prototype should choose one canonical form for function-wide pattern clauses
-and reserve `route` for branching inside a function, or remove one form if
-they feel redundant. Test negative and overlapping guards, missing fallback
-cases, nested routes, errors, and UI event handling. The surface change should
-be medium if it lowers to current AST nodes; adopting relational evaluation
-semantics would make it a substantially larger language and runtime project.
+The main trade-off is having both function-wide pattern clauses and `route`
+tables. A prototype should choose one canonical form for function-wide
+pattern clauses and reserve `route` for branching inside a function, or remove
+one form if they feel redundant. Test negative and overlapping guards,
+missing fallback cases, nested routes, errors, and UI event handling. The
+surface change should be medium if it lowers to current AST nodes; adopting
+relational evaluation semantics would make it a substantially larger language
+and runtime project.
