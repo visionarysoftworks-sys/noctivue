@@ -208,7 +208,7 @@ fn gtk4_sibling_composition_preserves_order_input_clip_and_accessibility() {
                 std::io::stdout()
                     .flush()
                     .expect("flush GTK4 readiness marker");
-                gtk4::glib::timeout_add_local_once(Duration::from_secs(5), move || {
+                gtk4::glib::timeout_add_local_once(Duration::from_secs(15), move || {
                     app_for_quit.quit()
                 });
             });

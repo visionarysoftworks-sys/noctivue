@@ -31,4 +31,12 @@ while time.monotonic() < deadline:
         raise SystemExit(0)
     time.sleep(0.2)
 
-raise SystemExit("AT-SPI did not expose both the native button and Skia surface")
+matching_nodes = [
+    (node.name, node.getRoleName())
+    for node in nodes
+    if node.name in ("Native GTK button", "Skia custom surface")
+]
+raise SystemExit(
+    f"AT-SPI did not expose both the native button and Skia surface; "
+    f"matching nodes: {matching_nodes!r}"
+)
