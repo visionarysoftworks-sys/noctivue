@@ -571,14 +571,32 @@ pub struct SpreadExpr {
     pub span: Span,
 }
 
-/// Closure: `|params| body`
+/// Closure: `\params => body`
 #[derive(Debug, Clone)]
 pub struct ClosureExpr {
+    pub captures: Vec<Capture>,
+    /// Preserve legacy bar-closure capture behavior until source migration.
+    pub legacy_implicit_captures: bool,
     pub params: Vec<String>,
-    /// Optional type annotation per parameter (`|x: Int| ...`).
+    pub param_mutability: Vec<bool>,
+    /// Optional type annotation per parameter.
     /// Present entries are aligned with `params`.
     pub param_types: Vec<Option<TypeExpr>>,
     pub body: Box<Expr>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureMode {
+    Value,
+    Shared,
+    Mutable,
+}
+
+#[derive(Debug, Clone)]
+pub struct Capture {
+    pub name: String,
+    pub mode: CaptureMode,
     pub span: Span,
 }
 
@@ -652,6 +670,8 @@ pub enum UnaryOp {
     Await,
     AddressOf,
     AddressOfMut,
+    RawAddressOf,
+    RawAddressOfMut,
     Deref,
 }
 
@@ -722,6 +742,8 @@ pub enum TypeExpr {
     /// Raw pointer type `*const T` or `*mut T`.
     /// The `bool` is `true` for `*mut`, `false` for `*const`.
     Pointer(Box<TypeExpr>, bool, Span),
+    /// Safe borrow type `&T` or `&mut T`.
+    Reference(Box<TypeExpr>, bool, Span),
 }
 
 impl TypeExpr {
@@ -729,6 +751,7 @@ impl TypeExpr {
         match self {
             TypeExpr::Named(_, _, s) => s.clone(),
             TypeExpr::Pointer(_, _, s) => s.clone(),
+            TypeExpr::Reference(_, _, s) => s.clone(),
             TypeExpr::Tuple(_, s) => s.clone(),
             TypeExpr::Collection(_, s) => s.clone(),
             TypeExpr::FixedArray(_, _, s) => s.clone(),
@@ -752,6 +775,11 @@ pub fn type_expr_to_string(ty: &TypeExpr) -> String {
         TypeExpr::Pointer(inner, is_mut, _) => format!(
             "*{} {}",
             if *is_mut { "mut" } else { "const" },
+            type_expr_to_string(inner)
+        ),
+        TypeExpr::Reference(inner, is_mut, _) => format!(
+            "&{}{}",
+            if *is_mut { "mut " } else { "" },
             type_expr_to_string(inner)
         ),
         TypeExpr::Tuple(elems, _) => {

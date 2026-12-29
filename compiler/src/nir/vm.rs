@@ -1625,16 +1625,23 @@ impl Vm {
                 ret_ty: _,
             } => {
                 let ptr = self.get_value(frame, *func_ptr)?;
-                if let VmValue::Function(fid) = ptr {
-                    let arg_vals: Vec<VmValue> = args
-                        .iter()
-                        .map(|v| self.get_value(frame, *v))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let result = self.call_with_return_dst(fid, arg_vals, Some(*dst))?;
-                    frame.locals[dst.0 as usize] = result;
-                } else {
-                    frame.locals[dst.0 as usize] = VmValue::Unit;
-                }
+                let mut arg_vals: Vec<VmValue> = args
+                    .iter()
+                    .map(|v| self.get_value(frame, *v))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let (func, captured) = match ptr {
+                    VmValue::Function(func) => (func, Vec::new()),
+                    VmValue::Closure { func, captured } => (func, captured),
+                    other => {
+                        return Err(VmError::TypeMismatch(format!(
+                            "indirect call target must be a function or closure, got {}",
+                            other.type_name()
+                        )));
+                    }
+                };
+                arg_vals.splice(0..0, captured);
+                let result = self.call_with_return_dst(func, arg_vals, Some(*dst))?;
+                frame.locals[dst.0 as usize] = result;
             }
             Instr::Print { val, newline } => {
                 let v = self.get_value(frame, *val)?;

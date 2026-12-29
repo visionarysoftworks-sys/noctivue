@@ -147,6 +147,31 @@ fn null_pointer_comparisons_compile_and_execute_in_nir_vm() {
 }
 
 #[test]
+fn mutable_reference_capture_aliases_its_source() {
+    let source = r#"fn increment(counter: &mut Int) -> Int:
+    *counter = *counter + 1
+    *counter
+
+fn main() -> Int:
+    var count = 1
+    let callback = \[&mut count]() => increment(count)
+    callback()
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parser::parse(&tokens, &mut sink);
+    let program = resolver::resolve(program, &mut sink);
+    let module = typeck::typecheck(program, &mut sink);
+    assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+    let mut vm = compiler::nir::vm::Vm::new(compiler::nir::lowering::lower(module));
+    let result = vm.run().expect("execute mutable reference capture");
+    assert!(
+        matches!(&result, compiler::nir::vm::VmValue::Int(2)),
+        "expected the closure to update its source, got {result:?}"
+    );
+}
+
+#[test]
 fn null_pointer_comparison_lowers_to_native_code() {
     compile_source_to_object(
         "null-pointer",

@@ -4,6 +4,7 @@
 //! has been confirmed to exist in some scope (or `Ty::Error` has been emitted).
 
 use super::types::{Mode, Ty};
+use crate::ast::CaptureMode;
 use crate::diagnostics::Span;
 
 // ── Module ────────────────────────────────────────────────────────────────────
@@ -231,6 +232,15 @@ pub struct TypedExpr {
 }
 
 #[derive(Debug, Clone)]
+pub struct TypedCapture {
+    pub name: String,
+    pub mode: CaptureMode,
+    pub source_ty: Ty,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub enum TypedExprKind {
     IntLit(i128),
     FloatLit(f64),
@@ -328,6 +338,8 @@ pub enum TypedExprKind {
     /// Closure: `|params| body`
     Closure {
         params: Vec<String>,
+        captures: Vec<TypedCapture>,
+        legacy_implicit_captures: bool,
         body: Box<TypedExpr>,
     },
 }

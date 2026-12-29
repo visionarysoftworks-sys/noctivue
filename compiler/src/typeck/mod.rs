@@ -296,6 +296,7 @@ struct TraitMethodImpl {
     method_name: String,
     function_name: String,
     effect: ast::FunctionEffect,
+    self_param_ty: Ty,
     params: Vec<Ty>,
     return_ty: Ty,
 }
@@ -311,6 +312,9 @@ fn substitute_trait_self(ty: &Ty, receiver_ty: &Ty) -> Ty {
         ),
         Ty::Pointer(inner, is_mut) => {
             Ty::Pointer(Box::new(substitute_trait_self(inner, receiver_ty)), *is_mut)
+        }
+        Ty::Reference(inner, is_mut) => {
+            Ty::Reference(Box::new(substitute_trait_self(inner, receiver_ty)), *is_mut)
         }
         Ty::Option(inner) => Ty::Option(Box::new(substitute_trait_self(inner, receiver_ty))),
         Ty::Result(ok, err) => Ty::Result(
@@ -370,6 +374,250 @@ fn is_pure_method(name: &str) -> bool {
             | "round"
             | "sqrt"
     )
+}
+
+fn infer_method_effects(
+    methods: &[FunctionDecl],
+    function_effects: &HashMap<String, ast::FunctionEffect>,
+    enum_variants: &HashSet<String>,
+    mutable_statics: &HashSet<String>,
+) -> Vec<ast::FunctionEffect> {
+    let mut methods_by_name = HashMap::<String, Vec<usize>>::new();
+    for (index, method) in methods.iter().enumerate() {
+        methods_by_name
+            .entry(method.name.clone())
+            .or_default()
+            .push(index);
+    }
+
+    let mut effects = vec![ast::FunctionEffect::Pure; methods.len()];
+    loop {
+        let inferred = methods
+            .iter()
+            .map(|method| {
+                let may_effect = match &method.body {
+                    FunctionBody::Block(block) => block_may_effect(
+                        block,
+                        function_effects,
+                        &methods_by_name,
+                        &effects,
+                        enum_variants,
+                        mutable_statics,
+                    ),
+                    FunctionBody::Expr(expr) => expr_may_effect(
+                        expr,
+                        function_effects,
+                        &methods_by_name,
+                        &effects,
+                        enum_variants,
+                        mutable_statics,
+                    ),
+                };
+                if may_effect {
+                    ast::FunctionEffect::Effectful
+                } else {
+                    ast::FunctionEffect::Pure
+                }
+            })
+            .collect::<Vec<_>>();
+        if inferred == effects {
+            return inferred;
+        }
+        effects = inferred;
+    }
+}
+
+fn block_may_effect(
+    block: &ast::Block,
+    function_effects: &HashMap<String, ast::FunctionEffect>,
+    methods_by_name: &HashMap<String, Vec<usize>>,
+    method_effects: &[ast::FunctionEffect],
+    enum_variants: &HashSet<String>,
+    mutable_statics: &HashSet<String>,
+) -> bool {
+    block.stmts.iter().any(|stmt| {
+        stmt_may_effect(
+            stmt,
+            function_effects,
+            methods_by_name,
+            method_effects,
+            enum_variants,
+            mutable_statics,
+        )
+    })
+}
+
+fn stmt_may_effect(
+    stmt: &ast::Stmt,
+    function_effects: &HashMap<String, ast::FunctionEffect>,
+    methods_by_name: &HashMap<String, Vec<usize>>,
+    method_effects: &[ast::FunctionEffect],
+    enum_variants: &HashSet<String>,
+    mutable_statics: &HashSet<String>,
+) -> bool {
+    let expr = |expr: &ast::Expr| {
+        expr_may_effect(
+            expr,
+            function_effects,
+            methods_by_name,
+            method_effects,
+            enum_variants,
+            mutable_statics,
+        )
+    };
+    let block = |block: &ast::Block| {
+        block_may_effect(
+            block,
+            function_effects,
+            methods_by_name,
+            method_effects,
+            enum_variants,
+            mutable_statics,
+        )
+    };
+    match stmt {
+        ast::Stmt::Let(binding) => expr(&binding.value),
+        ast::Stmt::Var(binding) => expr(&binding.value),
+        ast::Stmt::State(_) | ast::Stmt::Task(_) | ast::Stmt::Unsafe(_) => true,
+        ast::Stmt::Assign(assignment) => {
+            expr(&assignment.target)
+                || expr(&assignment.value)
+                || expr_contains_deref(&assignment.target)
+                || matches!(&assignment.target, ast::Expr::Ident(name, _) if mutable_statics.contains(name))
+        }
+        ast::Stmt::Expr(value) => expr(value),
+        ast::Stmt::Return(value) => value.value.as_ref().is_some_and(expr),
+        ast::Stmt::Break(value) => value.value.as_ref().is_some_and(expr),
+        ast::Stmt::Continue(_) | ast::Stmt::BareField(_) => false,
+        ast::Stmt::Defer(value) => expr(&value.value),
+        ast::Stmt::If(value) => {
+            expr(&value.condition)
+                || block(&value.then_block)
+                || value
+                    .else_if_clauses
+                    .iter()
+                    .any(|(condition, body)| expr(condition) || block(body))
+                || value.else_block.as_ref().is_some_and(block)
+        }
+        ast::Stmt::While(value) => expr(&value.condition) || block(&value.body),
+        ast::Stmt::Loop(value) => block(&value.body),
+        ast::Stmt::For(value) => expr(&value.iterable) || block(&value.body),
+        ast::Stmt::Match(value) => {
+            expr(&value.scrutinee)
+                || value.arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(expr)
+                        || match &arm.body {
+                            MatchBody::Block(body) => block(body),
+                            MatchBody::Expr(result) => expr(result),
+                        }
+                })
+        }
+        ast::Stmt::Function(_) => false,
+        ast::Stmt::Struct(_) => false,
+        ast::Stmt::Decl(value) => expr(&value.value),
+    }
+}
+
+fn expr_may_effect(
+    expr: &ast::Expr,
+    function_effects: &HashMap<String, ast::FunctionEffect>,
+    methods_by_name: &HashMap<String, Vec<usize>>,
+    method_effects: &[ast::FunctionEffect],
+    enum_variants: &HashSet<String>,
+    mutable_statics: &HashSet<String>,
+) -> bool {
+    let nested = |expr: &ast::Expr| {
+        expr_may_effect(
+            expr,
+            function_effects,
+            methods_by_name,
+            method_effects,
+            enum_variants,
+            mutable_statics,
+        )
+    };
+    match expr {
+        ast::Expr::Literal(_, _) => false,
+        ast::Expr::Ident(name, _) => mutable_statics.contains(name),
+        ast::Expr::Call(call) => {
+            let call_may_effect = match call.callee.as_ref() {
+                ast::Expr::Ident(name, _) => {
+                    !enum_variants.contains(name)
+                        && function_effects.get(name) != Some(&ast::FunctionEffect::Pure)
+                }
+                ast::Expr::Member(member) => {
+                    let name = &member.field;
+                    let method_is_pure = methods_by_name.get(name).map_or_else(
+                        || is_pure_method(name),
+                        |indices| {
+                            indices
+                                .iter()
+                                .all(|index| method_effects[*index] == ast::FunctionEffect::Pure)
+                        },
+                    );
+                    !enum_variants.contains(name) && !method_is_pure
+                        || nested(&member.object)
+                }
+                other => nested(other) || true,
+            };
+            call_may_effect
+                || call.args.iter().any(|arg| nested(&arg.value))
+                || call
+                    .trailing_block
+                    .as_ref()
+                    .is_some_and(|body| block_may_effect(
+                        body,
+                        function_effects,
+                        methods_by_name,
+                        method_effects,
+                        enum_variants,
+                        mutable_statics,
+                    ))
+        }
+        ast::Expr::Member(member) => nested(&member.object),
+        ast::Expr::Index(index) => nested(&index.object) || nested(&index.index),
+        ast::Expr::BinOp(binary) => nested(&binary.left) || nested(&binary.right),
+        ast::Expr::UnaryOp(unary) => {
+            matches!(
+                unary.op,
+                UnaryOp::Await
+                    | UnaryOp::Deref
+                    | UnaryOp::RawAddressOf
+                    | UnaryOp::RawAddressOfMut
+            ) || nested(&unary.operand)
+        }
+        ast::Expr::Cast(cast) => nested(&cast.expression),
+        ast::Expr::Try(try_expr) => nested(&try_expr.expr),
+        ast::Expr::Range(range) => nested(&range.start) || nested(&range.end),
+        ast::Expr::StringInterp(interpolation) => interpolation.parts.iter().any(|part| {
+            matches!(part, InterpPart::Expr(expression) if nested(expression))
+        }),
+        ast::Expr::StructLit(structure) => structure.fields.iter().any(|field| match field {
+            StructField::Named(_, value) => nested(value),
+            StructField::Spread(value) => nested(value),
+        }),
+        ast::Expr::ListLit(list) => list.elements.iter().any(nested),
+        ast::Expr::Tuple(items, _) => items.iter().any(nested),
+        ast::Expr::Closure(_) => false,
+        ast::Expr::Route(route) => {
+            nested(&route.scrutinee)
+                || route.arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(nested)
+                        || match &arm.body {
+                            MatchBody::Block(body) => block_may_effect(
+                                body,
+                                function_effects,
+                                methods_by_name,
+                                method_effects,
+                                enum_variants,
+                                mutable_statics,
+                            ),
+                            MatchBody::Expr(result) => nested(result),
+                        }
+                })
+        }
+        ast::Expr::Spread(spread) => nested(&spread.expr),
+    }
 }
 
 fn expr_contains_deref(expr: &Expr) -> bool {
@@ -1247,8 +1495,41 @@ impl<'s> TypeChecker<'s> {
             }
         }
 
+        let mut methods_for_inference = Vec::new();
+        for item in &program.items {
+            let Item::Impl(impl_block) = item else {
+                continue;
+            };
+            let Some(TypeExpr::Named(trait_name, _, _)) = &impl_block.for_trait else {
+                continue;
+            };
+            let Some(trait_methods) = self.trait_defs.get(trait_name) else {
+                continue;
+            };
+            methods_for_inference.extend(
+                impl_block
+                    .methods
+                    .iter()
+                    .filter(|method| trait_methods.iter().any(|(name, _)| name == &method.name))
+                    .cloned(),
+            );
+        }
+        let enum_variant_names = self
+            .enum_variants
+            .keys()
+            .chain(self.enum_payload_variants.keys())
+            .cloned()
+            .collect();
+        let inferred_method_effects = infer_method_effects(
+            &methods_for_inference,
+            &self.fn_effects,
+            &enum_variant_names,
+            &self.mutable_statics,
+        );
+
         let mut trait_impl_functions = Vec::new();
         let mut method_index = 0usize;
+        let mut inferred_method_index = 0usize;
         for item in &program.items {
             let Item::Impl(impl_block) = item else {
                 continue;
@@ -1268,6 +1549,8 @@ impl<'s> TypeChecker<'s> {
                 else {
                     continue;
                 };
+                let method_effect = inferred_method_effects[inferred_method_index];
+                inferred_method_index += 1;
                 let function_name = loop {
                     let candidate =
                         format!("__noct_trait_method_{method_index}_{}", method.name);
@@ -1286,8 +1569,25 @@ impl<'s> TypeChecker<'s> {
                     .as_ref()
                     .map(|ty| self.lower_ty(ty))
                     .unwrap_or(Ty::Unit);
-                let mut lowered_params = vec![receiver_ty.clone()];
-                lowered_params.extend(method_params);
+                let has_explicit_self = method
+                    .params
+                    .first()
+                    .is_some_and(|parameter| parameter.name == "self");
+                let self_param_ty = if has_explicit_self {
+                    method_params
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| receiver_ty.clone())
+                } else {
+                    receiver_ty.clone()
+                };
+                let lowered_params = if has_explicit_self {
+                    method_params.clone()
+                } else {
+                    std::iter::once(receiver_ty.clone())
+                        .chain(method_params.iter().cloned())
+                        .collect()
+                };
                 self.fn_sigs.insert(
                     function_name.clone(),
                     (lowered_params, method_return_ty),
@@ -1295,24 +1595,29 @@ impl<'s> TypeChecker<'s> {
 
                 let mut typed_method = method.clone();
                 typed_method.name = function_name.clone();
-                typed_method.params.insert(
-                    0,
-                    ast::Param {
-                        name: "self".to_string(),
-                        ty: impl_block.ty.clone(),
-                        default: None,
-                        span: impl_block.ty.span(),
-                    },
-                );
+                typed_method.effect = method_effect;
+                if !has_explicit_self {
+                    typed_method.params.insert(
+                        0,
+                        ast::Param {
+                            name: "self".to_string(),
+                            ty: impl_block.ty.clone(),
+                            default: None,
+                            span: impl_block.ty.span(),
+                        },
+                    );
+                }
                 trait_impl_functions.push((typed_method, receiver_ty.clone()));
                 self.trait_impl_methods.push(TraitMethodImpl {
                     trait_name: trait_name.clone(),
                     receiver_ty: receiver_ty.clone(),
                     method_name: method.name.clone(),
                     function_name,
-                    effect: method.effect,
+                    effect: method_effect,
+                    self_param_ty,
                     params: trait_params
                         .iter()
+                        .skip(usize::from(has_explicit_self))
                         .map(|ty| substitute_trait_self(ty, &receiver_ty))
                         .collect(),
                     return_ty: substitute_trait_self(trait_return_ty, &receiver_ty),
@@ -1630,6 +1935,9 @@ impl<'s> TypeChecker<'s> {
             }
             TypeExpr::Pointer(inner, is_mut, _) => {
                 Ty::Pointer(Box::new(self.lower_ty(inner)), *is_mut)
+            }
+            TypeExpr::Reference(inner, is_mut, _) => {
+                Ty::Reference(Box::new(self.lower_ty(inner)), *is_mut)
             }
         }
     }
@@ -1984,10 +2292,20 @@ impl<'s> TypeChecker<'s> {
                     TypedExprKind::UnaryOp {
                         op: UnaryOp::Deref,
                         operand,
-                    } if !matches!(&operand.ty, Ty::Pointer(_, true)) => {
+                    } if matches!(&operand.ty, Ty::Pointer(_, false)) => {
                         self.sink.emit(
                             Diagnostic::error("cannot assign through a `*const` pointer")
                                 .with_span(as_.span.clone(), "mutable pointer required")
+                                .with_code("E0200"),
+                        );
+                    }
+                    TypedExprKind::UnaryOp {
+                        op: UnaryOp::Deref,
+                        operand,
+                    } if matches!(&operand.ty, Ty::Reference(_, false)) => {
+                        self.sink.emit(
+                            Diagnostic::error("cannot assign through an immutable reference")
+                                .with_span(as_.span.clone(), "use `&mut` for mutation")
                                 .with_code("E0200"),
                         );
                     }
@@ -3061,30 +3379,68 @@ impl<'s> TypeChecker<'s> {
                                 .with_code("E0200"),
                             );
                         }
-                        Ty::Pointer(
+                        Ty::Reference(
                             Box::new(operand.ty.clone()),
                             matches!(uo.op, UnaryOp::AddressOfMut),
                         )
                     }
-                    UnaryOp::Deref => {
-                        if self.unsafe_depth == 0 {
+                    UnaryOp::RawAddressOf | UnaryOp::RawAddressOfMut => {
+                        let is_local = matches!(&operand.kind, TypedExprKind::Ident(_));
+                        if !is_local {
                             self.sink.emit(
-                                Diagnostic::error(
-                                    "dereferencing a raw pointer requires an `unsafe` block",
-                                )
-                                .with_span(uo.span.clone(), "unsafe operation")
-                                .with_code("E0206"),
+                                Diagnostic::error("raw address-of currently requires a local variable")
+                                    .with_span(uo.span.clone(), "not an addressable local")
+                                    .with_code("E0200"),
                             );
                         }
+                        if self.unsafe_depth == 0 {
+                            self.sink.emit(
+                                Diagnostic::error("creating a raw pointer requires an `unsafe` block")
+                                    .with_span(uo.span.clone(), "unsafe operation")
+                                    .with_code("E0206"),
+                            );
+                        }
+                        if matches!(uo.op, UnaryOp::RawAddressOfMut)
+                            && !matches!(&operand.kind, TypedExprKind::Ident(name) if env.is_mutable(name))
+                        {
+                            self.sink.emit(
+                                Diagnostic::error(
+                                    "`&raw mut` requires a mutable local declared with `var`",
+                                )
+                                .with_span(uo.span.clone(), "cannot create a mutable raw pointer")
+                                .with_code("E0200"),
+                            );
+                        }
+                        Ty::Pointer(
+                            Box::new(operand.ty.clone()),
+                            matches!(uo.op, UnaryOp::RawAddressOfMut),
+                        )
+                    }
+                    UnaryOp::Deref => {
                         match &operand.ty {
-                            Ty::Pointer(inner, _) => inner.as_ref().clone(),
+                            Ty::Reference(inner, _) => inner.as_ref().clone(),
+                            Ty::Pointer(inner, _) => {
+                                if self.unsafe_depth == 0 {
+                                    self.sink.emit(
+                                        Diagnostic::error(
+                                            "dereferencing a raw pointer requires an `unsafe` block",
+                                        )
+                                        .with_span(uo.span.clone(), "unsafe operation")
+                                        .with_code("E0206"),
+                                    );
+                                }
+                                inner.as_ref().clone()
+                            }
                             _ => {
                                 self.sink.emit(
                                     Diagnostic::error(format!(
-                                        "cannot dereference non-pointer type `{}`",
+                                        "cannot dereference non-reference type `{}`",
                                         operand.ty
                                     ))
-                                    .with_span(uo.span.clone(), "expected a raw pointer")
+                                    .with_span(
+                                        uo.span.clone(),
+                                        "expected a reference or raw pointer",
+                                    )
                                     .with_code("E0200"),
                                 );
                                 Ty::Error
@@ -3310,9 +3666,62 @@ impl<'s> TypeChecker<'s> {
 
             // ── Closure: `|params| body` ─────────────────────────────────────
             Expr::Closure(cl) => {
-                // Create a fresh scope for the closure parameters while
-                // keeping the enclosing bindings visible as captures.
-                let mut closure_env = env.child();
+                let mut closure_env = if cl.legacy_implicit_captures {
+                    env.child()
+                } else {
+                    LocalEnv::new(&[], &Ty::Unit)
+                };
+                for (name, ty) in &self.const_types {
+                    closure_env.bind(name.clone(), ty.clone());
+                }
+                let mut captures = Vec::with_capacity(cl.captures.len());
+                let mut seen_captures = HashSet::new();
+                for capture in &cl.captures {
+                    if !seen_captures.insert(capture.name.as_str()) {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "closure captures `{}` more than once",
+                                capture.name
+                            ))
+                            .with_span(capture.span.clone(), "duplicate capture")
+                            .with_code("E0200"),
+                        );
+                        continue;
+                    }
+                    let Some(binding) = env.lookup_binding(&capture.name) else {
+                        self.emit_unknown_ident(&capture.name, &capture.span, env);
+                        continue;
+                    };
+                    let source_ty = binding.ty.clone();
+                    if capture.mode == ast::CaptureMode::Mutable && !binding.mutable {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "mutable capture `{}` requires a mutable binding",
+                                capture.name
+                            ))
+                            .with_span(capture.span.clone(), "declare the binding with `var`")
+                            .with_code("E0200"),
+                        );
+                    }
+                    let capture_ty = match capture.mode {
+                        ast::CaptureMode::Value => source_ty.clone(),
+                        ast::CaptureMode::Shared => match &source_ty {
+                            Ty::Reference(inner, _) => Ty::Reference(inner.clone(), false),
+                            other => Ty::Reference(Box::new(other.clone()), false),
+                        },
+                        ast::CaptureMode::Mutable => {
+                            Ty::Reference(Box::new(source_ty.clone()), true)
+                        }
+                    };
+                    closure_env.bind(capture.name.clone(), capture_ty.clone());
+                    captures.push(hir::items::TypedCapture {
+                        name: capture.name.clone(),
+                        mode: capture.mode,
+                        source_ty,
+                        ty: capture_ty,
+                        span: capture.span.clone(),
+                    });
+                }
                 let mut param_tys = Vec::with_capacity(cl.params.len());
                 for (index, param) in cl.params.iter().enumerate() {
                     let ty = cl
@@ -3321,7 +3730,11 @@ impl<'s> TypeChecker<'s> {
                         .and_then(|annotation| annotation.as_ref())
                         .map(|annotation| self.lower_ty(annotation))
                         .unwrap_or(Ty::Unknown);
-                    closure_env.bind(param.clone(), ty.clone());
+                    if cl.param_mutability.get(index).copied().unwrap_or(false) {
+                        closure_env.bind_mut(param.clone(), ty.clone());
+                    } else {
+                        closure_env.bind(param.clone(), ty.clone());
+                    }
                     param_tys.push(ty);
                 }
                 let body_expr = self.infer_expr(&cl.body, &mut closure_env);
@@ -3331,6 +3744,8 @@ impl<'s> TypeChecker<'s> {
                     ty: fn_ty.clone(),
                     kind: TypedExprKind::Closure {
                         params: cl.params.clone(),
+                        captures,
+                        legacy_implicit_captures: cl.legacy_implicit_captures,
                         body: Box::new(body_expr),
                     },
                     span: cl.span.clone(),
@@ -3399,6 +3814,11 @@ impl<'s> TypeChecker<'s> {
             (Ty::Pointer(expected, _), Ty::Pointer(actual, _)) => {
                 Self::bind_generic_type(bindings, expected, actual);
             }
+            (Ty::Reference(expected, expected_mut), Ty::Reference(actual, actual_mut))
+                if !*expected_mut || *actual_mut =>
+            {
+                Self::bind_generic_type(bindings, expected, actual);
+            }
             (Ty::Tuple(expected), Ty::Tuple(actual)) => {
                 for (expected, actual) in expected.iter().zip(actual) {
                     Self::bind_generic_type(bindings, expected, actual);
@@ -3438,6 +3858,10 @@ impl<'s> TypeChecker<'s> {
                 Box::new(Self::substitute_generic_type(err, bindings)),
             ),
             Ty::Pointer(inner, mutable) => Ty::Pointer(
+                Box::new(Self::substitute_generic_type(inner, bindings)),
+                *mutable,
+            ),
+            Ty::Reference(inner, mutable) => Ty::Reference(
                 Box::new(Self::substitute_generic_type(inner, bindings)),
                 *mutable,
             ),
@@ -3982,15 +4406,19 @@ impl<'s> TypeChecker<'s> {
             .filter(|implementation| {
                 implementation.method_name == member.field
                     && {
+                        let receiver_base = match &receiver.ty {
+                            Ty::Reference(inner, _) => inner.as_ref(),
+                            other => other,
+                        };
                         let mut bindings = HashMap::new();
                         Self::bind_generic_type(
                             &mut bindings,
                             &implementation.receiver_ty,
-                            &receiver.ty,
+                            receiver_base,
                         );
                         let bound_receiver =
                             Self::substitute_generic_type(&implementation.receiver_ty, &bindings);
-                        bound_receiver.compatible_with(&receiver.ty)
+                        bound_receiver.compatible_with(receiver_base)
                     }
             })
             .cloned()
@@ -4029,6 +4457,56 @@ impl<'s> TypeChecker<'s> {
             .collect::<Vec<_>>();
         let implementation_return =
             Self::substitute_generic_type(&implementation.return_ty, &bindings);
+        let self_param_ty =
+            Self::substitute_generic_type(&implementation.self_param_ty, &bindings);
+        let receiver_argument = match &self_param_ty {
+            Ty::Reference(inner, mutable) if !matches!(receiver.ty, Ty::Reference(_, _)) => {
+                if !inner.compatible_with(&receiver.ty) {
+                    self.emit_mismatch(
+                        inner,
+                        &receiver.ty,
+                        &receiver.span,
+                        "trait method receiver",
+                    );
+                    receiver.clone()
+                } else if *mutable
+                    && !matches!(&receiver.kind, TypedExprKind::Ident(name) if env.is_mutable(name))
+                {
+                    self.sink.emit(
+                        Diagnostic::error(
+                            "a mutable-reference method requires a mutable receiver",
+                        )
+                        .with_span(receiver.span.clone(), "cannot mutably borrow this receiver")
+                        .with_code("E0200"),
+                    );
+                    receiver.clone()
+                } else {
+                    TypedExpr {
+                        ty: self_param_ty.clone(),
+                        kind: TypedExprKind::UnaryOp {
+                            op: if *mutable {
+                                UnaryOp::AddressOfMut
+                            } else {
+                                UnaryOp::AddressOf
+                            },
+                            operand: Box::new(receiver.clone()),
+                        },
+                        span: receiver.span.clone(),
+                    }
+                }
+            }
+            _ => {
+                if !self_param_ty.compatible_with(&receiver.ty) {
+                    self.emit_mismatch(
+                        &self_param_ty,
+                        &receiver.ty,
+                        &receiver.span,
+                        "trait method receiver",
+                    );
+                }
+                receiver.clone()
+            }
+        };
         let mut explicit_args: Vec<TypedExpr> = call
             .args
             .iter()
@@ -4070,9 +4548,9 @@ impl<'s> TypeChecker<'s> {
         }
 
         let mut args = Vec::with_capacity(explicit_args.len() + 1);
-        args.push(receiver.clone());
+        args.push(receiver_argument.clone());
         args.extend(explicit_args);
-        let mut param_tys = vec![receiver.ty.clone()];
+        let mut param_tys = vec![receiver_argument.ty.clone()];
         param_tys.extend(implementation_params.iter().cloned());
         Some(TypedExpr {
             ty: implementation_return.clone(),
@@ -4603,9 +5081,10 @@ impl LocalEnv {
                 op: UnaryOp::Deref,
                 operand,
             } => {
-                // Assigning through a raw pointer is governed by pointer
-                // mutability, not by the binding that stores the pointer.
-                if matches!(&operand.ty, Ty::Pointer(_, true)) {
+                if matches!(
+                    &operand.ty,
+                    Ty::Pointer(_, true) | Ty::Reference(_, true)
+                ) {
                     MutationRoot::Mutable
                 } else {
                     MutationRoot::External

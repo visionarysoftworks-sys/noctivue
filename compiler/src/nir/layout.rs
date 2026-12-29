@@ -18,7 +18,9 @@ pub fn type_layout(
             Ty::Int16 | Ty::UInt16 => Some((2, 2)),
             Ty::Int32 | Ty::UInt32 | Ty::Float32 | Ty::Char => Some((4, 4)),
             Ty::Int | Ty::UInt | Ty::Float | Ty::String => Some((8, 8)),
-            Ty::Pointer(_, _) | Ty::Fn(_, _) => Some((pointer_size, pointer_size)),
+            Ty::Pointer(_, _) | Ty::Reference(_, _) | Ty::Fn(_, _) => {
+                Some((pointer_size, pointer_size))
+            }
             Ty::FixedArray(inner, len) => {
                 layout(inner, fields, pointer_size, visiting).map(|(size, align)| {
                     (size.saturating_mul(*len as u64), align)

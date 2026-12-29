@@ -3863,8 +3863,15 @@ impl Interpreter {
                             "await requires a task handle (call a `task` to get one)".to_string(),
                         )),
                     },
-                    UnaryOp::AddressOf | UnaryOp::AddressOfMut | UnaryOp::Deref => match op {
-                        UnaryOp::AddressOf | UnaryOp::AddressOfMut => {
+                    UnaryOp::AddressOf
+                    | UnaryOp::AddressOfMut
+                    | UnaryOp::RawAddressOf
+                    | UnaryOp::RawAddressOfMut
+                    | UnaryOp::Deref => match op {
+                        UnaryOp::AddressOf
+                        | UnaryOp::AddressOfMut
+                        | UnaryOp::RawAddressOf
+                        | UnaryOp::RawAddressOfMut => {
                             let TypedExprKind::Ident(name) = &operand.kind else {
                                 return Err(RuntimeError::Panic(
                                     "address-of requires a local variable".to_string(),
@@ -3881,7 +3888,7 @@ impl Interpreter {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .clone()),
                             _ => Err(RuntimeError::Panic(
-                                "dereference requires a raw pointer".to_string(),
+                                "dereference requires a reference or raw pointer".to_string(),
                             )),
                         },
                         _ => unreachable!(),
@@ -4033,15 +4040,47 @@ impl Interpreter {
             }
 
             // ── Closure ─────────────────────────────────────────────────────
-            TypedExprKind::Closure { params, body } => {
+            TypedExprKind::Closure {
+                params,
+                captures,
+                legacy_implicit_captures,
+                body,
+            } => {
                 // Need to get the return type from the enclosing TypedExpr
                 // For now, we'll create a dummy return type - in practice
                 // the typechecker ensures the closure body type matches
+                let env = if *legacy_implicit_captures {
+                    scope.clone()
+                } else {
+                    let mut captured_scope = ScopeStack::new(self.root_scope.clone());
+                    for capture in captures {
+                        let value = match capture.mode {
+                            compiler::ast::CaptureMode::Value => scope
+                                .get_live(&capture.name)
+                                .ok_or_else(|| RuntimeError::Undefined(capture.name.clone()))?,
+                            compiler::ast::CaptureMode::Shared
+                                if matches!(&capture.source_ty, hir::Ty::Reference(_, _)) =>
+                            {
+                                scope
+                                    .get_live(&capture.name)
+                                    .ok_or_else(|| RuntimeError::Undefined(capture.name.clone()))?
+                            }
+                            compiler::ast::CaptureMode::Shared
+                            | compiler::ast::CaptureMode::Mutable => Value::Pointer(
+                                scope
+                                    .address(&capture.name)
+                                    .ok_or_else(|| RuntimeError::Undefined(capture.name.clone()))?,
+                            ),
+                        };
+                        captured_scope.define(capture.name.clone(), value);
+                    }
+                    captured_scope
+                };
                 Ok(Value::Closure {
                     params: params.clone(),
                     body: body.clone(),
                     ret_ty: compiler::hir::Ty::Unknown,
-                    env: scope.clone(),
+                    env,
                 })
             }
 
@@ -5356,6 +5395,23 @@ mod tests {
             !sink.has_errors(),
             "unexpected errors: {:#?}",
             sink.diagnostics()
+        );
+    }
+
+    #[test]
+    fn explicit_mutable_closure_capture_updates_its_source() {
+        run_ok(
+            r#"
+fn increment(counter: &mut Int):
+    *counter = *counter + 1
+
+fn main():
+    var count = 1
+    let callback = \[&mut count]() => increment(count)
+    callback()
+    if count != 2:
+        panic("mutable closure capture did not update its source")
+"#,
         );
     }
 

@@ -494,7 +494,11 @@ from the current language:
 
 Do not imply that raw pointers are safe, portable, or garbage-collected.
 References are checked borrows; raw pointers and foreign calls require
-`unsafe`. Safe wrappers encode whether an argument is borrowed or ownership is
+`unsafe`. Create raw pointers explicitly with `&raw const value` or
+`&raw mut value`, and only inside an `unsafe:` block. `&value` and
+`&mut value` always create checked references, including when a raw pointer is
+expected; there is no contextual conversion from a safe reference to a raw
+pointer. Safe wrappers encode whether an argument is borrowed or ownership is
 transferred. `ffi` alone marks declarations as using the C ABI; do not repeat
 `extern "C"` or add a separate `C` marker. Library selection belongs in build
 or package configuration, not on each declaration:
@@ -909,7 +913,8 @@ additive         = multiplicative, { ( "+" | "-" ), multiplicative } ;
 multiplicative   = cast, { ( "*" | "/" | "%" ), cast } ;
 cast             = unary, { "as", type } ;
 unary            = unary_operator, unary | postfix ;
-unary_operator   = "-" | "!" | "~" | "&" | ( "&", "mut" ) | "*"
+unary_operator   = "-" | "!" | "~" | "&" | ( "&", "mut" )
+                 | ( "&", "raw", ( "const" | "mut" ) ) | "*"
                  | "await" | "spawn" ;
 postfix          = primary, { postfix_suffix } ;
 postfix_suffix   = ( "." | "::" ), ( IDENT | INTEGER )

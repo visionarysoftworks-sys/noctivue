@@ -40,7 +40,7 @@ pub(crate) fn clif_type_for_opt_with_pointer(ty: &Ty, pointer_type: ClifType) ->
         Ty::Float32 => Some(clif_types::F32),
         Ty::Bool => Some(clif_types::I8),
         Ty::Unit => Some(clif_types::I8),
-        Ty::Pointer(_, _) => Some(pointer_type),
+        Ty::Pointer(_, _) | Ty::Reference(_, _) => Some(pointer_type),
         Ty::Fn(_, _) => Some(pointer_type),
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)
@@ -115,7 +115,7 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
         Ty::Float32 => clif_types::F32,
         Ty::Bool => clif_types::I8,
         Ty::Unit => clif_types::I8, // Unit is represented but never read; matches VmValue::Unit's role as a real, defined value (see NIR.md §4.1 item 9's sibling concern for defined-not-uninitialized values).
-        Ty::Pointer(_, _) => pointer_type,
+        Ty::Pointer(_, _) | Ty::Reference(_, _) => pointer_type,
         Ty::Fn(_, _) => pointer_type,
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)

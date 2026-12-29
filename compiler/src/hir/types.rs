@@ -48,6 +48,8 @@ pub enum Ty {
     Named(std::string::String, Vec<Ty>),
     /// A C ABI raw pointer. The bool is true for `*mut T`, false for `*const T`.
     Pointer(Box<Ty>, bool),
+    /// A checked borrow. The bool is true for `&mut T`, false for `&T`.
+    Reference(Box<Ty>, bool),
 
     // ── Standard wrappers ─────────────────────────────────────────────────
     /// `Option<T>` — absence without null.
@@ -171,6 +173,9 @@ impl Ty {
             (Ty::Pointer(a, a_mut), Ty::Pointer(b, b_mut)) => {
                 (a.is_unknown() || b.is_unknown() || a_mut == b_mut) && a.compatible_with(b)
             }
+            (Ty::Reference(a, expected_mut), Ty::Reference(b, actual_mut)) => {
+                (!expected_mut || *actual_mut) && a.compatible_with(b)
+            }
             (Ty::Tuple(a), Ty::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.compatible_with(y))
             }
@@ -214,6 +219,9 @@ impl std::fmt::Display for Ty {
             }
             Ty::Pointer(inner, is_mut) => {
                 write!(f, "*{} {inner}", if *is_mut { "mut" } else { "const" })
+            }
+            Ty::Reference(inner, is_mut) => {
+                write!(f, "&{}{}", if *is_mut { "mut " } else { "" }, inner)
             }
             Ty::Option(inner) => write!(f, "Option<{inner}>"),
             Ty::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),

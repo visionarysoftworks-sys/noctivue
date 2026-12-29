@@ -108,6 +108,36 @@ fn redesign_shift_is_marked_effectful() {
 }
 
 #[test]
+fn contract_extensions_parse_explicit_methods_without_fn() {
+    let prog = parse_clean(
+        r#"
+contract Show:
+    show(self: &Self) -> String
+
+extend Point with Show:
+    show(self: &Point) -> String:
+        "point"
+"#,
+    );
+    let implementation = match &prog.items[1] {
+        Item::Impl(implementation) => implementation,
+        other => panic!("expected extension, got {other:?}"),
+    };
+    assert_eq!(implementation.methods.len(), 1);
+    assert_eq!(implementation.methods[0].name, "show");
+    assert_eq!(implementation.methods[0].params[0].name, "self");
+    assert_eq!(
+        implementation.methods[0].effect,
+        FunctionEffect::Unspecified
+    );
+
+    let braced = parse_clean(
+        "contract Show: { show(self: &Self) -> String }\nextend Point with Show: { show(self: &Point) -> String: \"point\" }\n",
+    );
+    assert!(matches!(&braced.items[1], Item::Impl(implementation) if implementation.methods.len() == 1));
+}
+
+#[test]
 fn route_is_a_value_expression_with_contextual_final_otherwise() {
     let prog = parse_clean(
         r#"
@@ -248,6 +278,7 @@ fn f() -> Int:
         Expr::Closure(c) => {
             assert!(c.params.is_empty());
             assert!(c.param_types.is_empty());
+            assert!(c.legacy_implicit_captures);
         }
         other => panic!("expected Closure, got {other:?}"),
     }
@@ -260,6 +291,52 @@ fn f() -> Int:
             assert_eq!(c.params, vec!["x".to_string(), "y".to_string()]);
             assert!(c.param_types[0].is_some());
             assert!(c.param_types[1].is_some());
+        }
+        other => panic!("expected Closure, got {other:?}"),
+    }
+}
+
+#[test]
+fn redesigned_closures_preserve_explicit_capture_modes() {
+    let prog = parse_clean(
+        r#"
+fn f(base: Int, shared: Int) -> Int:
+    var mutable = 0
+    let callback = \[base, &shared, &mut mutable](value: Int, var other: Int,) => value + other
+    0
+"#,
+    );
+    let f = match &prog.items[0] {
+        Item::Function(f) => f,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &f.body {
+        FunctionBody::Block(block) => block,
+        other => panic!("expected block body, got {other:?}"),
+    };
+    let callback = match &body.stmts[1] {
+        Stmt::Let(let_stmt) => &let_stmt.value,
+        other => panic!("expected Let, got {other:?}"),
+    };
+    match callback {
+        Expr::Closure(closure) => {
+            assert!(!closure.legacy_implicit_captures);
+            assert_eq!(closure.params, vec!["value", "other"]);
+            assert_eq!(closure.param_mutability, vec![false, true]);
+            assert!(closure.param_types[0].is_some());
+            assert!(closure.param_types[1].is_some());
+            assert_eq!(
+                closure
+                    .captures
+                    .iter()
+                    .map(|capture| (&*capture.name, capture.mode))
+                    .collect::<Vec<_>>(),
+                vec![
+                    ("base", CaptureMode::Value),
+                    ("shared", CaptureMode::Shared),
+                    ("mutable", CaptureMode::Mutable),
+                ]
+            );
         }
         other => panic!("expected Closure, got {other:?}"),
     }

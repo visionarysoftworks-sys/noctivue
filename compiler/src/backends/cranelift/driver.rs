@@ -380,6 +380,7 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
                 | Ty::String
                 | Ty::Unit
                 | Ty::Pointer(_, _)
+                | Ty::Reference(_, _)
         )
     };
     if module.functions.is_empty()

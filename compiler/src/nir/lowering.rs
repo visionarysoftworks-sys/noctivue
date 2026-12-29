@@ -2006,36 +2006,81 @@ impl LoweringContext {
     fn lower_closure(
         &mut self,
         params: &[String],
+        typed_captures: &[crate::hir::items::TypedCapture],
+        legacy_implicit_captures: bool,
         body: &TypedExpr,
         ty: Ty,
         nir_block: &mut crate::nir::module::Block,
     ) -> ValueId {
-        let captures: Vec<(String, ValueId)> = self
-            .local_values
-            .iter()
-            .filter(|(name, _)| !params.contains(name))
-            .map(|(name, value)| (name.clone(), *value))
-            .collect();
+        let captures: Vec<(String, ValueId, NirTy)> = if legacy_implicit_captures {
+            self.local_values
+                .iter()
+                .filter(|(name, _)| !params.contains(name))
+                .map(|(name, value)| {
+                    (
+                        name.clone(),
+                        *value,
+                        NirTy::new(Ty::Unknown, self.mode),
+                    )
+                })
+                .collect()
+        } else {
+            let mut captures = Vec::with_capacity(typed_captures.len());
+            for capture in typed_captures {
+                let Some(value) = self.local_values.get(&capture.name).copied() else {
+                    continue;
+                };
+                let captured_value = match capture.mode {
+                    crate::ast::CaptureMode::Value => value,
+                    crate::ast::CaptureMode::Shared
+                        if matches!(&capture.source_ty, Ty::Reference(_, _)) =>
+                    {
+                        value
+                    }
+                    crate::ast::CaptureMode::Shared | crate::ast::CaptureMode::Mutable => {
+                        if let Some(pointer) = self.addressed_locals.get(&capture.name).copied() {
+                            pointer
+                        } else {
+                            let pointer = self.fresh_value();
+                            nir_block.add_instr(Instr::StackAlloc {
+                                dst: pointer,
+                                ty: NirTy::new(capture.source_ty.clone(), self.mode),
+                            });
+                            nir_block.add_instr(Instr::Store { val: value, ptr: pointer });
+                            self.addressed_locals
+                                .insert(capture.name.clone(), pointer);
+                            pointer
+                        }
+                    }
+                };
+                captures.push((
+                    capture.name.clone(),
+                    captured_value,
+                    NirTy::new(capture.ty.clone(), self.mode),
+                ));
+            }
+            captures
+        };
 
         let func_id = self.module.new_func_id();
         let synthetic_name = format!("__closure_{}", func_id.0);
         let mut param_tys = Vec::new();
-        param_tys.extend(captures.iter().map(|_| NirTy::new(Ty::Unknown, self.mode)));
+        param_tys.extend(captures.iter().map(|(_, _, ty)| ty.clone()));
         param_tys.extend(params.iter().map(|_| NirTy::new(Ty::Unknown, self.mode)));
         let ret_ty = NirTy::new(body.ty.clone(), self.mode);
         let sig = FuncSig::new(param_tys, ret_ty, self.mode);
 
         let mut closure_block = crate::nir::module::Block::new(self.module.new_block_id());
         let old_locals = self.local_values.clone();
+        let old_addressed_locals = self.addressed_locals.clone();
         let old_next = self.next_local_index;
         self.next_local_index = 0;
         self.local_values.clear();
+        self.addressed_locals.clear();
         let mut captured_values = Vec::new();
-        for (index, (name, _)) in captures.iter().enumerate() {
+        for (index, (name, _, ty)) in captures.iter().enumerate() {
             let dst = ValueId(index as u32);
-            closure_block
-                .params
-                .push((dst, NirTy::new(Ty::Unknown, self.mode)));
+            closure_block.params.push((dst, ty.clone()));
             self.local_values.insert(name.clone(), dst);
         }
         for (index, param) in params.iter().enumerate() {
@@ -2064,9 +2109,10 @@ impl LoweringContext {
             .insert(synthetic_name.to_string(), func_id);
 
         self.local_values = old_locals;
+        self.addressed_locals = old_addressed_locals;
         self.next_local_index = old_next;
 
-        for (_, value) in &captures {
+        for (_, value, _) in &captures {
             captured_values.push(*value);
         }
         let dst = ValueId(self.next_local_index);
@@ -2553,7 +2599,10 @@ impl LoweringContext {
                 dst
             }
             TypedExprKind::UnaryOp { op, operand } => match op {
-                crate::ast::UnaryOp::AddressOf | crate::ast::UnaryOp::AddressOfMut => {
+                crate::ast::UnaryOp::AddressOf
+                | crate::ast::UnaryOp::AddressOfMut
+                | crate::ast::UnaryOp::RawAddressOf
+                | crate::ast::UnaryOp::RawAddressOfMut => {
                     if let TypedExprKind::Ident(name) = &operand.kind {
                         if let Some(ptr) = self.addressed_locals.get(name).copied() {
                             return ptr;
@@ -2564,7 +2613,7 @@ impl LoweringContext {
                         let ptr = self.fresh_value();
                         nir_block.add_instr(Instr::StackAlloc {
                             dst: ptr,
-                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                            ty: NirTy::new(operand.ty.clone(), self.mode),
                         });
                         nir_block.add_instr(Instr::Store { val: value, ptr });
                         self.addressed_locals.insert(name.clone(), ptr);
@@ -2574,7 +2623,7 @@ impl LoweringContext {
                         let ptr = self.fresh_value();
                         nir_block.add_instr(Instr::StackAlloc {
                             dst: ptr,
-                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                            ty: NirTy::new(operand.ty.clone(), self.mode),
                         });
                         nir_block.add_instr(Instr::Store { val: value, ptr });
                         ptr
@@ -3071,8 +3120,20 @@ impl LoweringContext {
                 dst
             }
             TypedExprKind::Spread(inner) => self.lower_expr(inner, nir_block),
-            TypedExprKind::Closure { params, body } => {
-                self.lower_closure(params, body, expr.ty.clone(), nir_block)
+            TypedExprKind::Closure {
+                params,
+                captures,
+                legacy_implicit_captures,
+                body,
+            } => {
+                self.lower_closure(
+                    params,
+                    captures,
+                    *legacy_implicit_captures,
+                    body,
+                    expr.ty.clone(),
+                    nir_block,
+                )
             }
         }
     }

@@ -1427,6 +1427,8 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
                 UnaryOp::Await => "await ",
                 UnaryOp::AddressOf => "&",
                 UnaryOp::AddressOfMut => "&mut ",
+                UnaryOp::RawAddressOf => "&raw const ",
+                UnaryOp::RawAddressOfMut => "&raw mut ",
                 UnaryOp::Deref => "*",
             };
             format!("{op}{}", print_operand(&u.operand, cx))
@@ -1471,8 +1473,56 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
             format!("({},)", elems.join(", "))
         }
         Expr::Closure(c) => {
-            let params = c.params.join(", ");
-            format!("|{params}| {}", print_expr(&c.body, cx))
+            let params = c
+                .params
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let mutable = c.param_mutability.get(index).copied().unwrap_or(false);
+                    let annotation = c
+                        .param_types
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .map(|ty| format!(": {}", print_type(ty)))
+                        .unwrap_or_default();
+                    format!("{}{}{}", if mutable { "var " } else { "" }, name, annotation)
+                })
+                .collect::<Vec<_>>();
+            if c.legacy_implicit_captures {
+                let delimiter = if params.is_empty() {
+                    "||".to_string()
+                } else {
+                    format!("|{}|", params.join(", "))
+                };
+                return format!("{delimiter} {}", print_expr(&c.body, cx));
+            }
+            let captures = c
+                .captures
+                .iter()
+                .map(|capture| match capture.mode {
+                    CaptureMode::Value => capture.name.clone(),
+                    CaptureMode::Shared => format!("&{}", capture.name),
+                    CaptureMode::Mutable => format!("&mut {}", capture.name),
+                })
+                .collect::<Vec<_>>();
+            let captures = if captures.is_empty() {
+                String::new()
+            } else {
+                format!("[{}]", captures.join(", "))
+            };
+            let params = if c.params.len() == 1
+                && c
+                    .param_types
+                    .first()
+                    .and_then(Option::as_ref)
+                    .is_none()
+                && !c.param_mutability.first().copied().unwrap_or(false)
+            {
+                params[0].clone()
+            } else {
+                format!("({})", params.join(", "))
+            };
+            format!("\\{captures}{params} => {}", print_expr(&c.body, cx))
         }
         Expr::Spread(s) => format!("...{}", print_expr(&s.expr, cx)),
     }
@@ -1602,6 +1652,9 @@ fn print_type(ty: &TypeExpr) -> String {
             if *is_mut { "mut" } else { "const" },
             print_type(inner)
         ),
+        TypeExpr::Reference(inner, is_mut, _) => {
+            format!("&{}{}", if *is_mut { "mut " } else { "" }, print_type(inner))
+        }
         TypeExpr::Function(params, ret, _) => {
             let parts: Vec<String> = params.iter().map(print_type).collect();
             format!("({}) -> {}", parts.join(", "), print_type(ret))
@@ -1937,7 +1990,13 @@ fn ast_eq_type(a: &TypeExpr, b: &TypeExpr) -> bool {
             x.len() == y.len() && x.iter().zip(y).all(|(s, t)| ast_eq_type(s, t))
         }
         (TypeExpr::Collection(x, _), TypeExpr::Collection(y, _)) => ast_eq_type(x, y),
+        (TypeExpr::FixedArray(x, x_len, _), TypeExpr::FixedArray(y, y_len, _)) => {
+            x_len == y_len && ast_eq_type(x, y)
+        }
         (TypeExpr::Pointer(x, x_mut, _), TypeExpr::Pointer(y, y_mut, _)) => {
+            x_mut == y_mut && ast_eq_type(x, y)
+        }
+        (TypeExpr::Reference(x, x_mut, _), TypeExpr::Reference(y, y_mut, _)) => {
             x_mut == y_mut && ast_eq_type(x, y)
         }
         (TypeExpr::Function(xp, xr, _), TypeExpr::Function(yp, yr, _)) => {
@@ -2028,7 +2087,22 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
             x.len() == y.len() && x.iter().zip(y).all(|(p, q)| ast_eq_expr(p, q))
         }
         (Expr::Closure(x), Expr::Closure(y)) => {
-            x.params == y.params && ast_eq_expr(&x.body, &y.body)
+            x.params == y.params
+                && x.param_mutability == y.param_mutability
+                && x.param_types.len() == y.param_types.len()
+                && x.param_types
+                    .iter()
+                    .zip(&y.param_types)
+                    .all(|(left, right)| ast_eq_type_opt(left, right))
+                && x.legacy_implicit_captures == y.legacy_implicit_captures
+                && x.captures.len() == y.captures.len()
+                && x.captures
+                    .iter()
+                    .zip(&y.captures)
+                    .all(|(left, right)| {
+                        left.name == right.name && left.mode == right.mode
+                    })
+                && ast_eq_expr(&x.body, &y.body)
         }
         (Expr::Route(x), Expr::Route(y)) => {
             ast_eq_expr(&x.scrutinee, &y.scrutinee)
@@ -2074,6 +2148,15 @@ derive point_x(region: Region) -> Int:
         assert!(out.contains("Point(x: Int, label: String)"), "{out}");
         assert!(out.contains("Region.Point(label: \"home\", x: 7)"), "{out}");
         assert!(out.contains("Region.Point(label: _, x: value)"), "{out}");
+    }
+
+    #[test]
+    fn redesign_references_and_explicit_closures_round_trip() {
+        let source = "fn identity(value: &Int) -> &Int:\n    value\n\nfn build(base: Int):\n    let callback = \\[base](value: Int, var step: Int) => base + value + step\n\nfn raw(value: Int) -> *const Int:\n    unsafe:\n        &raw const value\n";
+        let out = format_v2(source).expect("format references and explicit captures");
+        assert!(out.contains("value: &Int) -> &Int"), "{out}");
+        assert!(out.contains("\\[base](value: Int, var step: Int) =>"), "{out}");
+        assert!(out.contains("&raw const value"), "{out}");
     }
 
     /// Gates hold on a representative snippet (the CLI suite covers

@@ -77,6 +77,7 @@ fn classify(ty: &TypeExpr) -> FieldKind {
         TypeExpr::Collection(inner, _) => FieldKind::List(Box::new(classify(inner))),
         TypeExpr::FixedArray(inner, _, _) => FieldKind::List(Box::new(classify(inner))),
         TypeExpr::Pointer(_, _, _) => FieldKind::Unsupported("pointer".to_string()),
+        TypeExpr::Reference(_, _, _) => FieldKind::Unsupported("reference".to_string()),
         TypeExpr::Tuple(_, _) => FieldKind::Unsupported("tuple".to_string()),
         TypeExpr::Function(_, _, _) | TypeExpr::CFunction(_, _, _) => {
             FieldKind::Unsupported("function type".to_string())

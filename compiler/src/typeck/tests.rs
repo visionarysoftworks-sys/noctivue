@@ -46,6 +46,15 @@ fn error_codes(sink: &DiagnosticSink) -> Vec<String> {
         .collect()
 }
 
+fn typecheck_source(source: &str) -> DiagnosticSink {
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    sink
+}
+
 #[test]
 fn typeck_string_index_is_char() {
     let source = r#"
@@ -156,6 +165,75 @@ fn read_counter(counter: Counter) -> Int:
             .count(),
         2,
         "trait impl methods should be emitted as direct-callable functions"
+    );
+}
+
+#[test]
+fn redesign_contract_methods_use_explicit_self_references() {
+    let source = r#"
+contract Show:
+    show(self: &Self) -> String
+
+archetype Point:
+    x: Int
+
+extend Point with Show:
+    show(self: &Point) -> String:
+        "point"
+
+derive describe(point: Point) -> String:
+    point.show()
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "unexpected explicit-self diagnostics: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|function| function.name == "describe"),
+        "the derive should resolve the pure contract method"
+    );
+}
+
+#[test]
+fn contract_method_effects_are_inferred_from_implementations() {
+    let source = r#"
+contract Value:
+    value(self: &Self) -> Int
+
+archetype Item:
+    amount: Int
+
+shift perform() -> Int:
+    1
+
+extend Item with Value:
+    value(self: &Item) -> Int:
+        perform()
+
+derive invalid(item: Item) -> Int:
+    item.value()
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0208") && diagnostic.message.contains("value")
+        }),
+        "an inferred-effectful contract method must not be callable from derive: {:?}",
+        sink.diagnostics()
     );
 }
 
@@ -1076,7 +1154,7 @@ fn main():
     defer xs[0]
     var x: Int = 1
     unsafe:
-        let p: *mut Int = &mut x
+        let p: *mut Int = &raw mut x
         let q: *mut Int = p + 1
         let d: Int = p - p
 "#;
@@ -1250,7 +1328,188 @@ fn main():
     assert!(!has_errors(&sink), "errors: {:?}", sink.diagnostics());
     let nir = crate::nir::lower(module);
     assert!(nir.functions.len() >= 2);
-    assert!(nir.functions.iter().any(|f| f.name.starts_with("__closure_")));
+    assert!(nir
+        .functions
+        .iter()
+        .any(|f| f.name.starts_with("__closure_")));
+}
+
+#[test]
+fn redesigned_closures_require_explicit_outer_captures() {
+    let accepted = r#"fn main():
+    let base = 40
+    let unrelated = 7
+    let callback = \[base](value: Int, var step: Int) => base + value + step
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(accepted, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+    assert!(!has_errors(&sink), "errors: {:?}", sink.diagnostics());
+    let nir = crate::nir::lower(module);
+    assert!(nir
+        .functions
+        .iter()
+        .any(|f| f.name.starts_with("__closure_")));
+    let main = nir
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .unwrap();
+    assert!(main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instrs)
+        .any(|instruction| matches!(
+            instruction,
+            crate::nir::instr::Instr::ClosureNew { captured, .. } if captured.len() == 1
+        )));
+
+    let rejected = r#"fn main():
+    let base = 40
+    let callback = \value => base + value
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(rejected, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("base")),
+        "uncaptured outer local should be rejected: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn safe_borrows_enforce_aliasing_moves_and_escape_rules() {
+    let shared_borrows = typecheck_source(
+        r#"fn main():
+    var value = 1
+    let first = &value
+    let second = &value
+    let first_read = *first
+    let second_read = *second
+    value = 2
+"#,
+    );
+    assert!(
+        !has_errors(&shared_borrows),
+        "shared borrows should coexist and end at their last use: {:?}",
+        shared_borrows.diagnostics()
+    );
+
+    let forwarded_mutable_borrow = typecheck_source(
+        r#"fn increment(value: &mut Int):
+    *value = *value + 1
+
+fn main():
+    var value = 1
+    let reference = &mut value
+    increment(reference)
+"#,
+    );
+    assert!(
+        !has_errors(&forwarded_mutable_borrow),
+        "passing an existing mutable borrow should not create an alias: {:?}",
+        forwarded_mutable_borrow.diagnostics()
+    );
+
+    let alias_conflict = typecheck_source(
+        r#"fn main():
+    var value = 1
+    let shared = &value
+    let exclusive = &mut value
+    let read = *shared
+"#,
+    );
+    assert!(
+        error_codes(&alias_conflict).contains(&"E0311".to_string()),
+        "shared and mutable borrows must not alias: {:?}",
+        alias_conflict.diagnostics()
+    );
+
+    let conflict = typecheck_source(
+        r#"fn main():
+    var value = 1
+    let reference = &value
+    value = 2
+    let read = *reference
+"#,
+    );
+    assert!(
+        error_codes(&conflict).contains(&"E0311".to_string()),
+        "mutation while borrowed should fail: {:?}",
+        conflict.diagnostics()
+    );
+
+    let move_conflict = typecheck_source(
+        r#"fn main():
+    let values = [1, 2]
+    let reference = &values
+    let moved = values
+    let read = *reference
+"#,
+    );
+    assert!(
+        error_codes(&move_conflict).contains(&"E0312".to_string()),
+        "moving a borrowed value should fail: {:?}",
+        move_conflict.diagnostics()
+    );
+
+    let local_escape = typecheck_source(
+        r#"fn escape() -> &Int:
+    var value = 1
+    &value
+"#,
+    );
+    assert!(
+        error_codes(&local_escape).contains(&"E0313".to_string()),
+        "returning a local borrow should fail: {:?}",
+        local_escape.diagnostics()
+    );
+
+    let closure_escape = typecheck_source(
+        r#"fn make_reader(value: &Int) -> (() -> Int):
+    \[&value]() => *value
+"#,
+    );
+    assert!(
+        error_codes(&closure_escape).contains(&"E0313".to_string()),
+        "returning a closure that captures a borrow should fail: {:?}",
+        closure_escape.diagnostics()
+    );
+}
+
+#[test]
+fn raw_pointer_creation_is_explicit_and_unsafe() {
+    let rejected = typecheck_source(
+        r#"fn main():
+    var value = 1
+    let pointer = &raw mut value
+"#,
+    );
+    assert!(
+        error_codes(&rejected).contains(&"E0206".to_string()),
+        "raw pointer creation outside unsafe must fail: {:?}",
+        rejected.diagnostics()
+    );
+
+    let accepted = typecheck_source(
+        r#"fn main():
+    var value = 1
+    unsafe:
+        let pointer = &raw mut value
+"#,
+    );
+    assert!(
+        !has_errors(&accepted),
+        "raw pointer creation inside unsafe should pass: {:?}",
+        accepted.diagnostics()
+    );
 }
 
 #[test]
@@ -1284,8 +1543,7 @@ derive invalid() -> Int:
     );
     assert!(
         !sink.diagnostics().iter().any(|diagnostic| {
-            diagnostic.code.as_deref() == Some("E0208")
-                && diagnostic.message.contains("increment")
+            diagnostic.code.as_deref() == Some("E0208") && diagnostic.message.contains("increment")
         }),
         "calling a derive from derive should remain valid: {:?}",
         sink.diagnostics()
@@ -1407,8 +1665,7 @@ shift classify(value: Int) -> Int:
 
     assert!(
         sink.diagnostics().iter().any(|diagnostic| {
-            diagnostic.code.as_deref() == Some("E0208")
-                && diagnostic.message.contains("check")
+            diagnostic.code.as_deref() == Some("E0208") && diagnostic.message.contains("check")
         }),
         "effectful route guards must be rejected in shifts: {:?}",
         sink.diagnostics()

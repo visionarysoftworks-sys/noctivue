@@ -1907,7 +1907,7 @@ impl<'a> FunctionEmitter<'a> {
             Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int32 | Ty::UInt32 => {
                 self.extend_integer_to_i64(ty, value)
             }
-            Ty::Pointer(_, _) | Ty::Fn(_, _) => {
+            Ty::Pointer(_, _) | Ty::Reference(_, _) | Ty::Fn(_, _) => {
                 let encoded = self.temp();
                 self.line(format!("  {encoded} = ptrtoint ptr {value} to i64"));
                 Ok(encoded)
@@ -1962,7 +1962,7 @@ impl<'a> FunctionEmitter<'a> {
             Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int32 | Ty::UInt32 => {
                 self.truncate_integer_from_i64(ty, packed)
             }
-            Ty::Pointer(_, _) | Ty::Fn(_, _) => {
+            Ty::Pointer(_, _) | Ty::Reference(_, _) | Ty::Fn(_, _) => {
                 let value = self.temp();
                 self.line(format!("  {value} = inttoptr i64 {packed} to ptr"));
                 Ok(value)
@@ -2968,7 +2968,7 @@ fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
         | Ty::Tuple(_)
         | Ty::Option(_)
         | Ty::Result(_, _) => Ok("i64"),
-        Ty::Pointer(_, _) => Ok("ptr"),
+        Ty::Pointer(_, _) | Ty::Reference(_, _) => Ok("ptr"),
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)
                 || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>

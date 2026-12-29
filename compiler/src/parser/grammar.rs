@@ -774,7 +774,7 @@ impl<'a> Parser<'a> {
         }
         let for_trait = self.parse_type_expr();
         self.expect(&Token::Colon)?;
-        let methods = self.parse_impl_body().unwrap_or_default();
+        let methods = self.parse_impl_body(true).unwrap_or_default();
         Some(ImplBlock {
             ty,
             for_trait,
@@ -1022,7 +1022,7 @@ impl<'a> Parser<'a> {
             (ty, None)
         };
         self.expect(&Token::Colon)?;
-        let methods = self.parse_impl_body()?;
+        let methods = self.parse_impl_body(false)?;
         let end = self.current_span().start;
         Some(ImplBlock {
             ty: impl_ty,
@@ -1431,6 +1431,21 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
             }
+            Token::LBrace => {
+                self.advance();
+                loop {
+                    self.skip_newlines_and_semis();
+                    if matches!(self.peek(), Token::RBrace | Token::Eof) {
+                        break;
+                    }
+                    if let Some(signature) = self.parse_fn_sig() {
+                        members.push(signature);
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::RBrace);
+            }
             _ => {}
         }
         Some(members)
@@ -1468,7 +1483,7 @@ impl<'a> Parser<'a> {
     // Impl body
     // ─────────────────────────────────────────────────────────────────────────
 
-    fn parse_impl_body(&mut self) -> Option<Vec<FunctionDecl>> {
+    fn parse_impl_body(&mut self, redesigned: bool) -> Option<Vec<FunctionDecl>> {
         let mut methods = Vec::new();
         match self.peek() {
             Token::Newline => {
@@ -1487,7 +1502,12 @@ impl<'a> Parser<'a> {
                         self.advance();
                         continue;
                     }
-                    if let Some(f) = self.parse_fn_decl() {
+                    let method = if redesigned {
+                        self.parse_redesign_method_decl()
+                    } else {
+                        self.parse_fn_decl()
+                    };
+                    if let Some(f) = method {
                         methods.push(f);
                     } else {
                         break;
@@ -1497,9 +1517,34 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
             }
+            Token::LBrace => {
+                self.advance();
+                loop {
+                    self.skip_newlines_and_semis();
+                    if matches!(self.peek(), Token::RBrace | Token::Eof) {
+                        break;
+                    }
+                    let method = if redesigned {
+                        self.parse_redesign_method_decl()
+                    } else {
+                        self.parse_fn_decl()
+                    };
+                    if let Some(method) = method {
+                        methods.push(method);
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::RBrace);
+            }
             _ => {}
         }
         Some(methods)
+    }
+
+    fn parse_redesign_method_decl(&mut self) -> Option<FunctionDecl> {
+        let start = self.current_span().start;
+        self.parse_redesign_function_parts(start, FunctionEffect::Unspecified)
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -2908,7 +2953,16 @@ impl<'a> Parser<'a> {
             }
             Token::Amp => {
                 self.advance();
-                let op = if matches!(self.peek(), Token::Ident(name) if name == "mut") {
+                let op = if matches!(self.peek(), Token::Ident(name) if name == "raw") {
+                    self.advance();
+                    if matches!(self.peek(), Token::Ident(name) if name == "mut") {
+                        self.advance();
+                        UnaryOp::RawAddressOfMut
+                    } else {
+                        self.expect(&Token::Const)?;
+                        UnaryOp::RawAddressOf
+                    }
+                } else if matches!(self.peek(), Token::Ident(name) if name == "mut") {
                     self.advance();
                     UnaryOp::AddressOfMut
                 } else {
@@ -3139,22 +3193,35 @@ impl<'a> Parser<'a> {
             Token::Backslash => {
                 let start = self.current_span().start;
                 self.advance();
+                let mut captures = Vec::new();
                 if *self.peek() == Token::LBracket {
                     self.advance();
-                    let mut captures = Vec::new();
                     while *self.peek() != Token::RBracket && *self.peek() != Token::Eof {
                         if *self.peek() == Token::Comma {
                             self.advance();
                             continue;
                         }
-                        if *self.peek() == Token::Amp {
+                        let capture_start = self.current_span().start;
+                        let mode = if *self.peek() == Token::Amp {
                             self.advance();
                             if matches!(self.peek(), Token::Ident(word) if word == "mut") {
                                 self.advance();
+                                CaptureMode::Mutable
+                            } else {
+                                CaptureMode::Shared
                             }
-                        }
+                        } else {
+                            CaptureMode::Value
+                        };
                         if let Some(name) = self.parse_ident() {
-                            captures.push(name);
+                            captures.push(Capture {
+                                name,
+                                mode,
+                                span: Span {
+                                    start: capture_start,
+                                    end: self.current_span().start,
+                                },
+                            });
                         } else {
                             break;
                         }
@@ -3165,16 +3232,27 @@ impl<'a> Parser<'a> {
                     self.expect(&Token::RBracket);
                 }
                 let mut params = Vec::new();
+                let mut param_mutability = Vec::new();
                 let mut param_types = Vec::new();
                 if *self.peek() == Token::LParen {
                     self.advance();
                     if *self.peek() != Token::RParen {
                         loop {
+                            let is_mutable = self.eat(&Token::Var);
                             let name = self.parse_ident()?;
+                            let ty = if self.eat(&Token::Colon) {
+                                Some(self.parse_type_expr()?)
+                            } else {
+                                None
+                            };
                             params.push(name);
-                            param_types.push(None);
+                            param_mutability.push(is_mutable);
+                            param_types.push(ty);
                             if *self.peek() == Token::Comma {
                                 self.advance();
+                                if *self.peek() == Token::RParen {
+                                    break;
+                                }
                                 continue;
                             }
                             break;
@@ -3182,6 +3260,7 @@ impl<'a> Parser<'a> {
                     }
                     self.expect(&Token::RParen)?;
                 } else {
+                    param_mutability.push(false);
                     let name = self.parse_ident()?;
                     params.push(name);
                     param_types.push(None);
@@ -3190,7 +3269,10 @@ impl<'a> Parser<'a> {
                 let body = self.parse_expr()?;
                 let body_span = expr_span(&body);
                 Some(Expr::Closure(ClosureExpr {
+                    captures,
+                    legacy_implicit_captures: false,
                     params,
+                    param_mutability,
                     param_types,
                     body: Box::new(body.clone()),
                     span: Span {
@@ -3377,6 +3459,9 @@ impl<'a> Parser<'a> {
                 let body = self.parse_expr()?;
                 let end = self.current_span().end;
                 Some(Expr::Closure(ClosureExpr {
+                    captures: Vec::new(),
+                    legacy_implicit_captures: true,
+                    param_mutability: Vec::new(),
                     params: Vec::new(),
                     param_types: Vec::new(),
                     body: Box::new(body),
@@ -3388,6 +3473,7 @@ impl<'a> Parser<'a> {
                 let start = self.current_span().start;
                 self.advance(); // consume `|`
                 let mut params = Vec::new();
+                let mut param_mutability = Vec::new();
                 let mut param_types = Vec::new();
                 // Parse parameters: `|a, b|` or `|x: Int|`
                 if *self.peek() != Token::Pipe {
@@ -3402,6 +3488,7 @@ impl<'a> Parser<'a> {
                             } else {
                                 None
                             };
+                            param_mutability.push(false);
                             param_types.push(ty);
                         } else {
                             break;
@@ -3415,6 +3502,9 @@ impl<'a> Parser<'a> {
                 let body = self.parse_expr()?;
                 let end = self.current_span().end;
                 Some(Expr::Closure(ClosureExpr {
+                    captures: Vec::new(),
+                    legacy_implicit_captures: true,
+                    param_mutability,
                     params,
                     param_types,
                     body: Box::new(body),
@@ -3475,6 +3565,20 @@ impl<'a> Parser<'a> {
     pub fn parse_type_expr(&mut self) -> Option<TypeExpr> {
         let start = self.current_span().start;
         match self.peek().clone() {
+            Token::Amp => {
+                self.advance();
+                let mutable = matches!(self.peek(), Token::Ident(name) if name == "mut");
+                if mutable {
+                    self.advance();
+                }
+                let referent = self.parse_type_expr()?;
+                let end = referent.span().end;
+                Some(TypeExpr::Reference(
+                    Box::new(referent),
+                    mutable,
+                    Span { start, end },
+                ))
+            }
             Token::Star => {
                 // `*const T` or `*mut T` — raw pointer type.
                 self.advance();
