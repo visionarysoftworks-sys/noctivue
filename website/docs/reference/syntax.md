@@ -21,54 +21,57 @@ This page is for looking things up. For explanations, follow the
 //! Shopping cart utilities.
 
 /// Return the sum of two integers.
-fn add(a: Int, b: Int) -> Int:
+derive add(a: Int, b: Int) -> Int:
     a + b
 ```
 
 ## Declarations
 
 ```nv
-// Function
-fn add(a: Int, b: Int) -> Int:
+// Pure function
+derive add(a: Int, b: Int) -> Int:
     a + b
 
-// Function with no return value
-fn announce(message: String):
+// Effect-capable function
+shift announce(message: String):
     println(message)
 
 // Generic function and generic struct
-fn identity<T>(x: T) -> T:
+derive identity[Type](x: Type) -> Type:
     x
 
-struct Box<T>:
-    value: T
+archetype Box[Type]:
+    value: Type
 
-// Struct
-struct Point:
+// Product data
+archetype Point:
     x: Int
     y: Int
 
-// Enum with payload and unit variants
-enum Shape:
+// Closed sum data
+state Shape:
     Circle(Float)
     Unknown
 
-// Trait and its implementation
-trait Adder:
-    fn add(n: Int) -> Int
+// Contract and implementation
+contract Adder:
+    add(n: Int) -> Int
 
-impl Adder for Counter:
-    fn add(n: Int) -> Int:
+extend Counter with Adder:
+    add(n: Int) -> Int:
         self.value + n
 
 // Constants and statics (type annotation required)
-const LIMIT: Int = 100
-static VERSION: Int = 1
-static mut hits: Int = 0
+const LIMIT: Int <- 100
+static VERSION: Int <- 1
+static mut hits: Int <- 0
 
-// Export from a module
-export fn shout(text: String) -> String:
+// Public by default
+derive shout(text: String) -> String:
     text + "!"
+
+private derive internal(text: String) -> String:
+    text.trim()
 
 // Import a module
 import util
@@ -124,10 +127,10 @@ See [Pointers and unsafe](/docs/language/pointers-and-unsafe),
 ## Statements
 
 ```nv
-let name = "Ada"          // binding; immutability is not enforced yet
-var count = 0             // binding meant to change
-count = count + 1         // assignment
-count += 2                // += -= *= /= %=
+let name: "Ada"           // inferred immutable binding
+let age: Int <- 36        // typed immutable binding
+var count: 0              // inferred mutable binding
+count: count + 1          // colon update
 
 if count > 0:             // condition must be Bool
     println("positive")
@@ -137,10 +140,11 @@ if (count > limit):       // parenthesize a condition ending in a name
 
 if count < 10:            // compact single statement
     println("small")
-elif count == 10:
-    println("exact")
 else:
-    println("large")
+    if count == 10:
+        println("exact")
+    else:
+        println("large")
 
 while count < 3:
     count = count + 1
@@ -153,10 +157,10 @@ for n in 1..4: println("{n}")  // inline works for ranges and list literals
 for item in items:              // a variable iterable needs a block
     println("{item}")
 
-match count:
+route count:
     0: println("zero")
     x if x < 0: println("negative")
-    _: println("many")
+    otherwise: println("many")
 
 return "done"             // inside a function returning String
 break                     // inside a loop
@@ -193,7 +197,9 @@ add(a: 2, b: 3)            // named arguments
 maybe ?? fallback          // Option fallback
 maybe?                     // Option propagation (None returns early)
 result?                    // Result propagation (Err returns early)
-|x| x * 2                  // closure
+\x => x * 2                // closure
+\(x, y) => x + y           // multi-parameter closure
+values |> map(transform: f) // pipeline call sugar
 (1, "a")                   // tuple
 value as Float             // cast
 a & b                      // bitwise and (also | ^ << >> ~)

@@ -29,10 +29,10 @@ types; the sized names are useful with casts and C-layout structs.
 
 ```nv
 main():
-    let pi: Float = 3.5
-    let population: Int = 1_000_000
-    let ready: Bool = true
-    let initial: Char = 'a'
+    let pi: Float <- 3.5
+    let population: Int <- 1_000_000
+    let ready: Bool <- true
+    let initial: Char <- 'a'
     println("{pi} {population} {ready} {initial}")
 ```
 
