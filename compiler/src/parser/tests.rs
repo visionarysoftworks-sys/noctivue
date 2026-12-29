@@ -24,6 +24,38 @@ fn parse_with_errors(src: &str) -> (Program, DiagnosticSink) {
 }
 
 #[test]
+fn redesign_core_forms_parse() {
+    let prog = parse_clean(
+        r#"
+archetype Point:
+    x: Int
+    y: Int
+
+state Region:
+    Empty
+    Disk(center: Point, radius: Float)
+
+derive twice(value: Int) -> Int: value * 2
+
+derive describe(region: Region) -> String:
+    route region:
+        Region.Empty: "empty"
+        otherwise: "other"
+
+derive incremented(values: List[Int]) -> List[Int]:
+    let count: 0
+    var age: Int <- 36
+    age: age + 1
+    values |> map(transform: \value => value + 1)
+"#,
+    );
+    assert_eq!(prog.items.len(), 5);
+    assert!(matches!(prog.items[0], Item::Struct(_)));
+    assert!(matches!(prog.items[1], Item::Enum(_)));
+    assert!(matches!(prog.items[2], Item::Function(_)));
+}
+
+#[test]
 fn inline_control_flow_headers_do_not_consume_body_colon_as_call_sugar() {
     let prog = parse_clean(
         r#"

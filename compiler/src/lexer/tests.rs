@@ -42,6 +42,36 @@ fn meaningful(src: &str) -> Vec<Token> {
         .collect()
 }
 
+#[test]
+fn redesign_operators_are_single_tokens() {
+    assert_eq!(
+        meaningful("age: Int <- 36"),
+        vec![
+            Token::Ident("age".into()),
+            Token::Colon,
+            Token::Ident("Int".into()),
+            Token::LeftArrow,
+            Token::IntLit(36),
+        ]
+    );
+    assert_eq!(
+        meaningful("values |> map(\\value => value + 1)"),
+        vec![
+            Token::Ident("values".into()),
+            Token::PipeGreater,
+            Token::Ident("map".into()),
+            Token::LParen,
+            Token::Backslash,
+            Token::Ident("value".into()),
+            Token::FatArrow,
+            Token::Ident("value".into()),
+            Token::Plus,
+            Token::IntLit(1),
+            Token::RParen,
+        ]
+    );
+}
+
 // ─── 1. Identifiers & keywords ──────────────────────────────────────────────
 
 #[test]

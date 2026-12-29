@@ -366,6 +366,8 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             '=' => {
                 if self.eat('=') {
                     self.push(Token::EqEq, start, self.pos);
+                } else if self.eat('>') {
+                    self.push(Token::FatArrow, start, self.pos);
                 } else {
                     self.push(Token::Eq, start, self.pos);
                 }
@@ -386,6 +388,8 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     }
                 } else if self.eat('=') {
                     self.push(Token::LtEq, start, self.pos);
+                } else if self.eat('-') {
+                    self.push(Token::LeftArrow, start, self.pos);
                 } else {
                     self.push(Token::Lt, start, self.pos);
                 }
@@ -417,6 +421,8 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     self.push(Token::PipePipe, start, self.pos);
                 } else if self.eat('=') {
                     self.push(Token::PipeEq, start, self.pos);
+                } else if self.eat('>') {
+                    self.push(Token::PipeGreater, start, self.pos);
                 } else {
                     self.push(Token::Pipe, start, self.pos);
                 }
@@ -458,6 +464,7 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     self.push(Token::Colon, start, self.pos);
                 }
             }
+            '\\' => self.push(Token::Backslash, start, self.pos),
             ',' => self.push(Token::Comma, start, self.pos),
             ';' => self.push(Token::Semi, start, self.pos),
             '#' => self.push(Token::Hash, start, self.pos),

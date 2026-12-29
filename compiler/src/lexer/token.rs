@@ -134,6 +134,10 @@ pub enum Token {
     DotDotDot,
     Question,
     QuestionQuestion,
+    LeftArrow, // `<-`
+    PipeGreater, // `|>`
+    FatArrow, // `=>`
+    Backslash,
     Arrow, // `->`
     Dot,
     ColonColon, // `.`  `::`
