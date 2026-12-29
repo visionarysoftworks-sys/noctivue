@@ -57,6 +57,7 @@ pub mod skia_backend;
 pub mod skia_gl;
 pub mod gui_text;
 pub mod gui_window_registry;
+pub mod ui_engine;
 #[cfg(windows)]
 pub mod gui_windows;
 #[cfg(feature = "wasm")]

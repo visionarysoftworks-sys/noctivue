@@ -64,6 +64,7 @@ mod registry_catalog;
 mod registry_config;
 mod registry_http;
 mod store;
+mod ui_engine;
 mod wasm_component;
 mod workspace;
 
@@ -101,6 +102,29 @@ fn main() {
             continue;
         }
         i += 1;
+    }
+
+    let command = args.get(1).map(String::as_str).unwrap_or("");
+    if command == "run" || command == "build" {
+        let (selection, command_args) = match ui_engine::parse_selector(&args[2..], command) {
+            Ok(parsed) => parsed,
+            Err(message) => {
+                eprintln!("{message}");
+                process::exit(1);
+            }
+        };
+        let is_help = command_args
+            .iter()
+            .any(|arg| arg == "-h" || arg == "--help");
+        if selection == ui_engine::Selection::New && !is_help {
+            eprintln!(
+                "noct {command}: the new UI engine is not available yet; \
+                 omit `--ui-engine new` to use the current engine"
+            );
+            process::exit(1);
+        }
+        args.truncate(2);
+        args.extend(command_args);
     }
 
     let exit_code = match args.get(1).map(String::as_str) {

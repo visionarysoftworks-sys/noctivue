@@ -134,7 +134,10 @@ pub fn run(args: &[String]) -> i32 {
                 }
             },
             "-h" | "--help" => {
-                eprintln!("usage: noct run [files...] [--frozen] [--offline] [--index <dir>]");
+                eprintln!(
+                    "usage: noct run [files...] [--ui-engine <legacy|new>] [--frozen] [--offline] [--index <dir>]"
+                );
+                eprintln!("  --ui-engine: select the implementation (default: legacy)");
                 eprintln!("  --frozen: verify the lock and stored trees; never fetch");
                 eprintln!("  --offline: never fetch; a missing dependency is an error");
                 eprintln!("  --index <dir>: fetch a locked dependency missing from the store");
