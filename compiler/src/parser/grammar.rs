@@ -619,12 +619,55 @@ impl<'a> Parser<'a> {
         let name = self.parse_ident()?;
         let generic_params = self.parse_generic_params_opt();
         self.expect(&Token::Colon)?;
-        let fields = self.parse_field_block().unwrap_or_default();
-        let repr_c = fields.iter().any(|field| field.name == "layout");
-        let fields = fields
-            .into_iter()
-            .filter(|field| field.name != "layout")
-            .collect();
+        let mut fields = self.parse_field_block().unwrap_or_default();
+        let body_is_empty = fields.is_empty();
+        let repr_c = if fields
+            .first()
+            .is_some_and(|field| field.name == "layout")
+        {
+            let directive = fields.remove(0);
+            if !matches!(
+                &directive.ty,
+                TypeExpr::Named(name, args, _) if name == "C" && args.is_empty()
+            ) {
+                self.sink.emit(
+                    Diagnostic::error("archetype layout directive must be `layout: C`")
+                        .with_span(directive.span, "unsupported layout")
+                        .with_code("E0100"),
+                );
+                false
+            } else {
+                true
+            }
+        } else {
+            false
+        };
+        if let Some(misplaced) = fields.iter().find(|field| {
+            field.name == "layout"
+                && matches!(
+                    &field.ty,
+                    TypeExpr::Named(name, args, _) if name == "C" && args.is_empty()
+                )
+        }) {
+            self.sink.emit(
+                Diagnostic::error("`layout: C` must be the first item in an archetype")
+                    .with_span(misplaced.span.clone(), "move the layout directive before fields")
+                    .with_code("E0100"),
+            );
+        }
+        if body_is_empty {
+            self.sink.emit(
+                Diagnostic::error("an archetype body cannot be empty")
+                    .with_span(
+                        Span {
+                            start,
+                            end: self.current_span().start,
+                        },
+                        "empty archetype",
+                    )
+                    .with_code("E0100"),
+            );
+        }
         Some(StructDecl {
             name,
             generic_params,

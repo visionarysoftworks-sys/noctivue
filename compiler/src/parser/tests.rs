@@ -63,6 +63,42 @@ derive incremented(values: List[Int]) -> List[Int]:
 }
 
 #[test]
+fn archetype_layout_directive_is_validated_and_retained() {
+    let prog = parse_clean(
+        "archetype CPoint:\n    layout: C\n    x: Int\n    y: Int\n",
+    );
+    match &prog.items[0] {
+        Item::Struct(archetype) => {
+            assert!(archetype.repr_c);
+            assert_eq!(archetype.fields.len(), 2);
+            assert_eq!(archetype.fields[0].name, "x");
+        }
+        other => panic!("expected archetype, got {other:?}"),
+    }
+
+    for (source, expected) in [
+        (
+            "archetype Point:\n    x: Int\n    layout: C\n",
+            "`layout: C` must be the first item",
+        ),
+        (
+            "archetype Point:\n    layout: Rust\n    x: Int\n",
+            "layout directive must be `layout: C`",
+        ),
+        ("archetype Empty:\n", "archetype body cannot be empty"),
+    ] {
+        let (_, sink) = parse_with_errors(source);
+        assert!(
+            sink.diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains(expected)),
+            "expected diagnostic containing {expected:?}: {:?}",
+            sink.diagnostics()
+        );
+    }
+}
+
+#[test]
 fn redesign_shift_is_marked_effectful() {
     let prog = parse_clean("shift load() -> Int: 1\n");
     assert!(matches!(
