@@ -192,15 +192,24 @@ order, checks GTK hit-testing and focus, exercises clipping, resize, and a
 GSK child transform, and leaves GTK/GLib in sole ownership of the event loop.
 `.github/workflows/ci.yml` installs GTK4, Skia, Xvfb, DBus, and AT-SPI on
 `ubuntu-latest`, runs the probe at `GDK_SCALE=1` and `2`, verifies the live
-accessible tree, and uploads a root-window screenshot plus trace. This is a
-software-raster/widget-composition feasibility test, not the production GPU
-adapter or a physical-display performance result.
+accessible tree, and uploads a root-window screenshot plus trace.
 
-**Exit:** the same composition contract is either demonstrated on GTK 4 or
-the exact limitation is recorded. If required arbitrary composition cannot
-be met, stop before production integration and return that specific design
-choice for resolution; do not silently replace native controls with a browser
-or bitmap.
+**Hosted result:** GitHub Actions run
+[52486856250](https://github.com/visionarysoftworks-sys/noctivue/actions/runs/52486856250)
+passed the GTK4/Skia composition and AT-SPI step at both scale factors. The
+probe found the labeled Skia surface and native GTK button in the live
+accessibility tree. The uploaded screenshot confirms both render in the shared
+scene. This demonstrates the tested sibling ordering, hit-testing, focus,
+clipping, resize, and transform behavior under Xvfb.
+
+**Scope limits:** this is a software-raster feasibility test using Cairo to
+present Skia CPU pixels, not the production GPU adapter, GPU interop,
+arbitrary scene-composition proof, or physical-display performance evidence.
+The GTK4 production adapter remains separate work.
+
+**Exit:** the GTK4 composition feasibility gate is passed for the behaviors
+above. Do not treat it as production-adapter acceptance or silently replace
+native controls with a browser or bitmap.
 
 ## Phase 1: Baseline, frame contract, and diagnostics
 
