@@ -1,23 +1,25 @@
 use std::fs;
+use std::io::Write;
 use std::mem;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-    GetDIBits, ReleaseDC, SelectObject, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HGDIOBJ,
+    CreateCompatibleBitmap, CreateCompatibleDC, CreateRectRgn, DeleteDC, DeleteObject, GetDC,
+    GetDIBits, ReleaseDC, SelectObject, SetWindowRgn, UpdateWindow, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindow, GetWindowRect,
-    LoadCursorW, PeekMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
-    TranslateMessage, WindowFromPoint, BS_PUSHBUTTON, CS_HREDRAW, CS_OWNDC, CS_VREDRAW, GW_CHILD,
-    GW_HWNDNEXT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_SHOW, WM_ERASEBKGND, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS,
-    WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+    ChildWindowFromPointEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetWindow, GetWindowRect, LoadCursorW, PeekMessageW, RegisterClassW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, TranslateMessage, BS_PUSHBUTTON, CS_HREDRAW, CS_OWNDC, CS_VREDRAW,
+    CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GW_CHILD, GW_HWNDNEXT,
+    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_SHOW, WM_ERASEBKGND, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
+    WS_TABSTOP, WS_VISIBLE,
 };
 
 #[link(name = "user32")]
@@ -159,11 +161,13 @@ fn assert_z_order(parent: HWND, expected: &[HWND]) {
     }
 }
 
-fn window_from_client(parent: HWND, x: i32, y: i32) -> HWND {
+fn child_from_client(parent: HWND, x: i32, y: i32) -> HWND {
     unsafe {
-        let mut point = POINT { x, y };
-        assert_eq!(ClientToScreen(parent, &mut point), 1);
-        WindowFromPoint(point)
+        ChildWindowFromPointEx(
+            parent,
+            POINT { x, y },
+            CWP_SKIPDISABLED | CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT,
+        )
     }
 }
 
@@ -408,7 +412,7 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             1
         );
         assert_z_order(parent, &[custom_surface, top_button, bottom_button]);
-        assert_eq!(window_from_client(parent, 200, 130), custom_surface);
+        assert_eq!(child_from_client(parent, 200, 130), custom_surface);
         gpu.render(
             &mut renderer,
             &ops,
@@ -447,7 +451,7 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             1
         );
         assert_z_order(parent, &[bottom_button, top_button, custom_surface]);
-        assert_eq!(window_from_client(parent, 200, 130), bottom_button);
+        assert_eq!(child_from_client(parent, 200, 130), bottom_button);
         pump_messages_for(Duration::from_millis(250));
         let bottom_screenshot = screenshot(parent, "noctivue-win32-native-over-custom.bmp");
 
@@ -476,7 +480,7 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             1
         );
         assert_z_order(parent, &[top_button, custom_surface, bottom_button]);
-        assert_eq!(window_from_client(parent, 200, 220), top_button);
+        assert_eq!(child_from_client(parent, 200, 220), top_button);
 
         ShowWindow(parent, SW_SHOW);
         SetFocus(top_button);
@@ -494,6 +498,32 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
         pump_messages_for(Duration::from_millis(250));
         let interleaved_screenshot = screenshot(parent, "noctivue-win32-native-custom-native.bmp");
 
+        let clip = CreateRectRgn(0, 0, 125, 160);
+        assert!(!clip.is_null(), "CreateRectRgn failed: {}", GetLastError());
+        assert_eq!(SetWindowRgn(custom_surface, clip, 1), 1);
+        assert_eq!(child_from_client(parent, 150, 130), custom_surface);
+        assert_eq!(child_from_client(parent, 300, 130), bottom_button);
+        pump_messages_for(Duration::from_millis(250));
+        let clipped_screenshot = screenshot(parent, "noctivue-win32-clipped-surface.bmp");
+
+        assert_eq!(SetWindowRgn(custom_surface, std::ptr::null_mut(), 1), 1);
+        assert_eq!(
+            SetWindowPos(
+                custom_surface,
+                std::ptr::null_mut(),
+                125,
+                83,
+                200,
+                120,
+                SWP_NOACTIVATE,
+            ),
+            1
+        );
+        gpu.render(&mut renderer, &ops, 200, 120, 1.0, [32, 48, 64], (0.0, 0.0))
+            .unwrap();
+        pump_messages_for(Duration::from_millis(250));
+        let resized_screenshot = screenshot(parent, "noctivue-win32-resized-surface.bmp");
+
         println!(
             "Custom-over-native screenshot: {}",
             top_screenshot.display()
@@ -506,12 +536,27 @@ fn win32_skia_child_surface_interleaves_with_native_controls() {
             "Interleaved sibling screenshot: {}",
             interleaved_screenshot.display()
         );
+        println!("Clipped child screenshot: {}", clipped_screenshot.display());
+        println!("Resized child screenshot: {}", resized_screenshot.display());
         println!(
             "Win32 composition trace: child z-order verified in both directions; \
-             sibling interleave, hit-testing, and native focus verified; \
-             transforms and UI Automation not tested; custom HWND={:?}; native controls=2",
-            custom_surface
+             sibling interleave, hit-testing, native focus, rectangular clip, \
+             and resized WGL surface verified; transforms not tested; \
+             custom HWND={:?}; native controls=2",
+            custom_surface,
         );
+        if let Ok(seconds) = std::env::var("NOCT_UI_ENGINE_UIA_PROBE_SECS") {
+            let seconds = seconds
+                .parse::<u64>()
+                .expect("NOCT_UI_ENGINE_UIA_PROBE_SECS must be an integer");
+            println!(
+                "UI Automation probe handles: parent={parent:?}, \
+                 bottom_button={bottom_button:?}, custom_surface={custom_surface:?}, \
+                 top_button={top_button:?}"
+            );
+            std::io::stdout().flush().expect("flush UIA probe handles");
+            pump_messages_for(Duration::from_secs(seconds));
+        }
 
         drop(gpu);
         SetWindowPos(

@@ -346,13 +346,22 @@ to interoperate with DirectComposition surfaces.
 creates two native buttons and a sibling custom child HWND with its own
 hardware WGL/Skia surface. On the current Windows host, the test captured
 custom-over-native, native-over-custom, and native/custom/native ordering;
-the hit target followed sibling z-order and a native button received focus.
-This demonstrates a possible alternative to a single parent canvas or
-DirectComposition target layering. It also incurs a separate HWND and GPU
-context per custom island, owned on the UI thread. It does not establish
-transforms, clipping/DPI behavior, UI Automation, multi-island costs, or
-DirectComposition interoperability. It is feasibility evidence only, not the
-selected production composition architecture; the Win32 gate remains open.
+child hit testing followed sibling z-order, a native button received focus,
+rectangular region clipping redirected hit testing through the clipped area,
+and resizing the custom HWND/WGL surface rendered at the new dimensions.
+Screenshots cover the three ordering cases plus clipping and resize. This
+demonstrates a possible alternative to a single parent canvas or
+DirectComposition target layering. A live UI Automation client exposed the
+parent as a Window and the custom and native-button HWNDs as Pane elements;
+the spike does not attach the production AccessKit adapter, so expected Button
+semantics and a mixed accessibility tree remain unproven. The current Skia
+operation set has no transform operation. DPI, DirectComposition
+interoperability, multiple-island costs, and production resource/performance
+costs also remain unresolved. GTK 4 could not be exercised because this
+environment has no WSL distribution or GTK 4 runtime. Each custom island in
+the spike incurs a separate HWND and GPU context, owned on the UI thread.
+This is feasibility evidence only, not the selected production composition
+architecture; the Win32 and cross-platform gates remain open.
 
 No single "native component" backend should be assumed to map identically to
 all targets. The shared layer defines behavior and semantics; each platform

@@ -126,20 +126,32 @@ target layer or a successful GPU swap as proof of arbitrary ordering.
 buttons and a separate `CS_OWNDC` child HWND backed by its own WGL/Skia
 surface. On this Windows host, the test passed with `--features skia-gl`:
 `SetWindowPos` produced custom-over-native, native-over-custom, and
-native/custom/native sibling orders; overlapping hit tests followed the
-frontmost HWND; a native button received keyboard focus. `PrintWindow`
-captured all three arrangements:
+native/custom/native sibling orders; child hit testing followed sibling
+z-order; a native button received keyboard focus. A rectangular window region
+clipped the custom surface and redirected hit testing through the clipped
+area to the native button. Resizing the child HWND and WGL surface also
+rendered successfully at the new dimensions. `PrintWindow` captured the
+ordering, clipped, and resized arrangements:
 `%TEMP%\noctivue-win32-custom-over-native.bmp`,
-`%TEMP%\noctivue-win32-native-over-custom.bmp`, and
-`%TEMP%\noctivue-win32-native-custom-native.bmp`.
+`%TEMP%\noctivue-win32-native-over-custom.bmp`,
+`%TEMP%\noctivue-win32-native-custom-native.bmp`,
+`%TEMP%\noctivue-win32-clipped-surface.bmp`, and
+`%TEMP%\noctivue-win32-resized-surface.bmp`.
 
 This proves one viable HWND/WGL sibling-interleaving path, not the full
-composition contract. The spike owns one additional HWND and GPU context for
-its custom island, created/rendered/destroyed on the UI thread. It does not
-test DirectComposition target layers, transforms, DPI changes, clipping
-semantics, accessibility/UIA, multiple custom islands, or production resource
-and performance costs. GTK 4 composition remains untested. Keep this task
-open; resolve those gaps before selecting this structure for production.
+composition contract. A live UI Automation client exposed the parent as a
+Window and the custom and two native-button HWNDs as Pane elements. The spike
+does not attach the production AccessKit adapter, and this result does not
+prove the expected Button semantics or mixed-tree accessibility. The current
+Skia operation set has no transform operation; DPI changes, DirectComposition
+target layers, production resource/performance costs, and multiple custom
+islands also remain untested. GTK 4 cannot be exercised in this environment:
+no WSL distribution or GTK 4 runtime is installed. Each custom island in the
+spike owns an additional HWND and GPU context, with creation/rendering/
+destruction on the UI thread. Keep this task open; resolve these gaps before
+selecting this structure for production. To repeat the live UIA inspection,
+set `NOCT_UI_ENGINE_UIA_PROBE_SECS` to the number of seconds to keep the
+test windows open while querying them.
 
 **Exit:** record which operations work, their thread/lifetime requirements,
 the minimum surface/window structure required for arbitrary ordering, and any
