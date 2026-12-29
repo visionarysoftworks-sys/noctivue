@@ -805,14 +805,14 @@ fn callable_signature(ty: &Ty) -> Option<(&[Ty], &Ty)> {
 }
 
 fn unwrap_export_ref(mut item: &Item) -> &Item {
-    while let Item::Export(inner) = item {
+    while let Item::Export(inner) | Item::Public(inner) | Item::Private(inner) = item {
         item = inner;
     }
     item
 }
 
 fn unwrap_export(mut item: Item) -> Item {
-    while let Item::Export(inner) = item {
+    while let Item::Export(inner) | Item::Public(inner) | Item::Private(inner) = item {
         item = *inner;
     }
     item
@@ -1334,7 +1334,7 @@ impl<'s> TypeChecker<'s> {
     fn check_program(&mut self, program: Program) -> Module {
         let mut native_link_libraries = Vec::new();
         for item in &program.items {
-            if let Item::Alias(alias) = item {
+            if let Item::Alias(alias) = unwrap_export_ref(item) {
                 if self.type_aliases.contains_key(&alias.name) {
                     self.sink.emit(
                         Diagnostic::error(format!("duplicate type alias `{}`", alias.name))
@@ -1377,7 +1377,7 @@ impl<'s> TypeChecker<'s> {
         }
 
         for item in &program.items {
-            if let Item::Static(s) = item {
+            if let Item::Static(s) = unwrap_export_ref(item) {
                 let ty = self.lower_ty(&s.ty);
                 self.static_types.insert(s.name.clone(), ty);
                 if s.mutable {
@@ -1387,7 +1387,7 @@ impl<'s> TypeChecker<'s> {
         }
 
         for item in &program.items {
-            match item {
+            match unwrap_export_ref(item) {
                 Item::Struct(s) => {
                     let hir_struct = self.lower_struct(s);
                     if s.repr_c {
@@ -1541,7 +1541,7 @@ impl<'s> TypeChecker<'s> {
 
         // Pass 1b: verify impl blocks against traits
         for item in &program.items {
-            if let Item::Impl(impl_block) = item {
+            if let Item::Impl(impl_block) = unwrap_export_ref(item) {
                 self.verify_impl_block(impl_block);
             }
         }
@@ -1596,7 +1596,7 @@ impl<'s> TypeChecker<'s> {
 
         let mut methods_for_inference = Vec::new();
         for item in &program.items {
-            let Item::Impl(impl_block) = item else {
+            let Item::Impl(impl_block) = unwrap_export_ref(item) else {
                 continue;
             };
             let Some(TypeExpr::Named(trait_name, _, _)) = &impl_block.for_trait else {
@@ -1630,7 +1630,7 @@ impl<'s> TypeChecker<'s> {
         let mut method_index = 0usize;
         let mut inferred_method_index = 0usize;
         for item in &program.items {
-            let Item::Impl(impl_block) = item else {
+            let Item::Impl(impl_block) = unwrap_export_ref(item) else {
                 continue;
             };
             let Some(TypeExpr::Named(trait_name, _, _)) = &impl_block.for_trait else {

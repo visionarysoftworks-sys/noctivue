@@ -1111,6 +1111,10 @@ pub fn expand_derives(program: Program, sink: &mut DiagnosticSink) -> Program {
     let mut traits: HashSet<String> = HashSet::new();
     let mut derives: Vec<DeriveDecl> = Vec::new();
     for item in &program.items {
+        let item = match item {
+            Item::Public(inner) | Item::Private(inner) => inner.as_ref(),
+            item => item,
+        };
         match item {
             Item::Struct(s) => {
                 struct_names.insert(s.name.clone());

@@ -79,11 +79,10 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     for item in &analysis.resolved.items {
-        // `export` is visibility, not a separate item: the resolver
-        // passes it through, so unwrap it here — otherwise every
-        // public (exported) item would silently vanish from the docs.
+        // Visibility is represented as an item wrapper, so unwrap it here
+        // before selecting the declaration to document.
         let mut inner = item;
-        while let Item::Export(next) = inner {
+        while let Item::Export(next) | Item::Public(next) | Item::Private(next) = inner {
             inner = next;
         }
         match inner {
@@ -198,7 +197,9 @@ pub fn run(args: &[String]) -> i32 {
                 doc.push_str(&format!(
                     "```nv\nconst {}: {}\n```\n\n",
                     c.name,
-                    type_expr_to_string(&c.ty)
+                    c.ty.as_ref()
+                        .map(type_expr_to_string)
+                        .unwrap_or_else(|| "inferred".to_string())
                 ));
                 doc.push_str(&format!("Declared in {file_label}.\n\n"));
                 if let Some(d) = docs {

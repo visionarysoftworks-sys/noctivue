@@ -354,7 +354,9 @@ impl ModuleGraph {
             if is_root {
                 // Root: keep private items, expand exports and re-exports
                 match item {
-                    Item::Export(inner) => items.push(unwrap_export(*inner)),
+                    Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+                        items.push(unwrap_export(*inner))
+                    }
                     Item::ReExport(import) => {
                         if let Some(base) = reexport_base {
                             if let Some(expanded) = self.expand_reexport(base, &import) {
@@ -375,7 +377,19 @@ impl ModuleGraph {
                 // functions may call them, and the flat linker must preserve
                 // those bodies for type checking and backend lowering.
                 match item {
-                    Item::Export(inner) => items.push(unwrap_export(*inner)),
+                    Item::Export(inner) | Item::Public(inner) => {
+                        items.push(unwrap_export(*inner))
+                    }
+                    Item::Private(inner) => {
+                        let inner = unwrap_export(*inner);
+                        match inner {
+                            Item::Function(function) => items.push(Item::Function(function)),
+                            Item::BareDecl(declaration) => {
+                                items.push(Item::BareDecl(declaration))
+                            }
+                            _ => {}
+                        }
+                    }
                     Item::Function(function) if function.is_c_abi_export => {
                         items.push(Item::Function(function))
                     }
@@ -1392,27 +1406,29 @@ fn item_span(item: &Item) -> Span {
         Item::ReExport(x) => x.span.clone(),
         Item::ExportAll(x) => x.span.clone(),
         Item::ExportAllExcept(x) => x.span.clone(),
-        Item::Export(x) => item_span(x),
+        Item::Export(x) | Item::Public(x) | Item::Private(x) => item_span(x),
     }
 }
 
 fn unwrap_export(item: Item) -> Item {
     match item {
-        Item::Export(inner) => unwrap_export(*inner),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            unwrap_export(*inner)
+        }
         other => other,
     }
 }
 
 fn exported_name(item: &Item) -> Option<String> {
     match item {
-        Item::Export(inner) => item_name_of(inner),
+        Item::Export(inner) | Item::Public(inner) => item_name_of(inner),
         _ => None,
     }
 }
 
 fn item_name_of(item: &Item) -> Option<String> {
     match item {
-        Item::Export(inner) => item_name_of(inner),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => item_name_of(inner),
         Item::BareDecl(x) => Some(x.name.clone()),
         Item::Function(x) => Some(x.name.clone()),
         Item::Task(x) => Some(x.name.clone()),
@@ -1496,7 +1512,9 @@ fn aliasable_item(item: &Item) -> bool {
 
 fn unwrap_export_ref<'a>(item: &'a Item) -> &'a Item {
     match item {
-        Item::Export(inner) => unwrap_export_ref(inner),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            unwrap_export_ref(inner)
+        }
         other => other,
     }
 }
@@ -1519,6 +1537,8 @@ fn item_kind_name(item: &Item) -> &'static str {
         Item::ExportAll(_) => "export-all",
         Item::ExportAllExcept(_) => "export-all-except",
         Item::Export(_) => "item",
+        Item::Public(_) => "public item",
+        Item::Private(_) => "private item",
     }
 }
 
@@ -1561,7 +1581,9 @@ fn collect_qualified_item(item: &Item, out: &mut Vec<(String, String, Span)>) {
                 collect_qualified_stmt(s, out);
             }
         }
-        Item::Export(inner) => collect_qualified_item(inner, out),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            collect_qualified_item(inner, out)
+        }
         _ => {}
     }
 }
@@ -1799,7 +1821,9 @@ fn collect_used_item(item: &Item, used: &mut HashMap<String, Span>) {
                 collect_used_stmt(s, used);
             }
         }
-        Item::Export(inner) => collect_used_item(inner, used),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            collect_used_item(inner, used)
+        }
         Item::ExportAll(_) => {}
         Item::ExportAllExcept(_) => {}
         Item::ReExport(_) => {} // ReExport wraps ImportDecl, not an Item - nothing to collect
@@ -2214,7 +2238,7 @@ fn rewrite_item(item: &mut Item, aliases: &ModuleAliases) {
                 rewrite_stmt(s, aliases);
             }
         }
-        Item::Export(i) => rewrite_item(i, aliases),
+        Item::Export(i) | Item::Public(i) | Item::Private(i) => rewrite_item(i, aliases),
         Item::ExportAll(_) => {}
         Item::ExportAllExcept(_) => {}
         Item::ReExport(_) => {} // ReExport wraps ImportDecl, not an Item

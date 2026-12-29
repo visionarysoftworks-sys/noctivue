@@ -34,7 +34,7 @@ pub fn resolve(program: Program, sink: &mut DiagnosticSink) -> Program {
         .items
         .iter()
         .filter_map(|item| {
-            if let Item::BareDecl(decl) = item {
+            if let Item::BareDecl(decl) = visible_item(item) {
                 Some((decl.name.clone(), decl.clone()))
             } else {
                 None
@@ -46,7 +46,7 @@ pub fn resolve(program: Program, sink: &mut DiagnosticSink) -> Program {
     let mut traits: HashMap<String, &TraitDecl> = HashMap::new();
     let mut impls: Vec<&ImplBlock> = Vec::new();
     for item in &program.items {
-        match item {
+        match visible_item(item) {
             Item::Trait(t) => {
                 traits.insert(t.name.clone(), t);
             }
@@ -109,22 +109,7 @@ pub fn resolve(program: Program, sink: &mut DiagnosticSink) -> Program {
     let new_items = program
         .items
         .into_iter()
-        .map(|item| match item {
-            Item::BareDecl(ref decl) => {
-                match status.get(&decl.name) {
-                    Some(ClassificationStatus::Known(Classification::Struct(s))) => {
-                        Item::Struct(s.clone())
-                    }
-                    Some(ClassificationStatus::Known(Classification::Function(f))) => {
-                        Item::Function(f.clone())
-                    }
-                    // Component or Cycle: keep as BareDecl
-                    _ => item,
-                }
-            }
-            // Non-BareDecl items pass through unchanged.
-            other => other,
-        })
+        .map(|item| classify_item(item, &status))
         .collect();
 
     // ── Step 4: expand `derive` declarations (ADR-018) ───────────────────
@@ -135,4 +120,28 @@ pub fn resolve(program: Program, sink: &mut DiagnosticSink) -> Program {
         items: new_items,
     };
     derive::expand_derives(classified, sink)
+}
+
+fn visible_item(mut item: &Item) -> &Item {
+    while let Item::Export(inner) | Item::Public(inner) | Item::Private(inner) = item {
+        item = inner;
+    }
+    item
+}
+
+fn classify_item(item: Item, status: &HashMap<String, ClassificationStatus>) -> Item {
+    match item {
+        Item::Public(inner) => Item::Public(Box::new(classify_item(*inner, status))),
+        Item::Private(inner) => Item::Private(Box::new(classify_item(*inner, status))),
+        Item::Export(inner) => Item::Export(Box::new(classify_item(*inner, status))),
+        Item::BareDecl(decl) => match status.get(&decl.name) {
+            Some(ClassificationStatus::Known(Classification::Struct(s))) => Item::Struct(s.clone()),
+            Some(ClassificationStatus::Known(Classification::Function(f))) => {
+                Item::Function(f.clone())
+            }
+            // Component or Cycle: keep as BareDecl.
+            _ => Item::BareDecl(decl),
+        },
+        other => other,
+    }
 }

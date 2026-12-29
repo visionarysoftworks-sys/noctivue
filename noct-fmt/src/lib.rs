@@ -608,8 +608,11 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v
         }
         Item::Trait(t) => {
+            let source = cx.source.get(t.span.start..).unwrap_or("");
+            let redesigned = source.trim_start().starts_with("contract ");
+            let role = if redesigned { "contract" } else { "trait" };
             let mut v = vec![indent_lines(
-                &format!("trait {}{}:", t.name, print_generics(&t.generic_params)),
+                &format!("{role} {}{}:", t.name, print_generics(&t.generic_params)),
                 level,
             )];
             let starts: Vec<usize> = t.members.iter().map(|m| m.span.start).collect();
@@ -618,16 +621,27 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                 for l in cx.leading_for(m.span.start) {
                     v.push(indent_lines(&l, level + 1));
                 }
-                let mut line = indent_lines(&print_sig(m, cx), level + 1);
+                let signature = if redesigned {
+                    print_contract_sig(m, cx)
+                } else {
+                    print_sig(m, cx)
+                };
+                let mut line = indent_lines(&signature, level + 1);
                 line.push_str(&suffix);
                 v.push(line);
             }
             v
         }
         Item::Impl(ib) => {
-            let head = match &ib.for_trait {
-                Some(tr) => format!("impl {} for {}:", print_type(tr), print_type(&ib.ty)),
-                None => format!("impl {}:", print_type(&ib.ty)),
+            let source = cx.source.get(ib.span.start..).unwrap_or("");
+            let head = match (&ib.for_trait, source.trim_start().starts_with("extend ")) {
+                (Some(tr), true) => {
+                    format!("extend {} with {}:", print_type(&ib.ty), print_type(tr))
+                }
+                (Some(tr), false) => {
+                    format!("impl {} for {}:", print_type(tr), print_type(&ib.ty))
+                }
+                (None, _) => format!("impl {}:", print_type(&ib.ty)),
             };
             let mut v = vec![indent_lines(&head, level)];
             let starts: Vec<usize> = ib.methods.iter().map(|m| m.span.start).collect();
@@ -636,7 +650,11 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                 for l in cx.leading_for(m.span.start) {
                     v.push(indent_lines(&l, level + 1));
                 }
-                v.extend(print_function_decl(m, level + 1, cx, true, &suffix));
+                if source.trim_start().starts_with("extend ") {
+                    v.extend(print_extend_method(m, level + 1, cx, &suffix));
+                } else {
+                    v.extend(print_function_decl(m, level + 1, cx, true, &suffix));
+                }
             }
             v
         }
@@ -693,26 +711,72 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             vec![indent_lines(&format!("export * except {excluded}"), level)]
         }
         Item::Export(inner) => {
-            // Print the inner item at this level (preserving its
-            // relative indentation), then prefix `export ` to its
-            // first non-comment line. Leading comments stay above,
-            // untouched.
             let mut v = print_item(inner, level, cx, "");
-            for line in v.iter_mut() {
-                let trimmed = line.trim_start().to_string();
-                if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") {
-                    continue;
-                }
-                let indent_len = line.len() - trimmed.len();
-                *line = format!("{}export {}", &line[..indent_len], trimmed);
-                break;
-            }
+            prefix_first_code_line(&mut v, "export");
+            v
+        }
+        Item::Public(inner) => print_item(inner, level, cx, ""),
+        Item::Private(inner) => {
+            let mut v = print_item(inner, level, cx, "");
+            prefix_first_code_line(&mut v, "private");
             v
         }
     };
     lines.append(&mut body);
     append_suffix(&mut lines, suffix);
     lines
+}
+
+fn uses_colon_update(text: &str) -> bool {
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => {
+                if chars.get(index + 1) != Some(&':') && (index == 0 || chars[index - 1] != ':') {
+                    return true;
+                }
+            }
+            '=' if depth == 0 => return false,
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+fn prefix_first_code_line(lines: &mut [String], prefix: &str) {
+    for line in lines {
+        let trimmed = line.trim_start().to_string();
+        if trimmed.is_empty()
+            || trimmed.starts_with("//")
+            || trimmed.starts_with("/*")
+            || trimmed.starts_with('#')
+        {
+            continue;
+        }
+        let indent_len = line.len() - trimmed.len();
+        *line = format!("{}{} {}", &line[..indent_len], prefix, trimmed);
+        break;
+    }
 }
 
 fn item_span(item: &Item) -> compiler::diagnostics::Span {
@@ -731,7 +795,7 @@ fn item_span(item: &Item) -> compiler::diagnostics::Span {
         Item::ReExport(r) => r.span.clone(),
         Item::ExportAll(e) => e.span.clone(),
         Item::ExportAllExcept(e) => e.span.clone(),
-        Item::Export(inner) => item_span(inner),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => item_span(inner),
         Item::Static(s) => s.span.clone(),
     }
 }
@@ -750,7 +814,7 @@ fn print_generics(params: &[GenericParam]) -> String {
             }
         })
         .collect();
-    format!("<{}>", parts.join(", "))
+    format!("[{}]", parts.join(", "))
 }
 
 fn print_params(params: &[Param], cx: &mut Cx) -> String {
@@ -759,7 +823,7 @@ fn print_params(params: &[Param], cx: &mut Cx) -> String {
         .map(|p| {
             let mut s = format!("{}: {}", p.name, print_type(&p.ty));
             if let Some(d) = &p.default {
-                s.push_str(&format!(" = {}", print_expr(d, cx)));
+                s.push_str(&format!(" <- {}", print_expr(d, cx)));
             }
             s
         })
@@ -780,6 +844,47 @@ fn print_sig(sig: &FunctionSig, cx: &mut Cx) -> String {
         s.push_str(&format!(" -> {}", print_type(t)));
     }
     s
+}
+
+fn print_contract_sig(sig: &FunctionSig, cx: &mut Cx) -> String {
+    let mut s = format!("{}({})", sig.name, print_params(&sig.params, cx));
+    if let Some(t) = &sig.return_ty {
+        s.push_str(&format!(" -> {}", print_type(t)));
+    }
+    s
+}
+
+fn print_extend_method(
+    method: &FunctionDecl,
+    level: usize,
+    cx: &mut Cx,
+    suffix: &str,
+) -> Vec<String> {
+    let mut head = format!(
+        "{}{}({})",
+        method.name,
+        print_generics(&method.generic_params),
+        print_params(&method.params, cx)
+    );
+    if let Some(ty) = &method.return_ty {
+        head.push_str(&format!(" -> {}", print_type(ty)));
+    }
+    match &method.body {
+        FunctionBody::Expr(expr) => {
+            let mut lines = vec![indent_lines(
+                &format!("{head}: {}", print_expr(expr, cx)),
+                level,
+            )];
+            append_suffix(&mut lines, suffix);
+            lines
+        }
+        FunctionBody::Block(block) => {
+            let mut lines = vec![indent_lines(&format!("{head}:"), level)];
+            append_suffix(&mut lines, suffix);
+            lines.extend(print_block(block, level + 1, cx));
+            lines
+        }
+    }
 }
 
 fn print_variant(v: &EnumVariant) -> String {
@@ -1036,7 +1141,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         }
         Stmt::Assign(a) => {
             let text = cx.source.get(a.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
-            let op = if matches!(a.op, AssignOp::Eq) && text.contains(':') {
+            let op = if matches!(a.op, AssignOp::Eq) && uses_colon_update(text) {
                 ":"
             } else {
                 assign_op(a.op.clone())
@@ -1651,7 +1756,7 @@ fn print_type(ty: &TypeExpr) -> String {
                 name.clone()
             } else {
                 let parts: Vec<String> = args.iter().map(print_type).collect();
-                format!("{name}<{}>", parts.join(", "))
+                format!("{name}[{}]", parts.join(", "))
             }
         }
         TypeExpr::Tuple(elems, _) => {
@@ -1825,7 +1930,9 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
         (Item::ReExport(x), Item::ReExport(y)) => x.path == y.path && x.alias == y.alias,
         (Item::ExportAll(_), Item::ExportAll(_)) => true,
         (Item::ExportAllExcept(x), Item::ExportAllExcept(y)) => x.excluded == y.excluded,
-        (Item::Export(x), Item::Export(y)) => ast_eq_item(x, y),
+        (Item::Export(x), Item::Export(y))
+        | (Item::Public(x), Item::Public(y))
+        | (Item::Private(x), Item::Private(y)) => ast_eq_item(x, y),
         _ => false,
     }
 }
@@ -2155,7 +2262,22 @@ mod tests {
         let source = "alias UserId: Int\nalias Batch[T]: List[T]\n";
         let output = format_v2(source).expect("format type aliases");
         assert!(output.contains("alias UserId: Int"), "{output}");
-        assert!(output.contains("alias Batch<T>: List<T>"), "{output}");
+        assert!(output.contains("alias Batch[T]: List[T]"), "{output}");
+    }
+
+    #[test]
+    fn redesigned_generics_defaults_and_contracts_round_trip() {
+        let source = "derive identity[T](value: T) -> T: value\n\
+derive defaulted(value: Int <- 1) -> Int: value\n\
+contract Show:\n    show(self: &Self) -> String\n\
+archetype Point:\n    x: Int\n\
+extend Point with Show:\n    show(self: &Point) -> String: \"point\"\n";
+        let output = format_v2(source).expect("format redesigned signatures");
+        assert!(output.contains("derive identity[T](value: T) -> T:"), "{output}");
+        assert!(output.contains("value: Int <- 1"), "{output}");
+        assert!(output.contains("contract Show:"), "{output}");
+        assert!(output.contains("    show(self: &Self) -> String"), "{output}");
+        assert!(output.contains("extend Point with Show:"), "{output}");
     }
 
     #[test]
@@ -2201,7 +2323,7 @@ derive point_x(region: Region) -> Int:
     fn v2_gates_hold_on_match_sample() {
         let src = "fn f(o: Option<Int>) -> Int:\n    match o:\n        Some(v):\n            v\n        None:\n            0\n";
         let out = format_v2(src).expect("format");
-        assert_eq!(out, src);
+        assert_eq!(out, src.replace("Option<Int>", "Option[Int]"));
     }
 
     #[test]
@@ -2217,6 +2339,17 @@ derive point_x(region: Region) -> Int:
         let src = "export fn f() -> String:\n    \"hi\"\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
+    }
+
+    #[test]
+    fn v2_distinguishes_colon_updates_from_qualified_rhs_paths() {
+        let legacy = "fn f():\n    var status: Int = 0\n    status = api::call()\n";
+        let legacy_output = format_v2(legacy).expect("format legacy assignment");
+        assert!(legacy_output.contains("status = api::call()"), "{legacy_output}");
+
+        let redesigned = "derive f():\n    var status: Int <- 0\n    status: api::call()\n";
+        let redesigned_output = format_v2(redesigned).expect("format redesigned update");
+        assert!(redesigned_output.contains("status: api::call()"), "{redesigned_output}");
     }
 
     #[test]

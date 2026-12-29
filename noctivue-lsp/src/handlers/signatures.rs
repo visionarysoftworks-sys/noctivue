@@ -280,7 +280,7 @@ fn same_file_signature(program: &Program, source: &str, callee: &str) -> Option<
 
 fn unexport(item: &Item) -> &Item {
     match item {
-        Item::Export(inner) => unexport(inner),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => unexport(inner),
         other => other,
     }
 }

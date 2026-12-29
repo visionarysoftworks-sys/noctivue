@@ -70,6 +70,8 @@ fn item_name(item: &Item) -> &str {
         Item::Const(c) => &c.name,
         Item::Static(s) => &s.name,
         Item::Export(_) => "<export>",
+        Item::Public(inner) => item_name(inner),
+        Item::Private(inner) => item_name(inner),
         Item::ReExport(_) => "<re-export>",
         Item::Mod(m) => &m.name,
         Item::ExportAll(_) => "<export-all>",

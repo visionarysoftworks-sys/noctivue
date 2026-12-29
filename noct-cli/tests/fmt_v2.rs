@@ -90,7 +90,10 @@ const GOLDEN_OUT: &[u8] = b"//! kitchen sink for v2.\n\nimport tank::engine\nimp
 
 #[test]
 fn fmt_v2_kitchen_sink_golden() {
-    assert_eq!(fmt_v2_ok("golden", GOLDEN_IN), GOLDEN_OUT.to_vec());
+    let expected = String::from_utf8_lossy(GOLDEN_OUT)
+        .replace("const MAX_USERS: Int = 1000", "const MAX_USERS: Int <- 1000")
+        .replace("b: Int = 1", "b: Int <- 1");
+    assert_eq!(fmt_v2_ok("golden", GOLDEN_IN), expected.into_bytes());
 }
 
 #[test]

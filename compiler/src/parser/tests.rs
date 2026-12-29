@@ -23,6 +23,13 @@ fn parse_with_errors(src: &str) -> (Program, DiagnosticSink) {
     (prog, sink)
 }
 
+fn visibility_inner(item: &Item) -> &Item {
+    match item {
+        Item::Public(inner) | Item::Private(inner) => visibility_inner(inner),
+        other => other,
+    }
+}
+
 #[test]
 fn redesign_core_forms_parse() {
     let prog = parse_clean(
@@ -50,14 +57,14 @@ derive incremented(values: List[Int]) -> List[Int]:
 "#,
     );
     assert_eq!(prog.items.len(), 5);
-    assert!(matches!(prog.items[0], Item::Struct(_)));
-    assert!(matches!(prog.items[1], Item::Enum(_)));
+    assert!(matches!(visibility_inner(&prog.items[0]), Item::Struct(_)));
+    assert!(matches!(visibility_inner(&prog.items[1]), Item::Enum(_)));
     assert!(matches!(
-        &prog.items[2],
+        visibility_inner(&prog.items[2]),
         Item::Function(function) if function.effect == FunctionEffect::Pure
     ));
     assert!(matches!(
-        &prog.items[4],
+        visibility_inner(&prog.items[4]),
         Item::Function(function) if function.effect == FunctionEffect::Pure
     ));
 }
@@ -67,7 +74,7 @@ fn archetype_layout_directive_is_validated_and_retained() {
     let prog = parse_clean(
         "archetype CPoint:\n    layout: C\n    x: Int\n    y: Int\n",
     );
-    match &prog.items[0] {
+    match visibility_inner(&prog.items[0]) {
         Item::Struct(archetype) => {
             assert!(archetype.repr_c);
             assert_eq!(archetype.fields.len(), 2);
@@ -102,7 +109,7 @@ fn archetype_layout_directive_is_validated_and_retained() {
 fn redesign_shift_is_marked_effectful() {
     let prog = parse_clean("shift load() -> Int: 1\n");
     assert!(matches!(
-        &prog.items[0],
+        visibility_inner(&prog.items[0]),
         Item::Function(function) if function.effect == FunctionEffect::Effectful
     ));
 }
@@ -112,7 +119,7 @@ fn aliases_preserve_target_and_generic_parameters() {
     let prog = parse_clean(
         "alias UserId: Int\nalias Batch[T: Copy]: List[T]\nderive first(value: Int <- 0) -> Int: value\n",
     );
-    match &prog.items[0] {
+    match visibility_inner(&prog.items[0]) {
         Item::Alias(alias) => {
             assert_eq!(alias.name, "UserId");
             assert!(alias.generic_params.is_empty());
@@ -123,7 +130,7 @@ fn aliases_preserve_target_and_generic_parameters() {
         }
         other => panic!("expected alias, got {other:?}"),
     }
-    match &prog.items[1] {
+    match visibility_inner(&prog.items[1]) {
         Item::Alias(alias) => {
             assert_eq!(alias.name, "Batch");
             assert_eq!(alias.generic_params.len(), 1);
@@ -136,7 +143,7 @@ fn aliases_preserve_target_and_generic_parameters() {
         }
         other => panic!("expected generic alias, got {other:?}"),
     }
-    match &prog.items[2] {
+    match visibility_inner(&prog.items[2]) {
         Item::Function(function) => {
             assert!(matches!(
                 &function.params[0].default,
@@ -147,6 +154,20 @@ fn aliases_preserve_target_and_generic_parameters() {
     }
 }
 
+#[test]
+fn redesigned_declarations_are_public_unless_marked_private() {
+    let program = parse_clean(
+        "derive visible() -> Int: 1\nprivate derive hidden() -> Int: 2\n",
+    );
+    assert!(matches!(
+        &program.items[0],
+        Item::Public(inner) if matches!(inner.as_ref(), Item::Function(function) if function.name == "visible")
+    ));
+    assert!(matches!(
+        &program.items[1],
+        Item::Private(inner) if matches!(inner.as_ref(), Item::Function(function) if function.name == "hidden")
+    ));
+}
 #[test]
 fn contract_extensions_parse_explicit_methods_without_fn() {
     let prog = parse_clean(
@@ -159,7 +180,7 @@ extend Point with Show:
         "point"
 "#,
     );
-    let implementation = match &prog.items[1] {
+    let implementation = match visibility_inner(&prog.items[1]) {
         Item::Impl(implementation) => implementation,
         other => panic!("expected extension, got {other:?}"),
     };
@@ -174,7 +195,7 @@ extend Point with Show:
     let braced = parse_clean(
         "contract Show: { show(self: &Self) -> String }\nextend Point with Show: { show(self: &Point) -> String: \"point\" }\n",
     );
-    assert!(matches!(&braced.items[1], Item::Impl(implementation) if implementation.methods.len() == 1));
+    assert!(matches!(visibility_inner(&braced.items[1]), Item::Impl(implementation) if implementation.methods.len() == 1));
 }
 
 #[test]
@@ -190,7 +211,7 @@ derive classify_number(value: Int) -> String:
     route value: { 0: "zero"; otherwise: "other" }
 "#,
     );
-    let function = match &prog.items[0] {
+    let function = match visibility_inner(&prog.items[0]) {
         Item::Function(function) => function,
         other => panic!("expected Function, got {other:?}"),
     };
@@ -204,7 +225,7 @@ derive classify_number(value: Int) -> String:
     };
     assert!(route.arms.last().unwrap().is_otherwise);
 
-    let function = match &prog.items[1] {
+    let function = match visibility_inner(&prog.items[1]) {
         Item::Function(function) => function,
         other => panic!("expected Function, got {other:?}"),
     };
@@ -556,8 +577,8 @@ fn enum_with_payload() {
 fn const_decl() {
     let prog = parse_clean("const THEME_BG: String = \"#0b0c10\"\n");
     assert_eq!(item_count(&prog), 1);
-    assert!(matches!(prog.items[0], Item::Const(_)));
-    if let Item::Const(c) = &prog.items[0] {
+    assert!(matches!(visibility_inner(&prog.items[0]), Item::Const(_)));
+    if let Item::Const(c) = visibility_inner(&prog.items[0]) {
         assert_eq!(c.name, "THEME_BG");
     }
 }
@@ -566,11 +587,11 @@ fn const_decl() {
 fn redesigned_constants_keep_optional_type_annotations() {
     let prog = parse_clean("const ANSWER: Int <- 42\nconst VERSION: \"1.0\"\n");
     assert!(matches!(
-        &prog.items[0],
+        visibility_inner(&prog.items[0]),
         Item::Const(c) if c.ty.is_some()
     ));
     assert!(matches!(
-        &prog.items[1],
+        visibility_inner(&prog.items[1]),
         Item::Const(c) if c.ty.is_none()
     ));
 }

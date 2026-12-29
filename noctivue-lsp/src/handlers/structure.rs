@@ -154,7 +154,9 @@ fn fold_item(text: &str, index: &LineIndex, item: &Item, out: &mut Vec<FoldingRa
                 fold_stmt(text, index, stmt, out);
             }
         }
-        Item::Export(inner) => fold_item(text, index, inner, out),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            fold_item(text, index, inner, out)
+        }
         Item::Const(decl) => fold_expr(text, index, &decl.value, out),
         Item::Static(decl) => fold_expr(text, index, &decl.value, out),
         Item::Derive(_) | Item::ReExport(_) | Item::ExportAll(_) | Item::ExportAllExcept(_) => {}
@@ -490,7 +492,9 @@ fn collect_item_spans(item: &Item, out: &mut Vec<Span>) {
                 collect_stmt_spans(stmt, out);
             }
         }
-        Item::Export(inner) => collect_item_spans(inner, out),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            collect_item_spans(inner, out)
+        }
         Item::Derive(_) | Item::ReExport(_) | Item::ExportAll(_) | Item::ExportAllExcept(_) => {}
     }
 }
@@ -730,7 +734,7 @@ fn item_span(item: &Item) -> Span {
         Item::ReExport(import) => import.span.clone(),
         Item::ExportAll(decl) => decl.span.clone(),
         Item::ExportAllExcept(decl) => decl.span.clone(),
-        Item::Export(inner) => item_span(inner),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => item_span(inner),
     }
 }
 

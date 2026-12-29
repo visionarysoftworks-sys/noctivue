@@ -29,6 +29,7 @@ pub struct Parser<'a> {
     /// suspended because the enclosing expression is a control-flow header
     /// whose terminating `:` belongs to the statement/expression body.
     suppress_colon_call: usize,
+    private_decl: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -44,6 +45,7 @@ impl<'a> Parser<'a> {
             known_types,
             pending_gt_count: 0,
             suppress_colon_call: 0,
+            private_decl: false,
         }
     }
 
@@ -479,15 +481,22 @@ impl<'a> Parser<'a> {
                 if matches!(self.peek2(), Token::Ident(ref word) if word == "Serialize" || word == "Deserialize") {
                     Some(Item::Derive(self.parse_derive_decl()?))
                 } else {
-                    Some(Item::Function(self.parse_redesign_derive_decl()?))
+                    let item = Item::Function(self.parse_redesign_derive_decl()?);
+                    Some(self.default_public(item))
                 }
             }
             Token::Struct => Some(Item::Struct(self.parse_struct_decl()?)),
             Token::Enum => Some(Item::Enum(self.parse_enum_decl()?)),
             Token::Trait => Some(Item::Trait(self.parse_trait_decl()?)),
             Token::Impl => Some(Item::Impl(self.parse_impl_block()?)),
-            Token::Const => Some(Item::Const(self.parse_const_decl()?)),
-            Token::Static => Some(Item::Static(self.parse_static_decl()?)),
+            Token::Const => {
+                let item = Item::Const(self.parse_const_decl()?);
+                Some(self.default_public(item))
+            }
+            Token::Static => {
+                let item = Item::Static(self.parse_static_decl()?);
+                Some(self.default_public(item))
+            }
             Token::Mod => Some(Item::Mod(self.parse_mod_decl()?)),
             // Doc/mod-doc comments: attach to next item (skip for now).
             Token::DocComment(_) | Token::ModDocComment(_) => {
@@ -511,21 +520,47 @@ impl<'a> Parser<'a> {
                     match word.as_str() {
                         "private" => {
                             self.advance();
-                            self.parse_top_decl()
+                            let was_private = self.private_decl;
+                            self.private_decl = true;
+                            let item = self.parse_top_decl();
+                            self.private_decl = was_private;
+                            item.map(|item| Item::Private(Box::new(item)))
                         }
-                        "archetype" => Some(Item::Struct(self.parse_archetype_decl()?)),
-                        "state" => Some(Item::Enum(self.parse_state_decl()?)),
-                        "shift" => Some(Item::Function(self.parse_redesign_shift_decl()?)),
-                        "contract" => Some(Item::Trait(self.parse_contract_decl()?)),
-                        "extend" => Some(Item::Impl(self.parse_extend_decl()?)),
-                        "alias" => Some(Item::Alias(self.parse_alias_decl()?)),
-                        "ffi" => Some(Item::BareDecl(self.parse_ffi_as_bare_decl()?)),
+                        "archetype" => {
+                            let item = Item::Struct(self.parse_archetype_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "state" => {
+                            let item = Item::Enum(self.parse_state_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "shift" => {
+                            let item = Item::Function(self.parse_redesign_shift_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "contract" => {
+                            let item = Item::Trait(self.parse_contract_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "extend" => {
+                            let item = Item::Impl(self.parse_extend_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "alias" => {
+                            let item = Item::Alias(self.parse_alias_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "ffi" => {
+                            let item = Item::BareDecl(self.parse_ffi_as_bare_decl()?);
+                            Some(self.default_public(item))
+                        }
                         _ => self.parse_bare_decl_or_expr_item(),
                     }
                 } else {
                     self.parse_bare_decl_or_expr_item()
                 }
             }
+
             _ => {
                 let span = self.current_span();
                 self.sink.emit(
@@ -535,6 +570,14 @@ impl<'a> Parser<'a> {
                 );
                 None
             }
+        }
+    }
+
+    fn default_public(&self, item: Item) -> Item {
+        if self.private_decl {
+            item
+        } else {
+            Item::Public(Box::new(item))
         }
     }
 

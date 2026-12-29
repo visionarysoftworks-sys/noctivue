@@ -233,7 +233,9 @@ fn check_item(item: &Item, variants: &HashSet<String>, source: &str, out: &mut V
             }
         }
         Item::Mod(m) => check_stmts(&m.items, variants, source, out),
-        Item::Export(inner) => check_item(inner, variants, source, out),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            check_item(inner, variants, source, out)
+        }
         // `export *` re-exports names this file already declares, and
         // those declarations are linted by their own `Item::Export`
         // arms above, so there is nothing extra to walk. Stated
@@ -487,7 +489,9 @@ fn collect_item_refs(item: &Item, refs: &mut HashSet<String>) {
                 collect_stmt_refs(s, refs);
             }
         }
-        Item::Export(inner) => collect_item_refs(inner, refs),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            collect_item_refs(inner, refs)
+        }
         Item::ExportAll(_) => {}
         Item::ExportAllExcept(_) => {}
         Item::ReExport(_) => {} // ReExport wraps ImportDecl, not an Item
@@ -703,16 +707,15 @@ fn import_display(path: &[String], alias: &Option<String>) -> String {
 /// with the docs. Non-exported items are private and never warn.
 fn check_missing_docs(program: &Program, source: &str, out: &mut Vec<Warning>) {
     for item in &program.items {
-        // Peel `export` wrappers (`export export …` nests by
-        // construction). Anything else is a private item and never
-        // warns.
+        // Peel public wrappers. Explicit private items stay out of public API
+        // documentation, as do legacy unexported declarations.
         let mut inner = item;
         let mut public = false;
-        while let Item::Export(next) = inner {
+        while let Item::Export(next) | Item::Public(next) = inner {
             public = true;
             inner = next;
         }
-        if !public {
+        if !public || matches!(inner, Item::Private(_)) {
             continue;
         }
         match inner {
@@ -828,7 +831,9 @@ fn check_item_error_convention(item: &Item, source: &str, out: &mut Vec<Warning>
                 check_stmt_error_convention(s, source, out);
             }
         }
-        Item::Export(inner) => check_item_error_convention(inner, source, out),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            check_item_error_convention(inner, source, out)
+        }
         _ => {}
     }
 }

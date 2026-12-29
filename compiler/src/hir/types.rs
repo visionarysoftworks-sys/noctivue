@@ -208,14 +208,14 @@ impl std::fmt::Display for Ty {
             Ty::Unit => write!(f, "()"),
             Ty::Named(name, args) if args.is_empty() => write!(f, "{name}"),
             Ty::Named(name, args) => {
-                write!(f, "{name}<")?;
+                write!(f, "{name}[")?;
                 for (i, a) in args.iter().enumerate() {
                     if i > 0 {
                         write!(f, ", ")?;
                     }
                     write!(f, "{a}")?;
                 }
-                write!(f, ">")
+                write!(f, "]")
             }
             Ty::Pointer(inner, is_mut) => {
                 write!(f, "*{} {inner}", if *is_mut { "mut" } else { "const" })
@@ -223,8 +223,8 @@ impl std::fmt::Display for Ty {
             Ty::Reference(inner, is_mut) => {
                 write!(f, "&{}{}", if *is_mut { "mut " } else { "" }, inner)
             }
-            Ty::Option(inner) => write!(f, "Option<{inner}>"),
-            Ty::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),
+            Ty::Option(inner) => write!(f, "Option[{inner}]"),
+            Ty::Result(ok, err) => write!(f, "Result[{ok}, {err}]"),
             Ty::List(inner) => write!(f, "[{inner}]"),
             Ty::FixedArray(inner, len) => write!(f, "[{inner}; {len}]"),
             Ty::Tuple(elems) => {

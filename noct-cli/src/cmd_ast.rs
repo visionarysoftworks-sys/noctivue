@@ -196,13 +196,22 @@ fn item_to_json(item: &Item) -> String {
             format!(
                 "    {{\"kind\": \"Const\", \"name\": {}, \"ty\": {}}}",
                 json_string(&c.name),
-                json_string(&type_expr_str(&c.ty))
+                json_string(
+                    &c.ty.as_ref()
+                        .map(type_expr_str)
+                        .unwrap_or_else(|| "inferred".to_string())
+                )
             )
         }
         Item::Static(s) => format!(
             "    {{\"kind\": \"Static\", \"name\": {}, \"ty\": {}}}",
             json_string(&s.name),
             json_string(&type_expr_str(&s.ty))
+        ),
+        Item::Alias(alias) => format!(
+            "    {{\"kind\": \"Alias\", \"name\": {}, \"target\": {}}}",
+            json_string(&alias.name),
+            json_string(&type_expr_str(&alias.target))
         ),
         Item::Trait(t) => {
             format!(
@@ -222,6 +231,15 @@ fn item_to_json(item: &Item) -> String {
             // Wrap it, remove the leading 4-space indent from inner
             let trimmed = inner_json.trim_start();
             format!("    {{\"kind\": \"Export\", \"item\": {trimmed}}}")
+        }
+        Item::Public(inner) | Item::Private(inner) => {
+            let kind = if matches!(item, Item::Public(_)) {
+                "Public"
+            } else {
+                "Private"
+            };
+            let inner_json = item_to_json(inner);
+            format!("    {{\"kind\": \"{kind}\", \"item\": {}}}", inner_json.trim_start())
         }
         Item::ExportAll(_) => "    {\"kind\": \"ExportAll\"}".to_string(),
         Item::ExportAllExcept(e) => {
@@ -342,7 +360,7 @@ pub(crate) fn type_expr_str(ty: &compiler::ast::TypeExpr) -> String {
                 name.clone()
             } else {
                 let arg_strs: Vec<String> = args.iter().map(type_expr_str).collect();
-                format!("{}<{}>", name, arg_strs.join(", "))
+                format!("{}[{}]", name, arg_strs.join(", "))
             }
         }
         compiler::ast::TypeExpr::Tuple(elems, _) => {
@@ -358,6 +376,11 @@ pub(crate) fn type_expr_str(ty: &compiler::ast::TypeExpr) -> String {
         compiler::ast::TypeExpr::Pointer(inner, is_mut, _) => format!(
             "*{} {}",
             if *is_mut { "mut" } else { "const" },
+            type_expr_str(inner)
+        ),
+        compiler::ast::TypeExpr::Reference(inner, is_mut, _) => format!(
+            "&{}{}",
+            if *is_mut { "mut " } else { "" },
             type_expr_str(inner)
         ),
         compiler::ast::TypeExpr::Function(params, ret, _) => {

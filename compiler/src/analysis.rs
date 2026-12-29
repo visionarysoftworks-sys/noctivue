@@ -307,6 +307,10 @@ impl LinePosition {
 pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
     let mut defs = Vec::new();
     for item in &resolved.items {
+        let item = match item {
+            Item::Public(inner) | Item::Private(inner) => inner.as_ref(),
+            other => other,
+        };
         match item {
             Item::Struct(s) => defs.push(Definition {
                 name: s.name.clone(),
@@ -391,7 +395,12 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
             // declared (and collected) in this program, so counting them
             // would double every public symbol in go-to-definition and
             // completions.
-            Item::Export(_) | Item::ReExport(_) | Item::ExportAll(_) | Item::ExportAllExcept(_) => {
+            Item::Export(_)
+            | Item::Public(_)
+            | Item::Private(_)
+            | Item::ReExport(_)
+            | Item::ExportAll(_)
+            | Item::ExportAllExcept(_) => {
             }
             Item::Impl(_) => {}
         }

@@ -135,7 +135,7 @@ fn walk_items(
 ) {
     for item in items {
         match item {
-            Item::Export(inner) => walk_items(
+            Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => walk_items(
                 out,
                 path,
                 source,

@@ -46,7 +46,9 @@ fn visit_item(item: &Item, visitor: &mut impl AstVisitor) {
                 visit_stmt(stmt, visitor);
             }
         }
-        Item::Export(inner) => visit_item(inner, visitor),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            visit_item(inner, visitor)
+        }
         Item::ReExport(_) | Item::ExportAll(_) | Item::ExportAllExcept(_) => {}
     }
 }

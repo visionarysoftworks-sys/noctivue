@@ -307,7 +307,7 @@ fn ast_member_items(program: &Program, type_name: &str) -> Vec<CompletionItem> {
 
 fn unexport(item: &Item) -> &Item {
     match item {
-        Item::Export(inner) => unexport(inner),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => unexport(inner),
         other => other,
     }
 }
@@ -880,7 +880,9 @@ fn collect_item_annotation(
                 collect_stmt_annotations(stmt, name, offset, best);
             }
         }
-        Item::Export(inner) => collect_item_annotation(inner, name, offset, best),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            collect_item_annotation(inner, name, offset, best)
+        }
         _ => {}
     }
 }

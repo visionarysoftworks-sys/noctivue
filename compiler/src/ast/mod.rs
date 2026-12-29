@@ -99,6 +99,10 @@ pub enum Item {
     ReExport(ImportDecl),
     /// Re-export (`export …`).
     Export(Box<Item>),
+    /// A declaration that is public by default in the redesigned syntax.
+    Public(Box<Item>),
+    /// A module-internal declaration marked with `private`.
+    Private(Box<Item>),
     /// Re-export all public items in this file (`export *`).
     ExportAll(ExportAll),
     /// Re-export all public items except specified ones (`export * except ...`).
@@ -779,7 +783,7 @@ pub fn type_expr_to_string(ty: &TypeExpr) -> String {
                 name.clone()
             } else {
                 let arg_strs: Vec<String> = args.iter().map(type_expr_to_string).collect();
-                format!("{}<{}>", name, arg_strs.join(", "))
+                format!("{}[{}]", name, arg_strs.join(", "))
             }
         }
         TypeExpr::Pointer(inner, is_mut, _) => format!(

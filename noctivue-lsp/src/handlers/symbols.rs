@@ -343,7 +343,9 @@ fn append_item_symbols(
                 None,
                 Vec::new(),
             )),
-            Item::Export(inner) => append_item_symbols(text, std::slice::from_ref(inner), symbols),
+            Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+                append_item_symbols(text, std::slice::from_ref(inner), symbols)
+            }
             Item::ReExport(import) => {
                 let name = import
                     .alias
