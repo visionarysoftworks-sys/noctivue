@@ -703,3 +703,82 @@ synonyms:
 They are not claims of global uniqueness. Reserving any spelling can break
 existing identifiers; check package collisions and provide migration
 diagnostics before adoption.
+
+## Focused synthesis: equations, flows, and route rules
+
+Options 6, 9, and 11 can combine without making all Noctivue code a pipeline
+or turning the compiler into a general logic engine. Use option 6's equations
+as the default, option 9's case rows at real branch points, and option 11's
+rule-like visual form only inside those finite case tables.
+
+### Core example
+
+```noct
+shape Point { x: Int, y: Int }
+choice Zone = Origin | East(Int) | West(Int)
+
+manhattan p =
+  x = p.x |> abs
+  y = p.y |> abs
+  x + y
+
+zone p =
+  route p.x
+    0 => Origin
+    x when x > 0 => East(x)
+    otherwise => West(-p.x)
+
+main =
+  p = Point(3, 4)
+  p |> manhattan |> print
+  p |> zone |> print
+```
+
+### Density ladder
+
+The same branch can be written at each density without changing its meaning:
+
+```noct
+zone p = route p.x { 0 => Origin; x when x > 0 => East(x); otherwise => West(-p.x) }
+zone(p: Point) -> Zone = route p.x { 0 => Origin; x when x > 0 => East(x); otherwise => West(-p.x) }
+zone(p: Point) -> Zone =
+  route p.x
+    0 => Origin
+    x when x > 0 => East(x)
+    otherwise => West(-p.x)
+```
+
+Minimal omits inferable types. Compact keeps the typed definition and route
+rows on one line. Expanded names the input and lays out each decision. A
+formatter should be able to move between these forms while preserving the
+same route AST.
+
+### Rules that keep the merge learnable
+
+* A plain equation `name inputs = expression` is the normal function form.
+  Do not require `flow` for ordinary functions.
+* `|>` is ordinary call sugar: `value |> f(extra)` means `f(value, extra)`.
+  It never silently changes argument order or starts parallel work.
+* `route value` introduces a finite, expression-valued decision table. Each
+  row may bind a pattern and use a pure `when` guard.
+* Route rows run top to bottom; the first matching row wins. Require an
+  `otherwise` row unless the compiler can prove full coverage, and diagnose
+  unreachable rows where possible.
+* Route rows are not general logic rules: no backtracking, unbounded search,
+  side effects, or recursive rule evaluation. The compiler lowers them to
+  existing pattern-match/conditional nodes.
+
+This assigns each visual idea one job: equations define computations, pipes
+show optional linear transformations, and routes make branching visible.
+The rule-table look from option 11 improves how cases scan without importing
+its larger execution model.
+
+### What still needs testing
+
+The main trade-off is having both equation cases and `route` tables. A
+prototype should choose one canonical form for function-wide pattern clauses
+and reserve `route` for branching inside a function, or remove one form if
+they feel redundant. Test negative and overlapping guards, missing fallback
+cases, nested routes, errors, and UI event handling. The surface change should
+be medium if it lowers to current AST nodes; adopting relational evaluation
+semantics would make it a substantially larger language and runtime project.
