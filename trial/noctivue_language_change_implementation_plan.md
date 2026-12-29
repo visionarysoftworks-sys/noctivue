@@ -2,63 +2,77 @@
 
 Status: planning only, 2026-12-29. The LanePulse example in
 `trial/lane_pulse.nv` is a design draft, not approved syntax or compilable
-source. This plan defines the implementation sequence and expected touchpoints;
-it does not authorize broad `.nv` source migration yet.
+source. The comprehensive design proposal is `trial/noctivue_language_spec.md`;
+it is not yet approved or normative. This plan defines eventual implementation
+touchpoints only and does not authorize compiler, editor, website, or broad
+`.nv` source changes.
 
 ## Goal and ordering
 
-Implement the proposed Noctivue surface demonstrated by LanePulse, then bring
-the compiler, formatter, language server, VS Code extension, and documentation
+After the user approves a complete language design, implement it and bring the
+compiler, formatter, language server, VS Code extension, and documentation
 website into agreement. Only after those are complete and validated should
 existing `.nv` applications, libraries, examples, and packages be migrated.
 
 Required sequence:
 
-1. Approve the grammar and semantic contract.
-2. Implement and test the language/compiler core.
-3. Update formatting and language-server behavior.
-4. Update VS Code support and the documentation website.
-5. Migrate existing `.nv` sources in controlled batches.
+1. Explore and specify the complete language in
+   `trial/noctivue_language_spec.md`, formalizing the selected directions
+   against multiple representative programs.
+2. Approve the grammar and semantic contract explicitly.
+3. Implement and test the language/compiler core.
+4. Update formatting and language-server behavior.
+5. Update VS Code support and the documentation website.
+6. Migrate existing `.nv` sources in controlled batches.
 
 The new syntax work is a prerequisite to the requested source migration; it
 does not replace the separate systems-language/runtime requirements in
 `trial/findings1.md` and `trial/RUNTIME_NATIVE_IN_NOCTIVUE.md`.
 
-## Design decisions to settle before implementation
+## Specification work before implementation
 
-`trial/lane_pulse.nv` illustrates these choices, but the following still need
-explicit approval and a normative grammar. Record the approved contract in a
-new `trial/noctivue_language_spec.md` before compiler implementation; then
-publish its user-facing form in the website docs.
+`trial/noctivue_language_spec.md` records the selected design, proposed
+normative grammar, and semantic rules. Its review corpus and the pre-migration
+inventory are in `trial/noctivue_language_example_corpus.md` and
+`trial/noctivue_language_converter_coverage.md`. Before compiler
+implementation, finish the keyword-collision audit, reconcile any grammar or
+example inconsistencies, and obtain explicit approval of the complete design.
+Update the website reference only after that approval.
 
-* **Colon roles:** define the parse contexts for body separators, local
-  bindings, mutable updates, field/type declarations, named arguments, and
-  route rows. Keep `==` as equality. Specify how a type annotation and a
-  binding/update are disambiguated.
-* **Declarations and effects:** define `archetype`, `state`, `derive`,
-  `shift`, `model`, `pulse`, `surface`, and `bind`; identify which are core
-  language constructs and which lower to UI library/compiler-generated code.
-  Decide whether `derive` enforces purity and what `shift` is allowed to call.
-* **Routes:** define pattern matching, guard purity, ordered first-match
-  behavior, exhaustiveness, unreachable-case diagnostics, and nested routes.
-  Keep routes finite and lower them to existing match/conditional operations;
-  do not silently adopt general relational search.
-* **Pipelines:** specify precedence and define `value |> f(extra)` exactly as
-  a call with a fixed argument order. It must not imply parallel work or hide
-  errors/effects.
-* **Errors:** define the type and control-flow rules for `?`, `Result`,
-  explicit `.Ok`/`.Err` handling, and early return. Avoid overlapping
-  propagation/branch mechanisms such as multiple implicit “then” rails.
-* **State and callbacks:** define local `let`/`var`, state mutation,
-  reactivity boundaries, and callback capture/lifetime semantics.
-* **Compatibility:** choose a migration window or a single breaking grammar
-  transition. Never silently parse both grammars with different meanings in
-  one file.
+* **Grammar and colon roles:** specify all declaration, type, body, binding,
+  update, call, and route contexts. Use the selected `<-` separator for typed
+  local/top-level initializers and parameter defaults; define its precedence
+  and newline behavior.
+* **Declarations and effects:** follow the selected vocabulary
+  (`archetype`/`state`, `derive`/`shift`, `contract`/`extend`), define
+  purity/effect checks, and identify which current declaration words survive,
+  change, or are removed.
+* **Routes and pipelines:** use exhaustive, value-producing, first-match
+  routes with `otherwise` fallback; define route diagnostics and nested
+  blocks. Pipelines are lowest-precedence, left-associative call sugar with
+  first-argument insertion. Neither feature may introduce hidden search,
+  concurrency, or error handling.
+* **Errors and state:** define `Option`/`Result`, `?`, explicit recovery,
+  early return, local mutability, state ownership, reactivity boundaries, and
+  callback capture/lifetime behavior.
+* **Modules and visibility:** keep explicit imports and `::` module paths;
+  make top-level declarations public to importers by default, with `private`
+  for module-internal declarations. Remove per-item `export`.
+* **Whole-language coverage:** formalize modules, generics/contracts, closures,
+  async/concurrency, memory/ownership/FFI, density, formatting, diagnostics,
+  and the boundary between core syntax and UI DSL forms.
+* **Compatibility:** use a converter/report, migrate all `.nv` sources only
+  after the redesigned core and supporting tools are ready, then remove the
+  old grammar. No legacy parser mode is planned.
 
-Before freezing the spec, check reserved-word collisions against current
-identifiers and packages. `derive` is already a lexer keyword; the proposed
-vocabulary must be reconciled with `compiler/src/lexer/meta.rs` and current
-website docs rather than added twice.
+The remaining specification gate is to audit contextual parsing and existing
+reserved-word spellings against identifiers, packages, generated highlighting,
+and diagnostics. `derive` is already a lexer keyword; reconcile the proposed
+vocabulary with `compiler/src/lexer/meta.rs` and current website docs rather
+than adding duplicate entries. The existing FFI linkage touchpoint is the
+package manifest's `integration.link` (`nestpkg/src/lib.rs`), consumed by
+`noct-cli/src/package_shims.rs`; reuse its structured library, search-path,
+and flag fields rather than inventing source-level link annotations.
 
 ## Expected implementation touchpoints
 
@@ -72,7 +86,7 @@ files only when implementation requires them.
 | Name resolution and types | `compiler/src/resolver/classify.rs`, `derive.rs`, `mod.rs`, `compiler/src/typeck/mod.rs`, `tests.rs`, `compiler/src/hir/items.rs`, `types.rs` | Name lookup, route exhaustiveness, pipeline call typing, purity/effect rules, `Result` propagation |
 | Diagnostics | `compiler/src/diagnostics/mod.rs`, `render.rs` | Precise errors for malformed colons, invalid guards/effects, missing/unreachable cases, invalid propagation |
 | Lowering and execution | `compiler/src/nir/instr.rs`, `lowering.rs`, `verify.rs`; `interp/src/lib.rs`; `compiler/src/backends/cranelift/lower.rs`, `driver.rs`, `llvm.rs`, `wasm.rs` | Prefer lowering pipelines/routes/propagation into existing calls, branches, and Result operations; change NIR/backends only for semantics that cannot desugar |
-| Analysis, formatting, CLI | `compiler/src/analysis.rs`, `noct-fmt/src/lib.rs`, `noct-cli/src/cmd_fmt.rs`, `noct-cli/tests/fmt_v2.rs` | Formatter round trips, syntax-aware analysis, and the public `noct fmt` path |
+| Analysis, formatting, CLI, and package linkage | `compiler/src/analysis.rs`, `noct-fmt/src/lib.rs`, `noct-cli/src/cmd_fmt.rs`, `noct-cli/src/package_shims.rs`, `noct-cli/tests/fmt_v2.rs`, `nestpkg/src/lib.rs` | Formatter round trips, syntax-aware analysis, public formatting, and reuse/extension of declarative package link metadata if required |
 | Language server | `noctivue-lsp/src/handlers/completion.rs`, `editing.rs`, `tokens.rs`, `signatures.rs`, `worker.rs`, `convert.rs`, plus `noctivue-lsp/tests/` | Completion, semantic tokens, diagnostics, signature help, on-type indentation, and formatting |
 | VS Code | `compiler/src/tools/gen_syntax_highlighting.rs`, `editors/vscode/syntaxes/noctivue.tmLanguage.json`, `editors/vscode/language-configuration.json`, `editors/vscode/snippets/noctivue.code-snippets`, `editors/vscode/package.json`, `editors/vscode/src/test/suite/extension.test.ts` | Generated highlighting, colon/indent behavior, snippets, keyword treatment, and extension regression tests |
 | Website | `website/docs/reference/syntax.md`, `website/docs/language/writing-styles.md`, `values-and-variables.md`, `functions.md`, `control-flow.md`, `enums-and-match.md`, `options-and-results.md`, `operators.md`, `structs.md`, `modules.md`, relevant start/guides pages, `website/scripts/check-examples.cjs`, and `website/sidebars.ts` if pages move | Normative syntax, examples, tutorials, density guidance, executable-example discovery, and navigation |
@@ -85,12 +99,16 @@ two keyword inventories.
 
 ### Phase 0 — Freeze the language contract
 
-Write the normative grammar and a concise semantics record for every decision
-above. Use LanePulse plus a small corpus covering declarations, nested
-routes, closures, errors, loops, modules, generics, and a UI surface.
+Complete the final consistency review of the proposed grammar and semantics.
+Use LanePulse plus the companion systems, CLI, generic-library, and UI corpus
+covering declarations, nested routes, closures, errors, loops, modules,
+generics, memory/FFI, and reactive surfaces. Keep the corpus conceptual until
+the design is approved; do not treat it as compiler-valid evidence.
 
 **Gate:** reviewers can determine the AST and behavior of each example without
-guessing. No production source migration begins.
+guessing; proposed keyword collisions are understood; the user explicitly
+approves the complete specification. No implementation or production source
+migration begins before approval.
 
 ### Phase 1 — Compiler core
 
