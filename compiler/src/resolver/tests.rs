@@ -66,6 +66,7 @@ fn item_name(item: &Item) -> &str {
         Item::Enum(e) => &e.name,
         Item::Trait(t) => &t.name,
         Item::Impl(_) => "<impl>",
+        Item::Alias(alias) => &alias.name,
         Item::Const(c) => &c.name,
         Item::Static(s) => &s.name,
         Item::Export(_) => "<export>",

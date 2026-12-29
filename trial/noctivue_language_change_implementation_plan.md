@@ -1,25 +1,26 @@
 # Noctivue Language Change: Implementation Plan
 
-Status: planning only, 2026-12-29. The LanePulse example in
-`trial/lane_pulse.nv` is a design draft, not approved syntax or compilable
-source. The comprehensive design proposal is `trial/noctivue_language_spec.md`;
-it is not yet approved or normative. This plan defines eventual implementation
-touchpoints only and does not authorize compiler, editor, website, or broad
-`.nv` source changes.
+Status: implementation in progress, 2026-12-29. The user approved
+`trial/noctivue_language_spec.md` as the design baseline and authorized this
+implementation. The LanePulse example in `trial/lane_pulse.nv` remains
+illustrative, not compiler-valid. This plan governs implementation ordering
+and keeps broad `.nv` migration behind the compiler, editor, and website gates.
 
 ## Goal and ordering
 
-After the user approves a complete language design, implement it and bring the
+Implement the approved language design and bring the
 compiler, formatter, language server, VS Code extension, and documentation
 website into agreement. Only after those are complete and validated should
 existing `.nv` applications, libraries, examples, and packages be migrated.
 
 Required sequence:
 
-1. Explore and specify the complete language in
-   `trial/noctivue_language_spec.md`, formalizing the selected directions
-   against multiple representative programs.
-2. Approve the grammar and semantic contract explicitly.
+1. Specify the complete language in `trial/noctivue_language_spec.md` and
+   validate it against representative programs. **Complete:** the user
+   approved this baseline; material implementation ambiguities still require
+   clarification before proceeding past them.
+2. Obtain explicit approval of the grammar and semantic contract.
+   **Complete:** approved on 2026-12-29.
 3. Implement and test the language/compiler core.
 4. Update formatting and language-server behavior.
 5. Update VS Code support and the documentation website.
@@ -65,11 +66,11 @@ Update the website reference only after that approval.
   after the redesigned core and supporting tools are ready, then remove the
   old grammar. No legacy parser mode is planned.
 
-The remaining specification gate is to audit contextual parsing and existing
-reserved-word spellings against identifiers, packages, generated highlighting,
-and diagnostics. `derive` is already a lexer keyword; reconcile the proposed
-vocabulary with `compiler/src/lexer/meta.rs` and current website docs rather
-than adding duplicate entries. The existing FFI linkage touchpoint is the
+The remaining specification maintenance is to audit contextual parsing and
+existing reserved-word spellings against identifiers, packages, generated
+highlighting, and diagnostics. The user confirmed that `derive` remains
+globally reserved; reconcile the vocabulary with `compiler/src/lexer/meta.rs`
+and current website docs rather than adding duplicate entries. The existing FFI linkage touchpoint is the
 package manifest's `integration.link` (`nestpkg/src/lib.rs`), consumed by
 `noct-cli/src/package_shims.rs`; reuse its structured library, search-path,
 and flag fields rather than inventing source-level link annotations.

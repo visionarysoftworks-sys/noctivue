@@ -518,7 +518,7 @@ impl<'a> Parser<'a> {
                         "shift" => Some(Item::Function(self.parse_redesign_shift_decl()?)),
                         "contract" => Some(Item::Trait(self.parse_contract_decl()?)),
                         "extend" => Some(Item::Impl(self.parse_extend_decl()?)),
-                        "alias" => Some(Item::BareDecl(self.parse_alias_as_bare_decl()?)),
+                        "alias" => Some(Item::Alias(self.parse_alias_decl()?)),
                         "ffi" => Some(Item::BareDecl(self.parse_ffi_as_bare_decl()?)),
                         _ => self.parse_bare_decl_or_expr_item(),
                     }
@@ -786,25 +786,20 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_alias_as_bare_decl(&mut self) -> Option<BareDecl> {
+    fn parse_alias_decl(&mut self) -> Option<TypeAliasDecl> {
         let start = self.current_span().start;
         self.advance();
-        let name = self.parse_ident().unwrap_or_else(|| "_alias".to_string());
-        let body = Block {
-            stmts: Vec::new(),
-            span: Span {
-                start,
-                end: self.current_span().start,
-            },
-        };
-        let body_span = body.span.clone();
-        Some(BareDecl {
+        let name = self.parse_ident()?;
+        let generic_params = self.parse_generic_params_opt();
+        self.expect(&Token::Colon)?;
+        let target = self.parse_type_expr()?;
+        let end = self.current_span().start;
+        self.skip_newlines();
+        Some(TypeAliasDecl {
             name,
-            params: None,
-            return_ty: None,
-            body,
-            span: body_span,
-            is_managed: false,
+            generic_params,
+            target,
+            span: Span { start, end },
         })
     }
 
@@ -1037,28 +1032,18 @@ impl<'a> Parser<'a> {
         self.expect(&Token::Const)?;
         let name = self.parse_ident()?;
         self.expect(&Token::Colon)?;
-        let (ty, value) = if self.has_left_arrow_before_line_end() {
+        let ty = if self.has_left_arrow_before_line_end() || self.has_eq_before_line_end() {
             let ty = self.parse_type_expr()?;
-            if *self.peek() == Token::LeftArrow {
-                self.advance();
+            if self.eat(&Token::LeftArrow) || self.eat(&Token::Eq) {
+                Some(ty)
             } else {
-                self.expect(&Token::Eq)?;
+                self.expect(&Token::LeftArrow)?;
+                Some(ty)
             }
-            let value = self.parse_expr()?;
-            (ty, value)
-        } else if self.has_eq_before_line_end() {
-            let ty = self.parse_type_expr()?;
-            self.expect(&Token::Eq)?;
-            let value = self.parse_expr()?;
-            (ty, value)
         } else {
-            let value = self.parse_expr()?;
-            let span = expr_span(&value);
-            (
-                TypeExpr::Named("Unit".to_string(), Vec::new(), span.clone()),
-                value,
-            )
+            None
         };
+        let value = self.parse_expr()?;
         let end = self.current_span().start;
         self.skip_newlines();
         Some(ConstDecl {
@@ -1625,7 +1610,7 @@ impl<'a> Parser<'a> {
         let name = self.parse_ident()?;
         self.expect(&Token::Colon)?;
         let ty = self.parse_type_expr()?;
-        let default = if *self.peek() == Token::Eq {
+        let default = if *self.peek() == Token::LeftArrow || *self.peek() == Token::Eq {
             self.advance();
             Some(self.parse_expr()?)
         } else {

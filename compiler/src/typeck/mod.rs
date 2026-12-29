@@ -53,6 +53,8 @@ struct TypeChecker<'s> {
     sink: &'s mut DiagnosticSink,
     /// Maps type-level names (struct/enum) to their `Ty`.
     type_defs: HashMap<String, TypeDef>,
+    /// Transparent type aliases, expanded when a type expression is lowered.
+    type_aliases: HashMap<String, ast::TypeAliasDecl>,
     /// Maps trait names to their method signatures.
     trait_defs: HashMap<String, Vec<(String, (Vec<Ty>, Ty))>>,
     /// Methods with a concrete trait implementation, lowered to direct
@@ -92,6 +94,74 @@ struct TypeChecker<'s> {
 enum TypeDef {
     Struct(Vec<(String, Ty)>),
     Enum(Vec<(String, Vec<Ty>)>),
+}
+
+fn alias_references(
+    ty: &TypeExpr,
+    alias_names: &HashSet<String>,
+    shadowed: &HashSet<String>,
+    references: &mut HashSet<String>,
+) {
+    match ty {
+        TypeExpr::Named(name, args, _) => {
+            if alias_names.contains(name) && !shadowed.contains(name) {
+                references.insert(name.clone());
+            }
+            for arg in args {
+                alias_references(arg, alias_names, shadowed, references);
+            }
+        }
+        TypeExpr::Tuple(items, _) => {
+            for item in items {
+                alias_references(item, alias_names, shadowed, references);
+            }
+        }
+        TypeExpr::Collection(inner, _)
+        | TypeExpr::FixedArray(inner, _, _)
+        | TypeExpr::Pointer(inner, _, _)
+        | TypeExpr::Reference(inner, _, _) => {
+            alias_references(inner, alias_names, shadowed, references);
+        }
+        TypeExpr::Function(params, result, _) | TypeExpr::CFunction(params, result, _) => {
+            for param in params {
+                alias_references(param, alias_names, shadowed, references);
+            }
+            alias_references(result, alias_names, shadowed, references);
+        }
+    }
+}
+
+fn find_alias_cycle(
+    name: &str,
+    aliases: &HashMap<String, ast::TypeAliasDecl>,
+    alias_names: &HashSet<String>,
+    visiting: &mut Vec<String>,
+    visited: &mut HashSet<String>,
+) -> Option<Vec<String>> {
+    if let Some(start) = visiting.iter().position(|active| active == name) {
+        return Some(visiting[start..].to_vec());
+    }
+    if !visited.insert(name.to_string()) {
+        return None;
+    }
+    let alias = aliases.get(name)?;
+    let shadowed: HashSet<String> = alias
+        .generic_params
+        .iter()
+        .map(|param| param.name.clone())
+        .collect();
+    let mut references = HashSet::new();
+    alias_references(&alias.target, alias_names, &shadowed, &mut references);
+    visiting.push(name.to_string());
+    let mut references: Vec<String> = references.into_iter().collect();
+    references.sort();
+    for reference in references {
+        if let Some(cycle) = find_alias_cycle(&reference, aliases, alias_names, visiting, visited) {
+            return Some(cycle);
+        }
+    }
+    visiting.pop();
+    None
 }
 
 fn collect_const_dependencies(
@@ -817,6 +887,7 @@ impl<'s> TypeChecker<'s> {
         let mut tc = TypeChecker {
             sink,
             type_defs: HashMap::new(),
+            type_aliases: HashMap::new(),
             trait_defs: HashMap::new(),
             trait_impl_methods: Vec::new(),
             current_self_ty: None,
@@ -1263,13 +1334,27 @@ impl<'s> TypeChecker<'s> {
     fn check_program(&mut self, program: Program) -> Module {
         let mut native_link_libraries = Vec::new();
         for item in &program.items {
+            if let Item::Alias(alias) = item {
+                if self.type_aliases.contains_key(&alias.name) {
+                    self.sink.emit(
+                        Diagnostic::error(format!("duplicate type alias `{}`", alias.name))
+                            .with_span(alias.span.clone(), "duplicate alias")
+                            .with_code("E0208"),
+                    );
+                } else {
+                    self.type_aliases.insert(alias.name.clone(), alias.clone());
+                }
+            }
+        }
+        self.validate_type_aliases();
+
+        for item in &program.items {
             if let Item::Function(function) = unwrap_export_ref(item) {
                 if let Some(library) = &function.link_name {
                     if !native_link_libraries.contains(library) {
                         native_link_libraries.push(library.clone());
                     }
                 }
-
             }
         }
 
@@ -1284,8 +1369,10 @@ impl<'s> TypeChecker<'s> {
 
         for item in &program.items {
             if let Item::Const(c) = unwrap_export_ref(item) {
-                self.const_types
-                    .insert(c.name.clone(), self.lower_ty(&c.ty));
+                if let Some(annotation) = &c.ty {
+                    let ty = self.lower_ty(annotation);
+                    self.const_types.insert(c.name.clone(), ty);
+                }
             }
         }
 
@@ -1375,13 +1462,25 @@ impl<'s> TypeChecker<'s> {
                     traits.push(hir_trait);
                 }
                 Item::Const(c) => {
-                    let ty = self.lower_ty(&c.ty);
+                    let declared_ty = c.ty.as_ref().map(|ty| self.lower_ty(ty));
                     let mut env = LocalEnv::new(&[], &Ty::Unit);
                     let mut value = self.infer_expr(&c.value, &mut env);
+                    let ty = declared_ty.unwrap_or_else(|| value.ty.clone());
+                    if ty.is_unknown() || ty.is_error() {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "cannot infer the type of constant `{}`",
+                                c.name
+                            ))
+                            .with_span(c.span.clone(), "add a type annotation")
+                            .with_code("E0208"),
+                        );
+                    }
                     coerce_numeric_literal(&mut value, &ty);
                     if !value.ty.compatible_with(&ty) {
                         self.emit_mismatch(&ty, &value.ty, &c.value.span(), "constant initializer");
                     }
+                    self.const_types.insert(c.name.clone(), ty.clone());
                     let const_names = self.const_types.keys().cloned().collect();
                     let unit_variants = self.enum_variants.keys().cloned().collect();
                     let payload_variants = self.enum_payload_variants.keys().cloned().collect();
@@ -1876,16 +1975,91 @@ impl<'s> TypeChecker<'s> {
 
     // ── Type lowering: ast::TypeExpr → Ty ────────────────────────────────────
 
-    fn lower_ty(&self, ty: &TypeExpr) -> Ty {
+    fn validate_type_aliases(&mut self) {
+        let alias_names: HashSet<String> = self.type_aliases.keys().cloned().collect();
+        let aliases = self.type_aliases.clone();
+        let mut visited = HashSet::new();
+        let mut reported = HashSet::new();
+        for name in aliases.keys() {
+            let mut visiting = Vec::new();
+            if let Some(cycle) =
+                find_alias_cycle(name, &aliases, &alias_names, &mut visiting, &mut visited)
+            {
+                if let Some(first) = cycle.iter().min() {
+                    if reported.insert(first.clone()) {
+                        if let Some(alias) = aliases.get(first) {
+                            self.sink.emit(
+                                Diagnostic::error(format!(
+                                    "type aliases form a recursive cycle: {}",
+                                    cycle.join(" -> ")
+                                ))
+                                .with_span(alias.span.clone(), "alias in the cycle")
+                                .with_code("E0208"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn lower_ty(&mut self, ty: &TypeExpr) -> Ty {
+        self.lower_ty_with_aliases(ty, &HashMap::new(), &mut HashSet::new())
+    }
+
+    fn lower_ty_with_aliases(
+        &mut self,
+        ty: &TypeExpr,
+        substitutions: &HashMap<String, Ty>,
+        expanding: &mut HashSet<String>,
+    ) -> Ty {
         match ty {
             TypeExpr::Named(name, args, _) => {
+                if args.is_empty() {
+                    if let Some(substitution) = substitutions.get(name) {
+                        return substitution.clone();
+                    }
+                }
                 if name == "Self" && args.is_empty() {
                     return self
                         .current_self_ty
                         .clone()
                         .unwrap_or_else(|| Ty::Named("Self".to_string(), Vec::new()));
                 }
-                let lowered_args: Vec<Ty> = args.iter().map(|a| self.lower_ty(a)).collect();
+                let lowered_args: Vec<Ty> = args
+                    .iter()
+                    .map(|arg| self.lower_ty_with_aliases(arg, substitutions, expanding))
+                    .collect();
+                if let Some(alias) = self.type_aliases.get(name).cloned() {
+                    if alias.generic_params.len() != lowered_args.len() {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "type alias `{name}` expects {} type argument(s), found {}",
+                                alias.generic_params.len(),
+                                lowered_args.len()
+                            ))
+                            .with_span(ty.span(), "type alias used here")
+                            .with_code("E0208"),
+                        );
+                        return Ty::Error;
+                    }
+                    if !expanding.insert(name.clone()) {
+                        return Ty::Error;
+                    }
+                    let alias_substitutions: HashMap<String, Ty> = alias
+                        .generic_params
+                        .iter()
+                        .zip(lowered_args)
+                        .map(|(param, arg)| (param.name.clone(), arg))
+                        .collect();
+                    let target = self.lower_ty_with_aliases(
+                        &alias.target,
+                        &alias_substitutions,
+                        expanding,
+                    );
+                    expanding.remove(name);
+                    return target;
+                }
                 match name.as_str() {
                     "Int" | "Int64" | "Int128" => Ty::Int,
                     "Int8" => Ty::Int8,
@@ -1905,6 +2079,10 @@ impl<'s> TypeChecker<'s> {
                         let inner = lowered_args.into_iter().next().unwrap_or(Ty::Unknown);
                         Ty::Option(Box::new(inner))
                     }
+                    "List" => {
+                        let inner = lowered_args.into_iter().next().unwrap_or(Ty::Unknown);
+                        Ty::List(Box::new(inner))
+                    }
                     "Result" => {
                         let mut it = lowered_args.into_iter();
                         let ok = it.next().unwrap_or(Ty::Unknown);
@@ -1915,29 +2093,56 @@ impl<'s> TypeChecker<'s> {
                 }
             }
             TypeExpr::Tuple(elems, _) => {
-                Ty::Tuple(elems.iter().map(|e| self.lower_ty(e)).collect())
+                Ty::Tuple(
+                    elems
+                        .iter()
+                        .map(|elem| {
+                            self.lower_ty_with_aliases(elem, substitutions, expanding)
+                        })
+                        .collect(),
+                )
             }
-            TypeExpr::Collection(inner, _) => Ty::List(Box::new(self.lower_ty(inner))),
+            TypeExpr::Collection(inner, _) => Ty::List(Box::new(
+                self.lower_ty_with_aliases(inner, substitutions, expanding),
+            )),
             TypeExpr::FixedArray(inner, len, _) => {
-                Ty::FixedArray(Box::new(self.lower_ty(inner)), *len)
+                Ty::FixedArray(
+                    Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
+                    *len,
+                )
             }
             TypeExpr::Function(params, ret, _) => {
-                let param_tys: Vec<Ty> = params.iter().map(|p| self.lower_ty(p)).collect();
-                Ty::Fn(param_tys, Box::new(self.lower_ty(ret)))
+                let param_tys: Vec<Ty> = params
+                    .iter()
+                    .map(|param| self.lower_ty_with_aliases(param, substitutions, expanding))
+                    .collect();
+                Ty::Fn(
+                    param_tys,
+                    Box::new(self.lower_ty_with_aliases(ret, substitutions, expanding)),
+                )
             }
             TypeExpr::CFunction(params, ret, _) => {
-                let param_tys: Vec<Ty> = params.iter().map(|p| self.lower_ty(p)).collect();
-                let ret_ty = self.lower_ty(ret);
+                let param_tys: Vec<Ty> = params
+                    .iter()
+                    .map(|param| self.lower_ty_with_aliases(param, substitutions, expanding))
+                    .collect();
+                let ret_ty = self.lower_ty_with_aliases(ret, substitutions, expanding);
                 Ty::Named(
                     "CFunction".to_string(),
                     vec![Ty::Fn(param_tys, Box::new(ret_ty))],
                 )
             }
             TypeExpr::Pointer(inner, is_mut, _) => {
-                Ty::Pointer(Box::new(self.lower_ty(inner)), *is_mut)
+                Ty::Pointer(
+                    Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
+                    *is_mut,
+                )
             }
             TypeExpr::Reference(inner, is_mut, _) => {
-                Ty::Reference(Box::new(self.lower_ty(inner)), *is_mut)
+                Ty::Reference(
+                    Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
+                    *is_mut,
+                )
             }
         }
     }

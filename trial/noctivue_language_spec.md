@@ -1,15 +1,14 @@
 # Noctivue Language Design Specification
 
-Status: **design proposal, not approved or compiler-valid**. This document
-collects a coherent direction for review. It does not authorize implementation,
-extension changes, website rewrites, or `.nv` source migration.
+Status: **approved implementation baseline, 2026-12-29**. The user approved
+this design for implementation. The syntax examples remain illustrative and
+are not compiler-valid until the implementation and validation gates pass.
 
-The user has selected an independent Noctivue identity rather than a Rust-like
-surface, wants colons in place of assignment-style equals signs, and wants to
-preserve the minimal / compact / expanded density ladder. The high-level
-directions in §2 were selected in review on 2026-12-29. The remaining work is
-to formalize the complete grammar and test it against the review corpus; no
-major user-facing design choice is left unasked.
+The user selected an independent Noctivue identity rather than a Rust-like
+surface, colon-led bindings and updates, and the minimal / compact / expanded
+density ladder. The user approved the complete grammar and semantic baseline
+in §10 on 2026-12-29. An implementation-time clarification confirmed that the
+existing `derive` spelling remains a globally reserved lexer keyword.
 
 ## 1. Design goals
 
@@ -105,16 +104,15 @@ Non-goals for this proposal:
   familiarity helps more than renaming does.
 - Core data-flow and control syntax is independent of UI framework syntax.
 
-### Review and approval gate
+### Implementation baseline
 
-- The grammar and selected semantic edges are written in §10.
+- The approved grammar and semantic edges are written in §10.
 - `trial/noctivue_language_example_corpus.md` exercises representative valid
-  and invalid designs; all examples remain conceptual until implementation.
+  and invalid designs; examples remain illustrative until implementation.
 - `trial/noctivue_language_converter_coverage.md` records the committed
   `.nv` inventory and the evidence the future converter must report.
-- Before approval, audit proposed keywords against current identifiers and
-  packages, check every corpus example against §10, and resolve any
-  contradictions.
+- Pause implementation and ask the user if code or examples expose a
+  material ambiguity or contradiction with this baseline.
 
 Nothing in the proposal should be treated as accepted merely because it is
 used consistently below.
@@ -601,8 +599,8 @@ is a compile-time error.
 
 ## 4. Keyword and spelling inventory
 
-This is a proposed inventory, not a reservation request. “Keep” means retain
-the concept, not necessarily its exact spelling.
+This is the approved inventory. “Keep” means retain the concept, not
+necessarily its exact spelling.
 
 | Status | Words / symbols | Proposed purpose |
 |---|---|---|
@@ -631,13 +629,12 @@ the concept, not necessarily its exact spelling.
 | Do not reserve for the selected borrow syntax | `owned`, `borrow` | References use `&T` / `&mut T`; ownership does not need these words initially |
 
 The lexer already recognizes a number of words whose public semantics are
-missing or incomplete. Before implementation, every spelling must be checked
-against current identifiers, packages, generated highlighting, and migration
-diagnostics. The workspace already uses several proposed role words as
-identifiers (for example `state` locals and fields, `route` functions, and
-`layout`/`contract` module paths). These words therefore remain contextual
-forms, not globally reserved identifiers. Do not add another keyword inventory
-by hand.
+missing or incomplete. The spelling audit must check them against current
+identifiers, packages, generated highlighting, and migration diagnostics.
+`derive` remains globally reserved, as it was before this redesign. The newly
+introduced role words remain contextual: the workspace uses spellings such as
+`state`, `route`, `layout`, and `contract` as identifiers. Do not add another
+keyword inventory by hand.
 
 ## 5. Operators and punctuation
 
@@ -963,9 +960,9 @@ once.
   the following tokens match that declaration's prefix; otherwise it remains
   an identifier where the grammar expects a name. `let`/`var` starts a
   binding. An assignable expression followed by `:` is an update.
-- The newly proposed declaration words are recognized contextually at the
-  start of a declaration; `private` is contextual only as a declaration
-  modifier. `route` starts a route expression only when the following syntax
+- The newly introduced declaration words are recognized contextually at the
+  start of a declaration; the existing `derive` keyword remains reserved.
+  `private` is contextual only as a declaration modifier. `route` starts a route expression only when the following syntax
   contains its scrutinee and body colon. `layout: C` is recognized only as the
   first archetype item, so a field named `layout` cannot occupy that position.
   `otherwise` is recognized only as a final route row. Elsewhere these
@@ -1073,10 +1070,11 @@ once.
   expansion remains package-provided, typed, hygienic, declarative, and not
   general-purpose macro expansion.
 
-## 11. Final review and approval gate
+## 11. Implementation validation gate
 
-The decisions in §2 and semantic rules in §10 are the selected proposal. Before
-implementation, review `trial/noctivue_language_example_corpus.md` and
-`trial/noctivue_language_converter_coverage.md`, resolve any contradictions
-they expose, and explicitly approve the complete spec. They are design
-artifacts only; no example is compiler-valid until the implementation exists.
+The decisions in §2 and semantic rules in §10 are approved. Review
+`trial/noctivue_language_example_corpus.md` and
+`trial/noctivue_language_converter_coverage.md` against the implementation;
+resolve any material contradiction with the user before continuing. The corpus
+remains illustrative, not compiler-valid evidence, until it passes the
+compiler and toolchain gates.

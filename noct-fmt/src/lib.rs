@@ -640,13 +640,25 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             }
             v
         }
-        Item::Const(c) => vec![indent_lines(
+        Item::Alias(alias) => vec![indent_lines(
             &format!(
-                "const {}: {} = {}",
-                c.name,
-                print_type(&c.ty),
-                print_expr(&c.value, cx)
+                "alias {}{}: {}",
+                alias.name,
+                print_generics(&alias.generic_params),
+                print_type(&alias.target)
             ),
+            level,
+        )],
+        Item::Const(c) => vec![indent_lines(
+            &match &c.ty {
+                Some(ty) => format!(
+                    "const {}: {} <- {}",
+                    c.name,
+                    print_type(ty),
+                    print_expr(&c.value, cx)
+                ),
+                None => format!("const {}: {}", c.name, print_expr(&c.value, cx)),
+            },
             level,
         )],
         Item::Static(s) => vec![indent_lines(
@@ -713,6 +725,7 @@ fn item_span(item: &Item) -> compiler::diagnostics::Span {
         Item::Enum(e) => e.span.clone(),
         Item::Trait(t) => t.span.clone(),
         Item::Impl(ib) => ib.span.clone(),
+        Item::Alias(alias) => alias.span.clone(),
         Item::Const(c) => c.span.clone(),
         Item::Mod(m) => m.span.clone(),
         Item::ReExport(r) => r.span.clone(),
@@ -1794,8 +1807,15 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
                     .zip(&y.methods)
                     .all(|(m, n)| ast_eq_function(m, n))
         }
+        (Item::Alias(x), Item::Alias(y)) => {
+            x.name == y.name
+                && ast_eq_generics(&x.generic_params, &y.generic_params)
+                && ast_eq_type(&x.target, &y.target)
+        }
         (Item::Const(x), Item::Const(y)) => {
-            x.name == y.name && ast_eq_type(&x.ty, &y.ty) && ast_eq_expr(&x.value, &y.value)
+            x.name == y.name
+                && ast_eq_type_opt(&x.ty, &y.ty)
+                && ast_eq_expr(&x.value, &y.value)
         }
         (Item::Mod(x), Item::Mod(y)) => {
             x.name == y.name
@@ -2128,6 +2148,22 @@ mod tests {
         assert!(out.contains("archetype Point:"), "{out}");
         assert!(out.contains("derive twice(value: Int) -> Int:"), "{out}");
         assert!(out.contains("route value:"), "{out}");
+    }
+
+    #[test]
+    fn type_aliases_round_trip_without_losing_the_target() {
+        let source = "alias UserId: Int\nalias Batch[T]: List[T]\n";
+        let output = format_v2(source).expect("format type aliases");
+        assert!(output.contains("alias UserId: Int"), "{output}");
+        assert!(output.contains("alias Batch<T>: List<T>"), "{output}");
+    }
+
+    #[test]
+    fn redesigned_constants_round_trip_with_inferred_or_explicit_types() {
+        let source = "const ANSWER: Int <- 42\nconst VERSION: \"1.0\"\n";
+        let output = format_v2(source).expect("format redesigned constants");
+        assert!(output.contains("const ANSWER: Int <- 42"), "{output}");
+        assert!(output.contains("const VERSION: \"1.0\""), "{output}");
     }
 
     #[test]

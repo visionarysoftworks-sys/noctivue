@@ -1385,6 +1385,7 @@ fn item_span(item: &Item) -> Span {
         Item::Enum(x) => x.span.clone(),
         Item::Trait(x) => x.span.clone(),
         Item::Impl(x) => x.span.clone(),
+        Item::Alias(x) => x.span.clone(),
         Item::Const(x) => x.span.clone(),
         Item::Static(x) => x.span.clone(),
         Item::Mod(x) => x.span.clone(),
@@ -1419,6 +1420,7 @@ fn item_name_of(item: &Item) -> Option<String> {
         Item::Struct(x) => Some(x.name.clone()),
         Item::Enum(x) => Some(x.name.clone()),
         Item::Trait(x) => Some(x.name.clone()),
+        Item::Alias(x) => Some(x.name.clone()),
         Item::Const(x) => Some(x.name.clone()),
         Item::Static(x) => Some(x.name.clone()),
         Item::Mod(x) => Some(x.name.clone()),
@@ -1447,6 +1449,10 @@ fn rename_item(item: Item, name: &str) -> Option<Item> {
             x.name = name.to_string();
             Item::Enum(x)
         }
+        Item::Alias(mut x) => {
+            x.name = name.to_string();
+            Item::Alias(x)
+        }
         Item::Const(mut x) => {
             x.name = name.to_string();
             Item::Const(x)
@@ -1462,7 +1468,12 @@ fn rename_item(item: Item, name: &str) -> Option<Item> {
 fn renameable_export(item: &Item) -> bool {
     matches!(
         unwrap_export_ref(item),
-        Item::Function(_) | Item::Task(_) | Item::Struct(_) | Item::Const(_) | Item::BareDecl(_)
+        Item::Function(_)
+            | Item::Task(_)
+            | Item::Struct(_)
+            | Item::Alias(_)
+            | Item::Const(_)
+            | Item::BareDecl(_)
     )
 }
 
@@ -1477,6 +1488,7 @@ fn aliasable_item(item: &Item) -> bool {
             | Item::Task(_)
             | Item::Struct(_)
             | Item::Enum(_)
+            | Item::Alias(_)
             | Item::Const(_)
             | Item::BareDecl(_)
     )
@@ -1499,6 +1511,7 @@ fn item_kind_name(item: &Item) -> &'static str {
         Item::Enum(_) => "enum",
         Item::Trait(_) => "trait",
         Item::Impl(_) => "impl block",
+        Item::Alias(_) => "type alias",
         Item::Const(_) => "const",
         Item::Static(_) => "static",
         Item::Mod(_) => "module",
@@ -1740,7 +1753,9 @@ fn collect_used_item(item: &Item, used: &mut HashMap<String, Span>) {
             collect_used_block(&t.body, used);
         }
         Item::Const(c) => {
-            collect_used_type(&c.ty, used);
+            if let Some(ty) = &c.ty {
+                collect_used_type(ty, used);
+            }
             collect_used_expr(&c.value, used);
         }
         Item::Static(s) => {
@@ -1752,6 +1767,7 @@ fn collect_used_item(item: &Item, used: &mut HashMap<String, Span>) {
                 collect_used_type(&f.ty, used);
             }
         }
+        Item::Alias(alias) => collect_used_type(&alias.target, used),
         Item::Enum(e) => {
             for v in &e.variants {
                 for t in &v.fields {
@@ -2157,7 +2173,9 @@ fn rewrite_item(item: &mut Item, aliases: &ModuleAliases) {
             rewrite_block(&mut t.body, aliases);
         }
         Item::Const(c) => {
-            rewrite_type(&mut c.ty, aliases);
+            if let Some(ty) = &mut c.ty {
+                rewrite_type(ty, aliases);
+            }
             rewrite_expr(&mut c.value, aliases);
         }
         Item::Static(s) => {
@@ -2169,6 +2187,7 @@ fn rewrite_item(item: &mut Item, aliases: &ModuleAliases) {
                 rewrite_type(&mut f.ty, aliases);
             }
         }
+        Item::Alias(alias) => rewrite_type(&mut alias.target, aliases),
         Item::Enum(e) => {
             for v in &mut e.variants {
                 for t in &mut v.fields {

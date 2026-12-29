@@ -108,6 +108,46 @@ fn redesign_shift_is_marked_effectful() {
 }
 
 #[test]
+fn aliases_preserve_target_and_generic_parameters() {
+    let prog = parse_clean(
+        "alias UserId: Int\nalias Batch[T: Copy]: List[T]\nderive first(value: Int <- 0) -> Int: value\n",
+    );
+    match &prog.items[0] {
+        Item::Alias(alias) => {
+            assert_eq!(alias.name, "UserId");
+            assert!(alias.generic_params.is_empty());
+            assert!(matches!(
+                &alias.target,
+                TypeExpr::Named(name, args, _) if name == "Int" && args.is_empty()
+            ));
+        }
+        other => panic!("expected alias, got {other:?}"),
+    }
+    match &prog.items[1] {
+        Item::Alias(alias) => {
+            assert_eq!(alias.name, "Batch");
+            assert_eq!(alias.generic_params.len(), 1);
+            assert_eq!(alias.generic_params[0].name, "T");
+            assert_eq!(alias.generic_params[0].bounds, vec!["Copy"]);
+            assert!(matches!(
+                &alias.target,
+                TypeExpr::Named(name, args, _) if name == "List" && args.len() == 1
+            ));
+        }
+        other => panic!("expected generic alias, got {other:?}"),
+    }
+    match &prog.items[2] {
+        Item::Function(function) => {
+            assert!(matches!(
+                &function.params[0].default,
+                Some(Expr::Literal(Literal::Int(0), _))
+            ));
+        }
+        other => panic!("expected function, got {other:?}"),
+    }
+}
+
+#[test]
 fn contract_extensions_parse_explicit_methods_without_fn() {
     let prog = parse_clean(
         r#"
@@ -520,6 +560,19 @@ fn const_decl() {
     if let Item::Const(c) = &prog.items[0] {
         assert_eq!(c.name, "THEME_BG");
     }
+}
+
+#[test]
+fn redesigned_constants_keep_optional_type_annotations() {
+    let prog = parse_clean("const ANSWER: Int <- 42\nconst VERSION: \"1.0\"\n");
+    assert!(matches!(
+        &prog.items[0],
+        Item::Const(c) if c.ty.is_some()
+    ));
+    assert!(matches!(
+        &prog.items[1],
+        Item::Const(c) if c.ty.is_none()
+    ));
 }
 
 // ─── 3. Import declarations ──────────────────────────────────────────────────

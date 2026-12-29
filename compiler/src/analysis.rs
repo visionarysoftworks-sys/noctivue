@@ -347,7 +347,9 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
                 detail: format!(
                     "const {}: {}",
                     c.name,
-                    crate::ast::type_expr_to_string(&c.ty)
+                    c.ty.as_ref()
+                        .map(crate::ast::type_expr_to_string)
+                        .unwrap_or_else(|| "inferred".to_string())
                 ),
             }),
             Item::Static(s) => defs.push(Definition {
@@ -361,6 +363,16 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
                 kind: DefinitionKind::Trait,
                 span: t.span.clone(),
                 detail: format!("trait {}", t.name),
+            }),
+            Item::Alias(alias) => defs.push(Definition {
+                name: alias.name.clone(),
+                kind: DefinitionKind::Struct,
+                span: alias.span.clone(),
+                detail: format!(
+                    "alias {}: {}",
+                    alias.name,
+                    crate::ast::type_expr_to_string(&alias.target)
+                ),
             }),
             Item::BareDecl(d) => defs.push(Definition {
                 name: d.name.clone(),
@@ -579,7 +591,9 @@ pub fn find_item_span(program: &Program, name: &str) -> Option<(DefinitionKind, 
                     format!(
                         "const {}: {}",
                         c.name,
-                        crate::ast::type_expr_to_string(&c.ty)
+                        c.ty.as_ref()
+                            .map(crate::ast::type_expr_to_string)
+                            .unwrap_or_else(|| "inferred".to_string())
                     ),
                 ))
             }
@@ -1107,7 +1121,9 @@ pub fn find_definition_at(
                 format!(
                     "const {}: {}",
                     c.name,
-                    crate::ast::type_expr_to_string(&c.ty)
+                    c.ty.as_ref()
+                        .map(crate::ast::type_expr_to_string)
+                        .unwrap_or_else(|| "inferred".to_string())
                 ),
             ),
             Item::Trait(t) if t.name == ident => (
@@ -2537,7 +2553,9 @@ fn get_hover_for_identifier(
                     signature: format!(
                         "const {}: {}",
                         c.name,
-                        crate::ast::type_expr_to_string(&c.ty)
+                        c.ty.as_ref()
+                            .map(crate::ast::type_expr_to_string)
+                            .unwrap_or_else(|| "inferred".to_string())
                     ),
                     ty: None,
                     declared_in: file_label.to_string(),

@@ -84,6 +84,90 @@ main():
 }
 
 #[test]
+fn type_aliases_expand_and_substitute_generic_arguments() {
+    let source = r#"
+alias UserId: Int
+alias Batch[T]: List[T]
+
+derive identity(value: UserId) -> UserId:
+    value
+
+derive preserve_batch(values: Batch[String]) -> Batch[String]:
+    values
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
+    let identity = module
+        .functions
+        .iter()
+        .find(|function| function.name == "identity")
+        .expect("identity function");
+    assert_eq!(identity.params[0].1, Ty::Int);
+    assert_eq!(identity.return_ty, Ty::Int);
+    let preserve_batch = module
+        .functions
+        .iter()
+        .find(|function| function.name == "preserve_batch")
+        .expect("preserve_batch function");
+    assert_eq!(preserve_batch.params[0].1, Ty::List(Box::new(Ty::String)));
+    assert_eq!(
+        preserve_batch.return_ty,
+        Ty::List(Box::new(Ty::String))
+    );
+}
+
+#[test]
+fn recursive_and_misapplied_type_aliases_are_diagnosed() {
+    for (source, expected) in [
+        (
+            "alias First: Second\nalias Second: First\nderive id(value: First) -> First: value\n",
+            "recursive cycle",
+        ),
+        (
+            "alias Wrapped[T]: T\nderive id(value: Wrapped) -> Int: 1\n",
+            "expects 1 type argument",
+        ),
+    ] {
+        let sink = typecheck_source(source);
+        assert!(
+            sink.diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains(expected)),
+            "expected {expected:?}: {:?}",
+            sink.diagnostics()
+        );
+    }
+}
+
+#[test]
+fn inferred_and_typed_constants_have_their_declared_types() {
+    let source = "const ANSWER: Int <- 42\nconst VERSION: \"1.0\"\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
+    assert_eq!(module.constants.len(), 2);
+    assert_eq!(module.constants[0].ty, Ty::Int);
+    assert_eq!(module.constants[1].ty, Ty::String);
+}
+
+#[test]
 fn typeck_allows_numeric_and_character_casts() {
     let source = r#"
 fn conversions(value: Int) -> Char:

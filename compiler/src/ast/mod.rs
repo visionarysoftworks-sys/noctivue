@@ -83,6 +83,8 @@ pub enum Item {
     Trait(TraitDecl),
     /// Impl block (`impl …`). Always explicit.
     Impl(ImplBlock),
+    /// Type alias declaration (`alias Name: Target`).
+    Alias(TypeAliasDecl),
     /// Derive declaration (`derive Serialize|Deserialize for Type:` —
     /// Phase 5/M4, ADR-018). Always explicit; consumed by the resolver,
     /// which expands it to synthesized functions plus a marker impl.
@@ -244,9 +246,17 @@ pub struct ImplBlock {
 }
 
 #[derive(Debug, Clone)]
+pub struct TypeAliasDecl {
+    pub name: String,
+    pub generic_params: Vec<GenericParam>,
+    pub target: TypeExpr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub struct ConstDecl {
     pub name: String,
-    pub ty: TypeExpr,
+    pub ty: Option<TypeExpr>,
     pub value: Expr,
     pub span: Span,
 }
