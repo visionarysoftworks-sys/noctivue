@@ -337,6 +337,18 @@
       "match": "\\?\\?"
     },
     {
+      "name": "punctuation.separator.noctivue",
+      "match": "<\\-"
+    },
+    {
+      "name": "punctuation.separator.noctivue",
+      "match": "\\|>"
+    },
+    {
+      "name": "punctuation.separator.noctivue",
+      "match": "=>"
+    },
+    {
       "name": "keyword.operator.arrow.noctivue",
       "match": "\\->"
     },
@@ -447,6 +459,10 @@
     {
       "name": "punctuation.separator.noctivue",
       "match": "\\#"
+    },
+    {
+      "name": "punctuation.separator.noctivue",
+      "match": "\\\\"
     },
     {
       "name": "entity.name.function.method.noctivue",

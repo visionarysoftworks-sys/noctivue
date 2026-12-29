@@ -526,7 +526,15 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v.extend(print_block(&b.body, level + 1, cx));
             v
         }
-        Item::Function(f) => print_function_decl(f, level, cx, true, ""),
+        Item::Function(f) => {
+            let text = cx.source.get(f.span.start..).unwrap_or("");
+            let role = text.trim_start().split_whitespace().next();
+            if role == Some("derive") || role == Some("shift") {
+                print_redesign_function_decl(f, level, cx, suffix, role.unwrap())
+            } else {
+                print_function_decl(f, level, cx, true, "")
+            }
+        }
         Item::Task(t) => print_task_decl(t, level, cx),
         // Derive decls print in the exact ADR-018 source form (empty
         // block is load-bearing: the parser rejects a non-empty one).
@@ -535,8 +543,14 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             level,
         )],
         Item::Struct(s) => {
+            let text = cx.source.get(s.span.start..).unwrap_or("");
+            let role = if text.trim_start().starts_with("archetype ") {
+                "archetype"
+            } else {
+                "struct"
+            };
             let mut v = vec![indent_lines(
-                &format!("struct {}{}:", s.name, print_generics(&s.generic_params)),
+                &format!("{role} {}{}:", s.name, print_generics(&s.generic_params)),
                 level,
             )];
             let starts: Vec<usize> = s.fields.iter().map(|f| f.span.start).collect();
@@ -553,8 +567,14 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v
         }
         Item::Enum(e) => {
+            let text = cx.source.get(e.span.start..).unwrap_or("");
+            let role = if text.trim_start().starts_with("state ") {
+                "state"
+            } else {
+                "enum"
+            };
             let mut v = vec![indent_lines(
-                &format!("enum {}{}:", e.name, print_generics(&e.generic_params)),
+                &format!("{role} {}{}:", e.name, print_generics(&e.generic_params)),
                 level,
             )];
             let starts: Vec<usize> = e.variants.iter().map(|x| x.span.start).collect();
@@ -751,6 +771,37 @@ fn print_variant(v: &EnumVariant) -> String {
 ///   while `name:` stays a bare function;
 /// - single-expression bodies keep `fn` (bare `name: expr` would
 ///   reparse as a `Decl` statement).
+fn print_redesign_function_decl(
+    f: &FunctionDecl,
+    level: usize,
+    cx: &mut Cx,
+    suffix: &str,
+    role: &str,
+) -> Vec<String> {
+    let mut head = format!(
+        "{role} {}{}({})",
+        f.name,
+        print_generics(&f.generic_params),
+        print_params(&f.params)
+    );
+    if let Some(t) = &f.return_ty {
+        head.push_str(&format!(" -> {}", print_type(t)));
+    }
+    match &f.body {
+        FunctionBody::Expr(e) => {
+            let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e)), level)];
+            append_suffix(&mut v, suffix);
+            v
+        }
+        FunctionBody::Block(b) => {
+            let mut v = vec![indent_lines(&format!("{head}:"), level)];
+            append_suffix(&mut v, suffix);
+            v.extend(print_block(b, level + 1, cx));
+            v
+        }
+    }
+}
+
 fn print_function_decl(
     f: &FunctionDecl,
     level: usize,
@@ -891,31 +942,71 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
     ) && !has_leading
         && suffix.is_empty();
     match stmt {
-        Stmt::Let(l) => lines.push(format!(
-            "{pad}let {}{} = {}",
-            l.name,
-            l.ty.as_ref()
-                .map(|t| format!(": {}", print_type(t)))
-                .unwrap_or_default(),
-            print_expr(&l.value)
-        )),
-        Stmt::Var(v) => lines.push(format!(
-            "{pad}var {}{} = {}",
-            v.name,
-            v.ty.as_ref()
-                .map(|t| format!(": {}", print_type(t)))
-                .unwrap_or_default(),
-            print_expr(&v.value)
-        )),
+        Stmt::Let(l) => {
+            let text = cx.source.get(l.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
+            let redesigned = text.trim_start().starts_with("let ")
+                && text.contains(':')
+                && !text.contains('=');
+            if redesigned {
+                lines.push(format!(
+                    "{pad}let {}{}",
+                    l.name,
+                    l.ty.as_ref()
+                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&l.value)))
+                        .unwrap_or_else(|| format!(": {}", print_expr(&l.value)))
+                ));
+            } else {
+                lines.push(format!(
+                    "{pad}let {}{} = {}",
+                    l.name,
+                    l.ty.as_ref()
+                        .map(|t| format!(": {}", print_type(t)))
+                        .unwrap_or_default(),
+                    print_expr(&l.value)
+                ));
+            }
+        }
+        Stmt::Var(v) => {
+            let text = cx.source.get(v.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
+            let redesigned = text.trim_start().starts_with("var ")
+                && text.contains(':')
+                && !text.contains('=');
+            if redesigned {
+                lines.push(format!(
+                    "{pad}var {}{}",
+                    v.name,
+                    v.ty.as_ref()
+                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&v.value)))
+                        .unwrap_or_else(|| format!(": {}", print_expr(&v.value)))
+                ));
+            } else {
+                lines.push(format!(
+                    "{pad}var {}{} = {}",
+                    v.name,
+                    v.ty.as_ref()
+                        .map(|t| format!(": {}", print_type(t)))
+                        .unwrap_or_default(),
+                    print_expr(&v.value)
+                ));
+            }
+        }
         // The parser discards `state` annotations (StateStmt has no
         // field for them) — printed without, AST-equal by construction.
         Stmt::State(s) => lines.push(format!("{pad}state {} = {}", s.name, print_expr(&s.value))),
-        Stmt::Assign(a) => lines.push(format!(
-            "{pad}{} {} {}",
-            print_expr(&a.target),
-            assign_op(a.op.clone()),
-            print_expr(&a.value)
-        )),
+        Stmt::Assign(a) => {
+            let text = cx.source.get(a.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
+            let op = if matches!(a.op, AssignOp::Eq) && text.contains(':') {
+                ":"
+            } else {
+                assign_op(a.op.clone())
+            };
+            lines.push(format!(
+                "{pad}{} {} {}",
+                print_expr(&a.target),
+                op,
+                print_expr(&a.value)
+            ));
+        }
         Stmt::Expr(e) => {
             let expr_lines = print_expr_stmt(e, level, cx);
             if expr_lines.len() != 1 {
@@ -967,7 +1058,9 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         }
         Stmt::Match(m) => {
             joinable = false;
-            lines.push(format!("{pad}match {}:", print_expr(&m.scrutinee)));
+            let text = cx.source.get(m.span.start..).unwrap_or("");
+            let kw = if text.trim_start().starts_with("route ") { "route" } else { "match" };
+            lines.push(format!("{pad}{kw} {}:", print_expr(&m.scrutinee)));
             let arm_starts: Vec<usize> = m.arms.iter().map(|a| a.span.start).collect();
             let arm_suffixes = cx.trailing_suffixes(&arm_starts);
             for (arm, suffix) in m.arms.iter().zip(arm_suffixes) {
@@ -1871,6 +1964,15 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redesign_core_forms_round_trip() {
+        let src = "archetype Point:\n    x: Int\n\nderive twice(value: Int) -> Int: value * 2\n\nderive classify(value: Int) -> String:\n    route value:\n        0: \"zero\"\n        otherwise: \"other\"\n";
+        let out = format_v2(src).expect("format redesign forms");
+        assert!(out.contains("archetype Point:"), "{out}");
+        assert!(out.contains("derive twice(value: Int) -> Int:"), "{out}");
+        assert!(out.contains("route value:"), "{out}");
+    }
 
     /// Gates hold on a representative snippet (the CLI suite covers
     /// the corpus + goldens end to end).
