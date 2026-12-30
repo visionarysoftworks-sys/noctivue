@@ -610,6 +610,278 @@ fn order_constants(
     )
 }
 
+fn collect_ui_pulses(
+    functions: &[Function],
+    pulse_spans: &HashMap<String, Span>,
+    model_names: &HashSet<String>,
+    sink: &mut DiagnosticSink,
+) -> Vec<hir::items::UiPulse> {
+    fn visit_expr(
+        expr: &TypedExpr,
+        model_params: &HashSet<String>,
+        pulse_names: &HashSet<String>,
+        fields: &mut HashSet<hir::items::UiPulseDependency>,
+        calls: &mut HashSet<String>,
+    ) {
+        let visit = |expr: &TypedExpr,
+                     fields: &mut HashSet<hir::items::UiPulseDependency>,
+                     calls: &mut HashSet<String>| {
+            visit_expr(expr, model_params, pulse_names, fields, calls)
+        };
+        match &expr.kind {
+            TypedExprKind::Call { callee, args } => {
+                if let TypedExprKind::Ident(name) = &callee.kind {
+                    if pulse_names.contains(name) {
+                        calls.insert(name.clone());
+                    }
+                }
+                visit(callee, fields, calls);
+                for arg in args {
+                    visit(arg, fields, calls);
+                }
+            }
+            TypedExprKind::Member { object, field } => {
+                if let TypedExprKind::Ident(model) = &object.kind {
+                    if model_params.contains(model) {
+                        fields.insert(hir::items::UiPulseDependency {
+                            model: model.clone(),
+                            field: field.clone(),
+                        });
+                    }
+                }
+                visit(object, fields, calls);
+            }
+            TypedExprKind::BinOp { left, right, .. } => {
+                visit(left, fields, calls);
+                visit(right, fields, calls);
+            }
+            TypedExprKind::UnaryOp { operand, .. }
+            | TypedExprKind::Cast(operand)
+            | TypedExprKind::Try(operand)
+            | TypedExprKind::Spread(operand) => visit(operand, fields, calls),
+            TypedExprKind::Some(value) | TypedExprKind::Ok(value) | TypedExprKind::Err(value) => {
+                visit(value, fields, calls)
+            }
+            TypedExprKind::Coalesce { left, right } => {
+                visit(left, fields, calls);
+                visit(right, fields, calls);
+            }
+            TypedExprKind::StringInterp(parts) => {
+                for part in parts {
+                    if let TypedInterpPart::Expr(value) = part {
+                        visit(value, fields, calls);
+                    }
+                }
+            }
+            TypedExprKind::Tuple(items) | TypedExprKind::List(items) => {
+                for item in items {
+                    visit(item, fields, calls);
+                }
+            }
+            TypedExprKind::Index { object, index } => {
+                visit(object, fields, calls);
+                visit(index, fields, calls);
+            }
+            TypedExprKind::Range { start, end, .. } => {
+                visit(start, fields, calls);
+                visit(end, fields, calls);
+            }
+            TypedExprKind::IfExpr {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                visit(condition, fields, calls);
+                visit(then_expr, fields, calls);
+                if let Some(value) = else_expr {
+                    visit(value, fields, calls);
+                }
+            }
+            TypedExprKind::MatchExpr { scrutinee, arms } => {
+                visit(scrutinee, fields, calls);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        visit(guard, fields, calls);
+                    }
+                    visit_stmts(&arm.body, model_params, pulse_names, fields, calls);
+                }
+            }
+            TypedExprKind::EnumConstruct { payloads, .. } => {
+                for payload in payloads {
+                    visit(payload, fields, calls);
+                }
+            }
+            TypedExprKind::StructLit { fields: values, .. } => {
+                for (_, value) in values {
+                    visit(value, fields, calls);
+                }
+            }
+            TypedExprKind::Closure { body, .. } => visit(body, fields, calls),
+            TypedExprKind::IntLit(_)
+            | TypedExprKind::FloatLit(_)
+            | TypedExprKind::BoolLit(_)
+            | TypedExprKind::CharLit(_)
+            | TypedExprKind::StringLit(_)
+            | TypedExprKind::None
+            | TypedExprKind::Null
+            | TypedExprKind::Ident(_)
+            | TypedExprKind::LayoutOf { .. }
+            | TypedExprKind::EnumVariant { .. }
+            | TypedExprKind::UiToken { .. } => {}
+        }
+    }
+
+    fn visit_stmts(
+        stmts: &[TypedStmt],
+        model_params: &HashSet<String>,
+        pulse_names: &HashSet<String>,
+        fields: &mut HashSet<hir::items::UiPulseDependency>,
+        calls: &mut HashSet<String>,
+    ) {
+        for stmt in stmts {
+            match &stmt.kind {
+                TypedStmtKind::Let { value, .. }
+                | TypedStmtKind::Var { value, .. }
+                | TypedStmtKind::Decl { value, .. }
+                | TypedStmtKind::Expr(value)
+                | TypedStmtKind::Defer(value) => {
+                    visit_expr(value, model_params, pulse_names, fields, calls)
+                }
+                TypedStmtKind::Return(value) | TypedStmtKind::Break(value) => {
+                    if let Some(value) = value {
+                        visit_expr(value, model_params, pulse_names, fields, calls);
+                    }
+                }
+                TypedStmtKind::Assign { target, value, .. } => {
+                    visit_expr(target, model_params, pulse_names, fields, calls);
+                    visit_expr(value, model_params, pulse_names, fields, calls);
+                }
+                TypedStmtKind::If {
+                    condition,
+                    then_body,
+                    else_body,
+                } => {
+                    visit_expr(condition, model_params, pulse_names, fields, calls);
+                    visit_stmts(then_body, model_params, pulse_names, fields, calls);
+                    if let Some(body) = else_body {
+                        visit_stmts(body, model_params, pulse_names, fields, calls);
+                    }
+                }
+                TypedStmtKind::While { condition, body } => {
+                    visit_expr(condition, model_params, pulse_names, fields, calls);
+                    visit_stmts(body, model_params, pulse_names, fields, calls);
+                }
+                TypedStmtKind::Loop { body } | TypedStmtKind::Unsafe(body) => {
+                    visit_stmts(body, model_params, pulse_names, fields, calls);
+                }
+                TypedStmtKind::For { iterable, body, .. } => {
+                    visit_expr(iterable, model_params, pulse_names, fields, calls);
+                    visit_stmts(body, model_params, pulse_names, fields, calls);
+                }
+                TypedStmtKind::Match { scrutinee, arms } => {
+                    visit_expr(scrutinee, model_params, pulse_names, fields, calls);
+                    for arm in arms {
+                        if let Some(guard) = &arm.guard {
+                            visit_expr(guard, model_params, pulse_names, fields, calls);
+                        }
+                        visit_stmts(&arm.body, model_params, pulse_names, fields, calls);
+                    }
+                }
+                TypedStmtKind::Continue => {}
+            }
+        }
+    }
+
+    let pulse_names = pulse_spans.keys().cloned().collect::<HashSet<_>>();
+    let mut direct_fields = HashMap::new();
+    let mut calls = HashMap::new();
+    for function in functions {
+        if !pulse_names.contains(&function.name) {
+            continue;
+        }
+        let model_params = function
+            .params
+            .iter()
+            .filter_map(|(name, ty)| match ty {
+                Ty::Named(model, _) if model_names.contains(model) => Some(name.clone()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
+        let mut fields = HashSet::new();
+        let mut callees = HashSet::new();
+        visit_stmts(
+            &function.body,
+            &model_params,
+            &pulse_names,
+            &mut fields,
+            &mut callees,
+        );
+        direct_fields.insert(function.name.clone(), fields);
+        calls.insert(function.name.clone(), callees);
+    }
+
+    fn resolve(
+        name: &str,
+        direct_fields: &HashMap<String, HashSet<hir::items::UiPulseDependency>>,
+        calls: &HashMap<String, HashSet<String>>,
+        state: &mut HashMap<String, u8>,
+        cache: &mut HashMap<String, HashSet<hir::items::UiPulseDependency>>,
+        cycle: &mut Option<String>,
+    ) -> HashSet<hir::items::UiPulseDependency> {
+        match state.get(name).copied().unwrap_or(0) {
+            2 => return cache.get(name).cloned().unwrap_or_default(),
+            1 => {
+                cycle.get_or_insert_with(|| name.to_string());
+                return HashSet::new();
+            }
+            _ => {}
+        }
+        state.insert(name.to_string(), 1);
+        let mut dependencies = direct_fields.get(name).cloned().unwrap_or_default();
+        for callee in calls.get(name).into_iter().flatten() {
+            dependencies.extend(resolve(callee, direct_fields, calls, state, cache, cycle));
+        }
+        state.insert(name.to_string(), 2);
+        cache.insert(name.to_string(), dependencies.clone());
+        dependencies
+    }
+
+    let mut state = HashMap::new();
+    let mut cache = HashMap::new();
+    let mut output = Vec::new();
+    let mut names = pulse_names.into_iter().collect::<Vec<_>>();
+    names.sort();
+    for name in names {
+        let mut cycle = None;
+        let dependencies = resolve(
+            &name,
+            &direct_fields,
+            &calls,
+            &mut state,
+            &mut cache,
+            &mut cycle,
+        );
+        if let Some(cycle_name) = cycle {
+            if let Some(span) = pulse_spans.get(&cycle_name) {
+                sink.emit(
+                    Diagnostic::error(format!("UI pulse dependency cycle includes `{cycle_name}`"))
+                        .with_span(span.clone(), "pulse cycle")
+                        .with_code("E0200"),
+                );
+            }
+        }
+        let mut dependencies = dependencies.into_iter().collect::<Vec<_>>();
+        dependencies
+            .sort_by(|left, right| (&left.model, &left.field).cmp(&(&right.model, &right.field)));
+        output.push(hir::items::UiPulse {
+            name: name.clone(),
+            dependencies,
+            span: pulse_spans[&name].clone(),
+        });
+    }
+    output
+}
+
 #[derive(Clone)]
 struct TraitMethodImpl {
     trait_name: String,
@@ -2201,6 +2473,15 @@ impl<'s> TypeChecker<'s> {
             self.current_self_ty = old_self_ty;
         }
 
+        let ui_pulse_spans = program
+            .items
+            .iter()
+            .filter_map(|item| match unwrap_export_ref(item) {
+                Item::UiPulse(pulse) => Some((pulse.name.clone(), pulse.span.clone())),
+                _ => None,
+            })
+            .collect::<HashMap<_, _>>();
+
         // Pass 3: type-check each function body.
         let mut functions: Vec<Function> = Vec::new();
         for item in program.items {
@@ -2268,6 +2549,13 @@ impl<'s> TypeChecker<'s> {
             self.current_self_ty = old_self_ty;
         }
 
+        let ui_pulses = collect_ui_pulses(
+            &functions,
+            &ui_pulse_spans,
+            &self.ui_model_names,
+            self.sink,
+        );
+
         Module {
             structs,
             enums,
@@ -2276,6 +2564,7 @@ impl<'s> TypeChecker<'s> {
             statics,
             functions,
             ui_models,
+            ui_pulses,
             ui_surfaces,
             ui_binds,
             native_link_libraries,

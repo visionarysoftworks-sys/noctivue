@@ -137,6 +137,61 @@ pulse doubled(counter: Counter) -> Int:
         .find(|function| function.name == "doubled")
         .expect("pulse should be lowered as a typed pure function");
     assert_eq!(pulse.return_ty, Ty::Int);
+    assert_eq!(
+        module.ui_pulses[0].dependencies,
+        vec![hir::items::UiPulseDependency {
+            model: "counter".into(),
+            field: "value".into(),
+        }]
+    );
+}
+
+#[test]
+fn ui_pulse_dependencies_include_called_pulses_and_reject_cycles() {
+    let source = r#"import @ui
+model Counter:
+    value: Int <- 1
+pulse doubled(counter: Counter) -> Int:
+    counter.value * 2
+pulse displayed(counter: Counter) -> Int:
+    doubled(counter) + 1
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+    let displayed = module
+        .ui_pulses
+        .iter()
+        .find(|pulse| pulse.name == "displayed")
+        .expect("called pulse metadata");
+    assert_eq!(
+        displayed.dependencies,
+        vec![hir::items::UiPulseDependency {
+            model: "counter".into(),
+            field: "value".into(),
+        }]
+    );
+
+    let cyclic = typecheck_source(
+        r#"import @ui
+model Counter:
+    value: Int <- 1
+pulse first(counter: Counter) -> Int:
+    second(counter)
+pulse second(counter: Counter) -> Int:
+    first(counter)
+"#,
+    );
+    assert!(
+        cyclic
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| { diagnostic.message.contains("UI pulse dependency cycle") }),
+        "expected pulse cycle diagnostic: {:?}",
+        cyclic.diagnostics()
+    );
 }
 
 #[test]
@@ -308,18 +363,14 @@ surface View:
         "unexpected projection property diagnostic: {:?}",
         sink.diagnostics()
     );
-    let hir::items::UiNode::Component { properties, .. } = &module.ui_surfaces[0].body[0]
-    else {
+    let hir::items::UiNode::Component { properties, .. } = &module.ui_surfaces[0].body[0] else {
         panic!("expected button component");
     };
     let projection = properties
         .iter()
         .find(|property| property.name == "projection")
         .expect("projection property should be preserved in HIR");
-    assert_eq!(
-        projection.ty,
-        Ty::Named("Projection".into(), Vec::new())
-    );
+    assert_eq!(projection.ty, Ty::Named("Projection".into(), Vec::new()));
     assert!(matches!(
         &projection.value.kind,
         hir::items::TypedExprKind::UiToken {

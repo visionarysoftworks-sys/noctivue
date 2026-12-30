@@ -20,6 +20,7 @@ pub struct Module {
     pub statics: Vec<Static>,
     pub functions: Vec<Function>,
     pub ui_models: Vec<UiModel>,
+    pub ui_pulses: Vec<UiPulse>,
     pub ui_surfaces: Vec<UiSurface>,
     pub ui_binds: Vec<UiBind>,
     /// Native libraries requested by `#[link(name = "...")]` attributes.
@@ -36,6 +37,7 @@ impl Module {
             statics: Vec::new(),
             functions: Vec::new(),
             ui_models: Vec::new(),
+            ui_pulses: Vec::new(),
             ui_surfaces: Vec::new(),
             ui_binds: Vec::new(),
             native_link_libraries: Vec::new(),
@@ -117,6 +119,19 @@ pub struct UiModelField {
     pub ty: Ty,
     pub initial_value: TypedExpr,
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiPulse {
+    pub name: String,
+    pub dependencies: Vec<UiPulseDependency>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UiPulseDependency {
+    pub model: String,
+    pub field: String,
 }
 
 #[derive(Debug, Clone)]
