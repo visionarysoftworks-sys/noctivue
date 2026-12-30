@@ -29,6 +29,9 @@ Required sequence:
 The new syntax work is a prerequisite to the requested source migration; it
 does not replace the separate systems-language/runtime requirements in
 `trial/findings1.md` and `trial/RUNTIME_NATIVE_IN_NOCTIVUE.md`.
+The UI DSL v1 contract in `trial/noctivue_ui_dsl_spec.md` is approved. Complete
+its compiler/provider, formatter/LSP, editor, website, and runnable-example
+gates before rewriting or migrating GUI libraries around it.
 
 ## Specification work before implementation
 
@@ -61,7 +64,8 @@ Update the website reference only after that approval.
   for module-internal declarations. Remove per-item `export`.
 * **Whole-language coverage:** formalize modules, generics/contracts, closures,
   async/concurrency, memory/ownership/FFI, density, formatting, diagnostics,
-  and the boundary between core syntax and UI DSL forms.
+  and the boundary between core syntax and the approved UI DSL forms in
+  `trial/noctivue_ui_dsl_spec.md`.
 * **Compatibility:** use a converter/report, migrate all `.nv` sources only
   after the redesigned core and supporting tools are ready, then remove the
   old grammar. No legacy parser mode is planned.
@@ -188,6 +192,6 @@ From `website`: `npm run typecheck`, `npm run check-examples docs`, and
 * Rewriting all `.nv` files before compiler, editor, and website readiness.
 * Changing native runtime ABI or renderer behavior as a side effect of syntax
   sugar.
-* Treating UI `surface` syntax as settled merely because it appears in
-  LanePulse.
+* Rewriting or migrating GUI libraries before the approved DSL and toolchain
+  gates pass.
 * Importing option 11's unrestricted relational/backtracking execution model.

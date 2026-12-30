@@ -1,6 +1,6 @@
-# Noctivue UI DSL Design Draft
+# Noctivue UI DSL v1 Specification
 
-Status: approved UI DSL direction, 2026-12-30; implementation baseline.
+Status: approved UI DSL v1 contract, 2026-12-30; implementation baseline.
 This document extends, but does not replace, `trial/noctivue_language_spec.md`.
 The existing language spec remains authoritative for core syntax and the UI
 model transaction contract. The example is illustrative, not compiler-valid
@@ -33,6 +33,12 @@ arbitrary source text or access the filesystem or network.
 - Use call-style components with colon-nested children.
 - Use nested provider event blocks (`on event ...:`) with explicit capture
   lists for UI handlers.
+- Use keyed row builders in `lazy_column`:
+  `for item in items key item.id:`. Keys are unique `Int` or `String` values.
+- Use provider capture syntax `copy expression as local` for copied handler
+  values; this is not a globally reserved core keyword.
+- Make the complete initial component table in section 3 normative for v1.
+  Text inputs do not include the proposed `secret` or `error` properties.
 - Use a Noctivue-branded theme by default; native variants may be requested.
 - Cover nested layout, controls, interactions, styling, accessibility,
   lifecycle, and explicit native/custom/web projection.
@@ -47,10 +53,10 @@ leaf calls accept typed properties. The compiler checks the expanded tree,
 and diagnostics refer to the written component call and include its provider
 expansion trace.
 
-The four declaration roles, initial component forms, and common event names in
-the provider catalog are approved. Property names, signatures, and this
-illustrative body remain proposals; this pseudocode is not compiler-valid
-evidence.
+The four declaration roles, the complete initial component/property/event
+table in section 3, the keyed row-builder and copy-capture forms, and the
+single-window bind contract are approved. Pseudocode remains non-executable
+until compiler and runtime support passes the implementation gates.
 
 ```nv
 model Counter:
@@ -68,8 +74,11 @@ surface CounterView(counter: Counter):
                 counter.value: counter.value + 1
 
 bind CounterView(Counter):
-    window("Counter")
+    window(title: "Counter")
 ```
+
+A v1 `bind` owns exactly one model instance and contains exactly one
+`window(title: String, width: Float?, height: Float?)`.
 
 The public surface should avoid requiring application authors to assemble
 flat widget arrays, numeric control IDs, parent IDs, or pixel rectangles for
@@ -82,53 +91,90 @@ another `surface`; it composes in the same way as a package component. The
 formatter may offer minimal, compact, and expanded renderings without changing
 the component tree or meaning.
 
-## 3. Proposed provider vocabulary
+## 3. Provider vocabulary
 
-These are component/API families, not globally reserved words. The initial
-form and event names below are approved; signatures and typed properties still
+These are component/API families, not globally reserved words. The forms,
+signatures, and typed properties in the normative table are approved and
 require implementation and validation. The existing
 `stdlib/gui` and `libs/gui` already contain many corresponding runtime and
 library concepts. The provider should adapt those stable concepts where they
 fit rather than reimplementing controls, themes, semantics, or platform
 behavior as syntax-only logic.
 
-| Family | Candidate forms and responsibilities |
+| Family | Approved forms and responsibilities |
 |---|---|
 | Layout and composition | `column`, `row`, `grid`, `stack`, `scroll`, `lazy_column`, `card`, `spacer`; explicit `positioned` and `canvas` escape hatches |
 | Content | `text`, `heading`, `paragraph`, `icon`, `image`, `divider`, `progress` |
 | Common controls | `button`, `text_field`, `text_area`, `check_box`, `radio_button`, `switch`, `slider`, `select`, `dialog` |
 | Advanced library components | menus, tables, trees, charts, date/time/file/color pickers, and other reusable package surfaces |
 | Interaction | nested `on` blocks for `tap`, `change`, `submit`, `focus_change`, and `pointer_move`; accessibility actions remain component-typed |
-| Identity and lifecycle | stable string `key` properties for retained identity; mount/dispose ownership follows the bound surface |
+| Identity and lifecycle | keyed `lazy_column` rows use stable `Int` or `String` keys; mount/dispose ownership follows the bound surface |
 | Appearance | a root theme selection, typed spacing/color/typography/shape tokens, component variants, and local typed overrides |
 | Accessibility | semantic roles, labels, values, actions, grouping, and focus behavior on the same component tree |
 | Platform projection | a typed request for native-control or custom-scene rendering where applicable; semantic web components project to DOM |
 
-The proposed first complete component set is the layout, content, and common
-control rows above. Advanced controls can remain reusable library `surface`s
-until their semantics and backend behavior are ready; they need not become
-special syntax.
+The first complete v1 component set is the layout, content, and common control
+rows above. Advanced controls can remain reusable library `surface`s until
+their semantics and backend behavior are ready; they need not become special
+syntax.
+
+### Normative v1 component contracts
+
+Lengths are logical-pixel `Float` values. A `?` marks an optional property.
+Components accept no properties beyond those listed; unknown, duplicate, or
+wrongly typed properties are diagnostics. `Choice` has `id: String` and
+`label: String`, with unique IDs.
+
+| Form | Properties | Children | Events |
+|---|---|---|---|
+| `column`, `row` | `gap: Space?`, `padding: Space?` | many | |
+| `grid` | `columns: Int`, `gap: Space?` | many | |
+| `stack` | none | many | |
+| `scroll` | none | one | |
+| `lazy_column` | `gap: Space?`; keyed `for` builder | one per item | |
+| `card` | `padding: Space?` | many | |
+| `spacer` | `size: Float?` | none | |
+| `positioned` | `x: Float`, `y: Float`; only inside `stack` | one | |
+| `canvas` | `width: Float`, `height: Float`, `label: String` | none | `tap`, `pointer_move` |
+| `text` | `value: String`, `tone: Tone?` | none | |
+| `heading` | `value: String`, `level: Int?` | none | |
+| `paragraph` | `value: String` | none | |
+| `icon` | `name: IconName`, `label: String?` | none | |
+| `image` | `source: AssetRef`, `alt: String`, `width: Float?`, `height: Float?` | none | |
+| `divider` | none | none | |
+| `progress` | `value: Float?`, `label: String?` | none | |
+| `button` | `label: String`, `enabled: Bool?` | none | `tap`, `focus_change` |
+| `text_field` | `value: String`, `label: String`, `enabled: Bool?`, `placeholder: String?` | none | `change`, `submit`, `focus_change` |
+| `text_area` | `value: String`, `label: String`, `enabled: Bool?`, `rows: Int?`, `placeholder: String?` | none | `change`, `focus_change` |
+| `check_box`, `switch` | `checked: Bool`, `label: String`, `enabled: Bool?` | none | `change`, `focus_change` |
+| `radio_button` | `selected: Bool`, `label: String`, `enabled: Bool?` | none | `change` (only `true`), `focus_change` |
+| `slider` | `value: Float`, `min: Float`, `max: Float`, `label: String`, `step: Float?`, `enabled: Bool?` | none | `change`, `focus_change` |
+| `select` | `value: String`, `options: List[Choice]`, `label: String`, `enabled: Bool?` | none | `change`, `focus_change` |
+| `dialog` | `open: Bool`, `title: String` | many | `change` (only `false`) |
+
+`lazy_column` accepts only a row builder of the form
+`for item in items key key_expression:`. The expression must produce a stable
+`Int` or `String` key, unique within that list. A key preserves row identity,
+focus, and scroll position across reorder; rows have no local state.
 
 ### Properties and layout values
 
-- Properties are named and statically typed. Common properties include
-  `key`, `width`, `height`, `min_width`, `max_width`, `padding`, `gap`,
-  `alignment`, `enabled`, `visible`, and accessibility metadata where the
-  component cannot infer it.
-- Layout uses logical constraints and intrinsic sizing, not integer pixel
-  rectangles. Candidate size values are `Fill`, `Fit`, fixed logical sizes,
-  and bounded min/max constraints. Spacing and typography use named tokens.
-- Component-specific values use closed typed variants, for example
-  `ButtonStyle.Primary`, rather than magic strings.
+- Properties are named and statically typed, and each component accepts only
+  the properties in the normative v1 table. A `key` is supplied by the
+  `lazy_column` row builder, not as a general component property.
+- Layout uses logical-pixel `Float` sizes and intrinsic sizing, not integer
+  pixel rectangles. Spacing and typography use named tokens.
+- Component-specific values use the closed types in the normative table,
+  rather than magic strings.
 - A component accepts only properties in its typed contract. Unknown,
   duplicate, or incompatible properties are source diagnostics.
-- Layout containers expose only the properties they use: `column` and `row`
-  accept `gap`, `padding`, and alignment; `grid` accepts track definitions
-  and `gap`; `stack` accepts alignment; `scroll` accepts its axis and content.
+- Layout containers expose only the properties in the normative table:
+  `column` and `row` accept `gap` and `padding`; `grid` accepts `columns` and
+  `gap`; `stack` and `scroll` have no properties in v1.
 - Common controls require labels for interactive semantics. Text inputs accept
-  a typed value, placeholder, enabled state, and change/submit events;
+  a typed value, placeholder, enabled state, and the events in the normative
+  table. The proposed `secret` and `error` properties are deferred from v1;
   toggles expose a Boolean value; sliders expose typed bounds and value.
-  Exact field names remain part of the catalog review.
 
 ### Repeated children and identity
 
@@ -139,9 +185,10 @@ the intended retained state. Sibling keys must be unique; a duplicate
 discovered while constructing a dynamic tree fails that construction before
 commit and identifies the key source.
 
-The existing core `for item in items:` form may produce a sequence of child
-nodes inside a `surface`; each repeated child must supply its stable string
-`key`. Static children do not need to repeat a positional key.
+The provider-specific `for item in items key key_expression:` form is valid
+inside `lazy_column` and creates one child per item. The key expression must
+produce a stable `Int` or `String`, unique within that list. Static children
+do not need keys.
 
 ## 4. Events and model transactions
 
@@ -158,6 +205,11 @@ button(label: "Add"):
 An event block's parameter list is typed by the component's event contract;
 for example, a text-change block receives a typed change value. The provider
 lowers the block to a scoped callback and enforces the declared captures.
+Capture lists accept `&mut model` and copied expressions written
+`copy expression as local`; the expression must have a `Copy` type. The local
+name is available only in the handler. A copied value is captured when the
+handler is constructed, and a rebuilt keyed row replaces its handler capture
+with the current row value.
 The supported common event names are `tap`, `change`, `submit`,
 `focus_change`, and `pointer_move`; each component exposes only the events
 that make sense for its role. A component may have at most one handler per
@@ -171,16 +223,20 @@ staged and become visible only after a successful handler; an error discards
 the staged writes and reports the failure to the host. External effects
 already performed are not rolled back.
 
-Candidate events and payloads:
+Event payloads:
 
 | Event | Payload |
 |---|---|
-| tap | `TapEvent` |
-| change | Component-specific typed change, such as `TextChange` or `ToggleChange` |
-| submit | `SubmitEvent` |
-| focus change | `FocusChange` |
-| pointer move | `PointerMove` |
+| tap | `TapEvent {}` |
+| change | `ChangeEvent[T] { value: T }` |
+| submit | `SubmitEvent { value: String }` |
+| focus change | `FocusEvent { focused: Bool }` |
+| pointer move | `PointerEvent { x: Float, y: Float }` |
 | accessibility action | The action declared by the component's semantic contract |
+
+Controls are controlled by their model values. A `change` event requests a
+new value; if its handler does not commit that value, or returns `Err`, the
+control is restored from the committed model state.
 
 Recommended v1 behavior is synchronous handlers returning either `Unit` or
 `Result[Unit, UiError]`. `Err` rolls back staged model writes; asynchronous
@@ -219,8 +275,8 @@ The default is `Theme.Noctivue`, a branded theme that follows system light/dark
 preference. A root `bind` may select another registered theme, including
 `Theme.Native` for platform-native control styling. The proposed typed token
 families are `Space`, `Color`, `Typography`, `Shape`, and `Elevation`;
-component variants such as `ButtonStyle.Primary` refer to these tokens. Local
-overrides are typed and do not replace the inherited theme context.
+local overrides are typed and do not replace the inherited theme context.
+Component variants are not properties in the v1 component table.
 
 The token names, numeric scales, palette, contrast rules, dark/high-contrast
 behavior, and the exact way a `bind` selects a theme remain to be specified.
@@ -262,9 +318,8 @@ friction this DSL is meant to remove: it creates a flat widget array, computes
 rectangles and responsive columns manually, rebuilds widgets to change
 properties, repositions the whole array for scrolling, and centralizes events
 in a large handler. The sketch below keeps its recognizable sections but
-expresses them as a nested tree. It is design pseudocode, not compiler-valid
-or pixel-parity evidence; names such as `card`, `lazy_column`, and the event
-forms are proposed provider components.
+expresses them as a nested tree. It is contract pseudocode, not compiler-valid
+or pixel-parity evidence.
 
 ```nv
 archetype Metric:
@@ -278,17 +333,10 @@ archetype DemoRow:
 
 model Testbench:
     query: ""
+    selected_row: ""
     motion_enabled: true
-    pointer_x: 0
-    pointer_y: 0
-    metrics: [
-        Metric(id: "renderer", title: "RENDERER", value: "Skia GPU"),
-        Metric(id: "density", title: "DENSITY", value: "1.0x / dp"),
-        Metric(id: "font-scale", title: "FONT SCALE", value: "100%"),
-        Metric(id: "layout", title: "LAYOUT", value: "Adaptive grid"),
-        Metric(id: "a11y", title: "ACCESSIBILITY", value: "Semantic tree"),
-        Metric(id: "scroll", title: "SCROLL ITEMS", value: "Virtualized list")
-    ]
+    pointer_x: 0.0
+    pointer_y: 0.0
     rows: [
         DemoRow(id: "row-1", label: "Virtual row 1"),
         DemoRow(id: "row-2", label: "Virtual row 2"),
@@ -296,9 +344,9 @@ model Testbench:
     ]
 
 surface MetricCard(metric: Metric):
-    card(key: metric.id):
-        text(value: metric.title, style: Typography.Label)
-        text(value: metric.value, style: Typography.Body)
+    card():
+        text(value: metric.title)
+        text(value: metric.value)
 
 surface ReferenceTestbench(state: Testbench):
     column(gap: Space.Large, padding: Space.Page):
@@ -307,23 +355,26 @@ surface ReferenceTestbench(state: Testbench):
                 heading(value: "UI Engine Testbench")
                 text(value: "Native • Noctivue theme • responsive layout")
             spacer()
-            button(label: "Settings", style: ButtonStyle.Outlined)
+            button(label: "Settings")
 
-        grid(min_cell_width: 168, max_columns: 6, gap: Space.Medium):
-            for metric in state.metrics:
-                MetricCard(key: metric.id, metric: metric)
+        grid(columns: 6, gap: Space.Medium):
+            MetricCard(metric: Metric(id: "renderer", title: "RENDERER", value: "Skia GPU"))
+            MetricCard(metric: Metric(id: "density", title: "DENSITY", value: "1.0x / dp"))
+            MetricCard(metric: Metric(id: "font-scale", title: "FONT SCALE", value: "100%"))
+            MetricCard(metric: Metric(id: "layout", title: "LAYOUT", value: "Adaptive grid"))
+            MetricCard(metric: Metric(id: "a11y", title: "ACCESSIBILITY", value: "Semantic tree"))
+            MetricCard(metric: Metric(id: "scroll", title: "SCROLL ITEMS", value: "Virtualized list"))
 
-        card(title: "Common controls"):
+        card(padding: Space.Medium):
             row(gap: Space.Medium):
-                button(label: "Filled", style: ButtonStyle.Filled)
-                button(label: "Tonal", style: ButtonStyle.Tonal)
-                button(label: "Outlined", style: ButtonStyle.Outlined)
-            check_box(label: "Tri-state sample", value: false)
-            switch(label: "Motion enabled", value: state.motion_enabled):
+                button(label: "Filled")
+                button(label: "Tonal")
+                button(label: "Outlined")
+            check_box(label: "Two-state checkbox", checked: false)
+            switch(label: "Motion enabled", checked: state.motion_enabled):
                 on change [&mut state](change):
                     state.motion_enabled: change.value
             text_field(
-                key: "validated-input",
                 label: "Validated input",
                 placeholder: "name@example.com",
                 value: state.query
@@ -331,16 +382,21 @@ surface ReferenceTestbench(state: Testbench):
                 on change [&mut state](change):
                     state.query: change.value
 
-        card(title: "Virtualized scroll"):
-            lazy_column(axis: Vertical, item_extent: 34, overscan: 1):
-                for row in state.rows:
-                    list_item(key: row.id, text: row.label)
+        card(padding: Space.Medium):
+            lazy_column(gap: Space.Small):
+                for demo_row in state.rows key demo_row.id:
+                    row(gap: Space.Small):
+                        text(value: demo_row.label)
+                        button(label: "Select"):
+                            on tap [&mut state, copy demo_row.id as row_id](_event):
+                                state.selected_row: row_id
+            text(value: "Selected: {state.selected_row}")
 
-        card(title: "Touch and event telemetry"):
+        card(padding: Space.Medium):
             canvas(
-                key: "pointer-pad",
-                height: 72,
-                accessible_name: "Pointer coordinate pad"
+                width: 240.0,
+                height: 72.0,
+                label: "Pointer coordinate pad"
             ):
                 on pointer_move [&mut state](point):
                     state.pointer_x: point.x
@@ -354,7 +410,7 @@ bind ReferenceTestbench(Testbench):
 The sketch uses three representative list rows; the full screen can feed the
 same keyed `lazy_column` from its complete 20-row data source.
 
-In this sketch, the responsive grid owns column calculation; the list owns
+In this sketch, the grid owns column layout; the list owns
 virtualization and stable identity; labels provide standard control semantics;
 the root theme supplies typography and component styling; and event blocks
 update only the captured model. The real runtime still owns rendering,
@@ -401,7 +457,8 @@ declarative syntax into repeated whole-tree reconstruction.
 The following details are implementation gates, not permission to silently
 change the approved semantics:
 
-1. Verify the proposed first complete component set and its property contracts.
+1. Implement and validate the approved first component set and its property
+   contracts; `secret` and `error` text-input properties remain deferred.
 2. Verify callback error/async semantics and mutable captures can be
    implemented safely as transaction-local model writes.
 3. Validate the initial themes, token types, scales, variants, and
