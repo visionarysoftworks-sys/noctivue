@@ -4316,9 +4316,133 @@ impl<'s> TypeChecker<'s> {
         }
     }
 
+    fn infer_archetype_constructor_call(
+        &mut self,
+        call: &ast::CallExpr,
+        env: &mut LocalEnv,
+    ) -> Option<TypedExpr> {
+        let Expr::Ident(name, _) = call.callee.as_ref() else {
+            return None;
+        };
+        let (resolved_name, fields) = match self.type_defs.get(name.as_str()) {
+            Some(TypeDef::Struct(fields)) => (name.clone(), fields.clone()),
+            _ => return None,
+        };
+        let mut values: Vec<(String, Option<TypedExpr>)> =
+            fields.iter().map(|(field, _)| (field.clone(), None)).collect();
+        let has_labels = call.args.iter().any(|arg| arg.label.is_some());
+
+        if has_labels {
+            for arg in &call.args {
+                let Some(label) = arg.label.as_deref() else {
+                    self.sink.emit(
+                        Diagnostic::error(
+                            "archetype constructor arguments cannot mix named and positional fields",
+                        )
+                        .with_span(arg.span.clone(), "use all named fields")
+                        .with_code("E0200"),
+                    );
+                    continue;
+                };
+                let Some((_, slot)) = values
+                    .iter_mut()
+                    .find(|(field, _)| field == label)
+                else {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "archetype `{name}` has no field named `{label}`"
+                        ))
+                        .with_span(arg.span.clone(), "unknown field")
+                        .with_code("E0200"),
+                    );
+                    continue;
+                };
+                if slot.is_some() {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "field `{label}` is supplied more than once"
+                        ))
+                        .with_span(arg.span.clone(), "duplicate field")
+                        .with_code("E0200"),
+                    );
+                    continue;
+                }
+                let mut value = self.infer_expr(&arg.value, env);
+                if let Some((_, expected)) = fields.iter().find(|(field, _)| field == label) {
+                    coerce_numeric_literal(&mut value, expected);
+                }
+                *slot = Some(value);
+            }
+        } else {
+            if call.args.len() != fields.len() {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "expected {} archetype field value(s), found {}",
+                        fields.len(),
+                        call.args.len()
+                    ))
+                    .with_span(call.span.clone(), "wrong field count")
+                    .with_code("E0200"),
+                );
+            }
+            for (index, arg) in call.args.iter().enumerate() {
+                let Some((field, slot)) = values.get_mut(index) else {
+                    break;
+                };
+                let mut value = self.infer_expr(&arg.value, env);
+                if let Some((_, expected)) = fields.iter().find(|(name, _)| name == field) {
+                    coerce_numeric_literal(&mut value, expected);
+                }
+                *slot = Some(value);
+            }
+        }
+
+        let mut missing = false;
+        let typed_fields = values
+            .into_iter()
+            .filter_map(|(field, value)| {
+                if let Some(value) = value {
+                    Some((field, value))
+                } else {
+                    missing = true;
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "archetype constructor `{name}` is missing field `{field}`"
+                        ))
+                        .with_span(call.span.clone(), "missing field")
+                        .with_code("E0200"),
+                    );
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+
+        if missing {
+            return Some(TypedExpr {
+                ty: Ty::Error,
+                kind: TypedExprKind::StructLit {
+                    name: resolved_name,
+                    fields: typed_fields,
+                },
+                span: call.span.clone(),
+            });
+        }
+        Some(TypedExpr {
+            ty: Ty::Named(resolved_name.clone(), vec![]),
+            kind: TypedExprKind::StructLit {
+                name: resolved_name,
+                fields: typed_fields,
+            },
+            span: call.span.clone(),
+        })
+    }
+
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
         self.check_call_effect(call);
         if let Some(constructor) = self.infer_enum_constructor_call(call, env) {
+            return constructor;
+        }
+        if let Some(constructor) = self.infer_archetype_constructor_call(call, env) {
             return constructor;
         }
         if let Expr::Member(member) = call.callee.as_ref() {

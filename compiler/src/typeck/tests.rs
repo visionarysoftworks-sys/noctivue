@@ -289,6 +289,40 @@ derive describe(point: Point) -> String:
 }
 
 #[test]
+fn redesign_archetype_named_constructor_calls() {
+    let source = r#"
+archetype Item:
+    name: String
+    price: Int
+
+derive total(item: Item) -> Int:
+    item.price
+
+shift main():
+    let tea: Item(name: "tea", price: 3)
+    println("{total(tea)}")
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "named archetype constructor should type-check: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|function| function.name == "main"),
+        "the redesigned entry point should be retained"
+    );
+}
+
+#[test]
 fn contract_method_effects_are_inferred_from_implementations() {
     let source = r#"
 contract Value:
