@@ -1036,6 +1036,12 @@ mod tests {
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["Large"]);
 
+        let source = "import @ui\nfn render() -> Projection:\n    Projection.Cu";
+        let analysis = compiler::analysis::analyze_file("ui.nv", source);
+        let items = ui_token_completions(&analysis, source.len()).expect("projection completion");
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["Custom"]);
+
         let source = "fn spacing() -> Space:\n    Space.La";
         let analysis = compiler::analysis::analyze_file("ui.nv", source);
         assert!(ui_token_completions(&analysis, source.len()).is_none());

@@ -110,6 +110,7 @@ enum UiPropertyType {
     String,
     Space,
     Tone,
+    Projection,
     IconName,
     AssetRef,
     Choices,
@@ -297,6 +298,8 @@ fn ui_component_spec(name: &str) -> Option<UiComponentSpec> {
         ),
         _ => return None,
     };
+    let mut properties = properties;
+    properties.push(ui_prop("projection", UiPropertyType::Projection, true));
     Some(UiComponentSpec {
         properties,
         children,
@@ -3287,6 +3290,7 @@ impl<'s> TypeChecker<'s> {
             UiPropertyType::String => Ty::String,
             UiPropertyType::Space => Ty::Named("Space".into(), Vec::new()),
             UiPropertyType::Tone => Ty::Named("Tone".into(), Vec::new()),
+            UiPropertyType::Projection => Ty::Named("Projection".into(), Vec::new()),
             UiPropertyType::IconName => Ty::Named("IconName".into(), Vec::new()),
             UiPropertyType::AssetRef => Ty::Named("AssetRef".into(), Vec::new()),
             UiPropertyType::Choices => Ty::List(Box::new(Ty::Named("Choice".into(), Vec::new()))),
@@ -6745,7 +6749,14 @@ fn is_one_edit_apart(left: &str, right: &str) -> bool {
 fn is_ui_token_family(name: &str) -> bool {
     matches!(
         name,
-        "Space" | "Color" | "Typography" | "Shape" | "Elevation" | "Tone" | "Theme"
+        "Space"
+            | "Color"
+            | "Typography"
+            | "Shape"
+            | "Elevation"
+            | "Tone"
+            | "Theme"
+            | "Projection"
     )
 }
 
@@ -6769,6 +6780,7 @@ pub fn ui_token_members(family: &str) -> &'static [&'static str] {
         "Elevation" => &["Flat", "Low", "High"],
         "Tone" => &["Default", "Muted", "Primary", "Danger", "Success", "Warning"],
         "Theme" => &["Noctivue", "Native"],
+        "Projection" => &["Auto", "Native", "Custom"],
         _ => &[],
     }
 }

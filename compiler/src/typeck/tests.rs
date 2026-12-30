@@ -264,6 +264,61 @@ surface Invalid:
 }
 
 #[test]
+fn ui_components_accept_typed_projection_requests() {
+    let source = r#"import @ui
+surface View:
+    button(label: "Open", projection: Projection.Custom)
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+        "unexpected projection property diagnostic: {:?}",
+        sink.diagnostics()
+    );
+    let hir::items::UiNode::Component { properties, .. } = &module.ui_surfaces[0].body[0]
+    else {
+        panic!("expected button component");
+    };
+    let projection = properties
+        .iter()
+        .find(|property| property.name == "projection")
+        .expect("projection property should be preserved in HIR");
+    assert_eq!(
+        projection.ty,
+        Ty::Named("Projection".into(), Vec::new())
+    );
+    assert!(matches!(
+        &projection.value.kind,
+        hir::items::TypedExprKind::UiToken {
+            family,
+            name
+        } if family == "Projection" && name == "Custom"
+    ));
+
+    let invalid = typecheck_source(
+        r#"import @ui
+surface View:
+    button(label: "Open", projection: Projection.Web)
+"#,
+    );
+    assert!(
+        invalid
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("has no UI token `Web`")),
+        "expected unknown projection member diagnostic: {:?}",
+        invalid.diagnostics()
+    );
+}
+
+#[test]
 fn ui_select_requires_unique_choice_ids() {
     let sink = typecheck_source(
         r#"import @ui
