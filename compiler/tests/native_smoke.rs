@@ -184,7 +184,7 @@ fn null_pointer_comparison_lowers_to_native_code() {
 fn c_callback_function_pointer_lowers_to_cranelift_object() {
     compile_source_to_object(
         "c-callback",
-        "extern \"C\" export fn increment(value: Int) -> Int:\n    value + 1\n\nmain():\n    let callback: extern \"C\" fn(Int) -> Int = increment\n    let answer = callback(41)\n",
+        "ffi:\n    derive increment(value: Int) -> Int:\n        value + 1\n\nshift main():\n    let callback: extern \"C\" fn(Int) -> Int = increment\n    let answer = callback(41)\n",
         &BackendOptions::default(),
     );
 }
@@ -265,7 +265,7 @@ fn backend_options_configure_cranelift() {
 
 #[test]
 fn cranelift_emits_native_objects_for_x64_windows_and_linux() {
-    let source = "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nmain():\n    let answer = noctivue_add(40, 2)\n";
+    let source = "ffi:\n    derive noctivue_add(a: Int, b: Int) -> Int:\n        a + b\nshift main():\n    let answer = noctivue_add(40, 2)\n";
     for (name, triple) in [
         ("cross_windows", "x86_64-pc-windows-msvc"),
         ("cross_x64_linux", "x86_64-unknown-linux-gnu"),
@@ -282,7 +282,7 @@ fn cranelift_emits_native_objects_for_x64_windows_and_linux() {
 
 #[test]
 fn cranelift_uses_target_pointer_width_for_c_abi_signatures() {
-    let source = "extern \"C\" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n    value\nmain():\n    return\n";
+    let source = "ffi:\n    derive noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n        value\nshift main():\n    return\n";
     let options = BackendOptions {
         target: TargetSpec::Triple("x86_64-unknown-linux-gnu".to_string()),
         ..BackendOptions::default()

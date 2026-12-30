@@ -19,7 +19,21 @@ fn lower(source: &str) -> compiler::nir::NirModule {
 #[test]
 fn emits_wasm_for_numeric_calls_loops_and_phi_values() {
     let module = lower(
-        "fn sum(limit: Int) -> Int:\n    var index = 0\n    var total = 0\n    while index < limit:\n        total = total + index\n        index = index + 1\n    total\n\nextern \"C\" export fn answer() -> Int:\n    sum(5)\n\nmain():\n    return\n",
+        r#"fn sum(limit: Int) -> Int:
+    var index = 0
+    var total = 0
+    while index < limit:
+        total = total + index
+        index = index + 1
+    total
+
+ffi:
+    shift answer() -> Int:
+        sum(5)
+
+shift main():
+    return
+"#,
     );
     let artifact = backends::compile(BackendKind::Wasm, &module, &BackendOptions::default())
         .expect("emit WASM module");
@@ -31,13 +45,13 @@ fn emits_wasm_for_numeric_calls_loops_and_phi_values() {
 
 #[test]
 fn wasm_accepts_host_imports_and_string_interpolation() {
-    let imported = lower("extern \"C\" fn host(value: Int) -> Int\nmain():\n    return\n");
+    let imported = lower("ffi:\n    host(value: Int) -> Int\nshift main():\n    return\n");
     let artifact = backends::compile(BackendKind::Wasm, &imported, &BackendOptions::default())
         .expect("emit host import");
     assert!(artifact.bytes.starts_with(b"\0asm\x01\0\0\0"));
 
     let pointer = lower(
-        "extern \"C\" export fn pointer(value: Ptr<Char>) -> Ptr<Char>:\n    value\nmain():\n    return\n",
+        "ffi:\n    derive pointer(value: Ptr<Char>) -> Ptr<Char>:\n        value\nshift main():\n    return\n",
     );
     let error = backends::compile(BackendKind::Wasm, &pointer, &BackendOptions::default())
         .expect_err("native pointers are not WASM ABI values");

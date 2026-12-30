@@ -167,7 +167,33 @@ fn infers_nested_short_circuit_phi_types_after_moves_and_not() {
 #[test]
 fn emits_exported_c_abi_functions_with_external_linkage() {
     let module = lower(
-        "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn noctivue_float(value: Float) -> Float:\n    value\nextern \"C\" export fn noctivue_bool(value: Bool) -> Bool:\n    value\nextern \"C\" export fn noctivue_char(value: Char) -> Char:\n    value\nextern \"C\" export fn noctivue_i8(value: Int8) -> Int8:\n    value\nextern \"C\" export fn noctivue_i16(value: Int16) -> Int16:\n    value\nextern \"C\" export fn noctivue_i32(value: Int32) -> Int32:\n    value\nextern \"C\" export fn noctivue_u8(value: UInt8) -> UInt8:\n    value\nextern \"C\" export fn noctivue_u16(value: UInt16) -> UInt16:\n    value\nextern \"C\" export fn noctivue_u32(value: UInt32) -> UInt32:\n    value\nextern \"C\" export fn noctivue_f32(value: Float32) -> Float32:\n    value\nmain():\n    let answer = noctivue_add(40, 2)\n",
+        r#"ffi:
+    derive noctivue_add(a: Int, b: Int) -> Int:
+        a + b
+    derive noctivue_float(value: Float) -> Float:
+        value
+    derive noctivue_bool(value: Bool) -> Bool:
+        value
+    derive noctivue_char(value: Char) -> Char:
+        value
+    derive noctivue_i8(value: Int8) -> Int8:
+        value
+    derive noctivue_i16(value: Int16) -> Int16:
+        value
+    derive noctivue_i32(value: Int32) -> Int32:
+        value
+    derive noctivue_u8(value: UInt8) -> UInt8:
+        value
+    derive noctivue_u16(value: UInt16) -> UInt16:
+        value
+    derive noctivue_u32(value: UInt32) -> UInt32:
+        value
+    derive noctivue_f32(value: Float32) -> Float32:
+        value
+
+shift main():
+    let answer = noctivue_add(40, 2)
+"#,
     );
     assert_eq!(compiler::backends::llvm::support_issue(&module), None);
     let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit exported LLVM IR");
@@ -188,7 +214,7 @@ fn emits_exported_c_abi_functions_with_external_linkage() {
 #[test]
 fn llvm_uses_target_pointer_type_for_c_abi_signatures() {
     let module = lower(
-        "extern \"C\" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n    value\nmain():\n    return\n",
+        "ffi:\n    derive noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n        value\nshift main():\n    return\n",
     );
     let options = BackendOptions {
         target: compiler::backends::TargetSpec::Triple("i686-unknown-linux-gnu".to_string()),
@@ -208,7 +234,7 @@ fn llvm_uses_target_pointer_type_for_c_abi_signatures() {
 #[test]
 fn lowers_explicit_c_callbacks_to_function_pointers_and_indirect_calls() {
     let module = lower(
-        "extern \"C\" export fn increment(value: Int) -> Int:\n    value + 1\n\nmain():\n    let callback: extern \"C\" fn(Int) -> Int = increment\n    let answer = callback(41)\n",
+        "ffi:\n    derive increment(value: Int) -> Int:\n        value + 1\n\nshift main():\n    let callback: extern \"C\" fn(Int) -> Int = increment\n    let answer = callback(41)\n",
     );
     let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit callback LLVM IR");
     assert!(ir.contains("store ptr @increment"));
@@ -392,7 +418,7 @@ fn llvm_emits_cross_target_objects_for_x64_windows_and_aarch64_linux() {
     }
 
     let module = lower(
-        "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nmain():\n    let answer = noctivue_add(40, 2)\n",
+        "ffi:\n    derive noctivue_add(a: Int, b: Int) -> Int:\n        a + b\nshift main():\n    let answer = noctivue_add(40, 2)\n",
     );
     for triple in ["x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu"] {
         let options = BackendOptions {
