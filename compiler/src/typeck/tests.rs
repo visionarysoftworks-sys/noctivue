@@ -945,6 +945,9 @@ fn redesign_ffi_block_exports_implemented_functions_to_c() {
 ffi:
     derive add(a: Int, b: Int) -> Int:
         a + b
+
+derive call_export() -> Int:
+    add(2, 3)
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
