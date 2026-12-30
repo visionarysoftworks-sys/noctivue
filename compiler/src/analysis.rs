@@ -2515,6 +2515,19 @@ fn get_hover_for_identifier(
     // Extract the identifier at the cursor position
     let ident = extract_identifier_at(source, offset)?;
 
+    if ui_component_call_at(resolved, offset, &ident) {
+        let (signature, docs) = crate::typeck::ui_component_hover(&ident)?;
+        return Some(render_hover(
+            HoverInfo {
+                signature,
+                ty: None,
+                declared_in: "`@ui` provider".to_string(),
+                docs: Some(docs),
+            },
+            None,
+        ));
+    }
+
     // Member-field use + struct-literal label (qualified — beat shadowing).
     if let Some(def) = find_member_definition_at(resolved, typed, source, offset, &ident)
         .or_else(|| find_struct_label_definition_at(resolved, source, offset, &ident))
@@ -2658,6 +2671,50 @@ fn get_hover_for_identifier(
     }
 
     None
+}
+
+fn ui_component_call_at(program: &Program, offset: usize, component: &str) -> bool {
+    if !program.imports.iter().any(|import| {
+        import.path.len() == 1 && import.path.first().is_some_and(|part| part == "@ui")
+    }) {
+        return false;
+    }
+
+    program
+        .items
+        .iter()
+        .any(|item| ui_surface_component_call_in_item(item, offset, component))
+}
+
+fn ui_surface_component_call_in_item(item: &Item, offset: usize, component: &str) -> bool {
+    match item {
+        Item::UiSurface(surface) => ui_component_call_in_block(&surface.body, offset, component),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            ui_surface_component_call_in_item(inner, offset, component)
+        }
+        _ => false,
+    }
+}
+
+fn ui_component_call_in_block(block: &crate::ast::Block, offset: usize, component: &str) -> bool {
+    block.stmts.iter().any(|stmt| match stmt {
+        crate::ast::Stmt::Expr(crate::ast::Expr::Call(call)) => {
+            let is_component_callee = matches!(
+                call.callee.as_ref(),
+                crate::ast::Expr::Ident(name, span)
+                    if name == component && span.start <= offset && offset <= span.end
+            );
+            is_component_callee
+                || call
+                    .trailing_block
+                    .as_ref()
+                    .is_some_and(|nested| ui_component_call_in_block(nested, offset, component))
+        }
+        crate::ast::Stmt::UiFor(builder) => {
+            ui_component_call_in_block(&builder.body, offset, component)
+        }
+        _ => false,
+    })
 }
 
 /// `Type: ...` line for a top-level function, from its HIR signature.
@@ -3301,6 +3358,19 @@ mod tests {
             &label,
         )?;
         Some(h.contents)
+    }
+
+    #[test]
+    fn ui_component_hover_uses_the_provider_contract() {
+        let source = r#"import @ui
+surface View:
+    column(gap: Space.Small):
+        text(value: "Ready")
+"#;
+        let text = hover_text_at(source, 2, 6).expect("expected UI component hover");
+        assert!(text.contains("column(gap?: Space, padding?: Space, projection?: Projection)"));
+        assert!(text.contains("accepts zero or more child components"));
+        assert!(text.contains("Declared in `@ui` provider."));
     }
 
     #[test]

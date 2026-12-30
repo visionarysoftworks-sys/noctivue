@@ -7310,6 +7310,53 @@ pub fn ui_component_events(name: &str) -> Vec<&'static str> {
         .unwrap_or_default()
 }
 
+pub fn ui_component_hover(name: &str) -> Option<(String, String)> {
+    let spec = ui_component_spec(name)?;
+    let properties = spec
+        .properties
+        .iter()
+        .map(|property| {
+            format!(
+                "{}{}: {}",
+                property.name,
+                if property.optional { "?" } else { "" },
+                ui_property_type_name(property.ty)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let children = match spec.children {
+        UiChildren::Leaf => "does not accept child components",
+        UiChildren::Many => "accepts zero or more child components",
+        UiChildren::One => "requires exactly one child component",
+        UiChildren::KeyedRows => "requires one keyed `for` row builder",
+    };
+    let events = if spec.events.is_empty() {
+        "No events are supported.".to_string()
+    } else {
+        format!("Supported events: {}.", spec.events.join(", "))
+    };
+    Some((
+        format!("{name}({properties})"),
+        format!("{children}. {events}"),
+    ))
+}
+
+fn ui_property_type_name(property: UiPropertyType) -> &'static str {
+    match property {
+        UiPropertyType::Int => "Int",
+        UiPropertyType::Float => "Float",
+        UiPropertyType::Bool => "Bool",
+        UiPropertyType::String => "String",
+        UiPropertyType::Space => "Space",
+        UiPropertyType::Tone => "Tone",
+        UiPropertyType::Projection => "Projection",
+        UiPropertyType::IconName => "IconName",
+        UiPropertyType::AssetRef => "AssetRef",
+        UiPropertyType::Choices => "List[Choice]",
+    }
+}
+
 fn ui_token_member_exists(family: &str, member: &str) -> bool {
     ui_token_members(family).contains(&member)
 }

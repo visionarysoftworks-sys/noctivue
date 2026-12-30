@@ -115,6 +115,41 @@ fn hover_over_stdio_returns_section_ordered_card() {
     let _ = child.kill();
 }
 
+#[test]
+fn ui_component_hover_over_stdio_shows_provider_properties_and_events() {
+    let (mut child, mut conn) = spawn_server();
+    conn.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{}}}"#);
+    let init = conn.recv_response(1);
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+    conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+    let source = "import @ui\nsurface View:\n    button(label: \"Open\"):\n        on tap [](_event):\n            ()\n";
+    let uri = "file:///c%3A/tmp/ui-hover.nv";
+    open_document(&mut conn, uri, source, 1);
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": { "line": 2, "character": 5 }
+            }
+        })
+        .to_string(),
+    );
+    let hover = conn.recv_response(2);
+    let text = serde_json::to_string(hover.get("result").unwrap_or(&serde_json::Value::Null))
+        .expect("serialize result");
+    for needle in [
+        "button(label: String, enabled?: Bool, projection?: Projection)",
+        "Supported events: tap, focus_change",
+        "Declared in `@ui` provider.",
+    ] {
+        assert!(text.contains(needle), "hover missing {needle:?}: {text}");
+    }
+    let _ = child.kill();
+}
+
 /// Diagnostics carry the document version, and later requests observe the
 /// latest change (the cached-analysis path), not a stale pipeline result.
 #[test]
