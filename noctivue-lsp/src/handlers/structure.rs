@@ -601,7 +601,7 @@ fn collect_stmt_spans(stmt: &Stmt, out: &mut Vec<Span>) {
                 }
             }
         }
-        Stmt::Unsafe(block) => collect_block_spans(block, out),
+        Stmt::Unsafe(block) | Stmt::TaskGroup(block) => collect_block_spans(block, out),
         Stmt::Function(decl) => {
             collect_params(&decl.params, out);
             if let Some(ty) = &decl.return_ty {
@@ -822,7 +822,7 @@ fn stmt_span(stmt: &Stmt) -> Span {
         Stmt::UiFor(decl) => decl.span.clone(),
         Stmt::UiField(field) => field.span.clone(),
         Stmt::Match(decl) => decl.span.clone(),
-        Stmt::Unsafe(block) => block.span.clone(),
+        Stmt::Unsafe(block) | Stmt::TaskGroup(block) => block.span.clone(),
         Stmt::Function(decl) => decl.span.clone(),
         Stmt::Task(decl) => decl.span.clone(),
         Stmt::UiEvent(handler) => handler.span.clone(),

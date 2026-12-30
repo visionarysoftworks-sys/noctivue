@@ -595,7 +595,7 @@ fn collect_stmt_refs(stmt: &Stmt, refs: &mut HashSet<String>) {
                 }
             }
         }
-        Stmt::Unsafe(block) => collect_block_refs(block, refs),
+        Stmt::Unsafe(block) | Stmt::TaskGroup(block) => collect_block_refs(block, refs),
         Stmt::Function(f) => collect_item_refs(&Item::Function(f.clone()), refs),
         Stmt::Task(t) => collect_item_refs(&Item::Task(t.clone()), refs),
         Stmt::Struct(s) => collect_item_refs(&Item::Struct(s.clone()), refs),

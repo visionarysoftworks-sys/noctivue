@@ -146,7 +146,7 @@ fn visit_stmt(stmt: &Stmt, visitor: &mut impl AstVisitor) {
                 }
             }
         }
-        Stmt::Unsafe(block) => visit_block(block, visitor),
+        Stmt::Unsafe(block) | Stmt::TaskGroup(block) => visit_block(block, visitor),
         Stmt::Function(function) => visit_function(function, visitor),
         Stmt::Task(task) => visit_block(&task.body, visitor),
         Stmt::UiEvent(handler) => {
@@ -300,25 +300,29 @@ mod tests {
         struct Counter {
             matches: usize,
             lets: usize,
+            task_groups: usize,
         }
         impl AstVisitor for Counter {
             fn stmt(&mut self, stmt: &Stmt) {
                 match stmt {
                     Stmt::Match(_) => self.matches += 1,
                     Stmt::Let(_) => self.lets += 1,
+                    Stmt::TaskGroup(_) => self.task_groups += 1,
                     _ => {}
                 }
             }
         }
         let program = compiler::analysis::parse_resolved(
-            "main():\n    let x: Int = 1\n    match x:\n        1:\n            let y: Int = 2\n        _:\n            let z: Int = 3\n",
+            "main():\n    let x: Int = 1\n    task_group:\n        let inside: Int = 4\n    match x:\n        1:\n            let y: Int = 2\n        _:\n            let z: Int = 3\n",
         );
         let mut counter = Counter {
             matches: 0,
             lets: 0,
+            task_groups: 0,
         };
         visit_program(&program, &mut counter);
         assert_eq!(counter.matches, 1);
-        assert_eq!(counter.lets, 3);
+        assert_eq!(counter.lets, 4);
+        assert_eq!(counter.task_groups, 1);
     }
 }
