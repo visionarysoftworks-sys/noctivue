@@ -1,19 +1,65 @@
 //! Report-only preflight for legacy Noctivue source conversion.
 
-use compiler::ast::Item;
+use compiler::ast::{
+    BinOp, Expr, FunctionBody, FunctionDecl, FunctionEffect, Item, Stmt, TypeExpr, UnaryOp,
+};
 use compiler::diagnostics::DiagnosticSink;
+use compiler::lexer::{Spanned, Token};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
+use std::collections::HashSet;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+struct SourceEdit {
+    name: String,
+    start: usize,
+    end: usize,
+    replacement: String,
+}
+
+struct ReviewItem {
+    name: String,
+    start: usize,
+    end: usize,
+    reason: String,
+}
+
+#[derive(Clone, Copy)]
+enum Visibility {
+    Public,
+    Private,
+    LegacyDefault,
+}
+
+enum Mode {
+    Report,
+    Apply,
+}
 
 pub fn run(args: &[String]) -> i32 {
-    let mut report_only = false;
+    let mut mode = None;
+    let mut output_path = None;
     let mut paths = Vec::new();
-
-    for arg in args {
-        match arg.as_str() {
-            "--report" => report_only = true,
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--report" if mode.is_none() => mode = Some(Mode::Report),
+            "--apply" if mode.is_none() => mode = Some(Mode::Apply),
+            "--output" => {
+                if output_path.is_some() {
+                    eprintln!("noct convert: `--output` may be specified only once");
+                    return 2;
+                }
+                index += 1;
+                let Some(path) = args.get(index) else {
+                    eprintln!("noct convert: `--output` requires a destination path");
+                    print_help();
+                    return 2;
+                };
+                output_path = Some(PathBuf::from(path));
+            }
             "-h" | "--help" => {
                 print_help();
                 return 0;
@@ -25,25 +71,50 @@ pub fn run(args: &[String]) -> i32 {
             }
             path => paths.push(path),
         }
+        index += 1;
     }
 
-    if !report_only {
-        eprintln!(
-            "noct convert: source rewriting is not implemented; use `--report` for a \
-             non-mutating parser preflight"
-        );
+    let Some(mode) = mode else {
+        eprintln!("noct convert: choose `--report` or `--apply`");
+        print_help();
+        return 2;
+    };
+    if paths.is_empty() {
+        eprintln!("noct convert: provide one or more .nv files");
         print_help();
         return 2;
     }
-    if paths.is_empty() {
-        eprintln!("noct convert --report: provide one or more .nv files");
+    let applying = matches!(mode, Mode::Apply);
+    if applying && (paths.len() != 1 || output_path.is_none()) {
+        eprintln!("noct convert --apply: provide exactly one input and an --output path");
         print_help();
         return 2;
+    }
+    if !applying && output_path.is_some() {
+        eprintln!("noct convert --report does not accept `--output`");
+        print_help();
+        return 2;
+    }
+    if let Some(output) = &output_path {
+        if output.extension().and_then(|extension| extension.to_str()) != Some("nv") {
+            eprintln!("noct convert: output path must use the .nv extension");
+            return 2;
+        }
+        if output.exists() {
+            eprintln!(
+                "noct convert: refusing to overwrite existing output `{}`",
+                output.display()
+            );
+            return 2;
+        }
     }
 
     let mut files = Vec::with_capacity(paths.len());
     let mut parsed = 0usize;
     let mut parse_errors = 0usize;
+    let mut conversion_candidates = 0usize;
+    let mut manual_review_items = 0usize;
+    let mut applied_edits = 0usize;
 
     for path in paths {
         let source_path = Path::new(path);
@@ -52,7 +123,7 @@ pub fn run(args: &[String]) -> i32 {
             .and_then(|extension| extension.to_str())
             != Some("nv")
         {
-            eprintln!("noct convert --report: `{path}` is not a .nv file");
+            eprintln!("noct convert: `{path}` is not a .nv file");
             return 2;
         }
 
@@ -78,12 +149,96 @@ pub fn run(args: &[String]) -> i32 {
             count_item(item, &mut item_counts);
         }
 
-        let status = if file_errors == 0 {
-            parsed += 1;
-            "report_only_review_required"
-        } else {
+        let mut edits = Vec::new();
+        let mut reviews = Vec::new();
+        let file_exports_all = program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::ExportAll(_) | Item::ExportAllExcept(_)));
+        if file_errors == 0 {
+            for item in &program.items {
+                collect_conversions(
+                    item,
+                    Visibility::LegacyDefault,
+                    file_exports_all,
+                    &tokens,
+                    &source,
+                    &mut edits,
+                    &mut reviews,
+                );
+            }
+        }
+        conversion_candidates += edits.len();
+        manual_review_items += reviews.len();
+
+        let (converted_source, source_map) = match apply_edits(&source, &edits) {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!("noct convert: cannot apply proposed edits for `{path}`: {error}");
+                return 1;
+            }
+        };
+        let mut output_written = false;
+        if applying && file_errors == 0 && !edits.is_empty() {
+            let mut verify_sink = DiagnosticSink::new();
+            let verify_tokens = compiler::lexer::lex(&converted_source, &mut verify_sink);
+            let _verified = compiler::parser::parse(&verify_tokens, &mut verify_sink);
+            let verify_errors = verify_sink
+                .diagnostics()
+                .iter()
+                .filter(|diagnostic| diagnostic.severity.as_str() == "error")
+                .count();
+            if verify_errors > 0 {
+                eprintln!(
+                    "noct convert: proposed output for `{path}` did not reparse; no file written"
+                );
+                return 1;
+            }
+
+            let output = output_path.as_ref().expect("apply mode has output path");
+            let mut file = match OpenOptions::new().write(true).create_new(true).open(output) {
+                Ok(file) => file,
+                Err(error) => {
+                    eprintln!(
+                        "noct convert: cannot create output `{}`: {error}",
+                        output.display()
+                    );
+                    return 1;
+                }
+            };
+            if let Err(error) = file.write_all(converted_source.as_bytes()) {
+                match fs::remove_file(output) {
+                    Ok(()) => eprintln!(
+                        "noct convert: cannot write output `{}`: {error}",
+                        output.display()
+                    ),
+                    Err(cleanup_error) => eprintln!(
+                        "noct convert: cannot write output `{}`: {error}; \
+                         cleanup also failed: {cleanup_error}",
+                        output.display()
+                    ),
+                }
+                return 1;
+            }
+            output_written = true;
+            applied_edits += edits.len();
+        }
+
+        let status = if file_errors > 0 {
             parse_errors += 1;
-            "report_only_parse_error"
+            "parse_error_manual_rewrite"
+        } else if applying && output_written && reviews.is_empty() {
+            parsed += 1;
+            "converted"
+        } else if applying && output_written {
+            parsed += 1;
+            "converted_with_manual_review"
+        } else if applying {
+            parsed += 1;
+            "manual_review_required"
+        } else {
+            parsed += 1;
+            "report_only"
         };
         let diagnostic_values: Vec<Value> = diagnostics
             .iter()
@@ -96,6 +251,16 @@ pub fn run(args: &[String]) -> i32 {
             .into_iter()
             .map(|(kind, count)| (kind, json!(count)))
             .collect();
+        let review_values: Vec<Value> = reviews
+            .iter()
+            .map(|review| {
+                json!({
+                    "name": review.name,
+                    "source_span": { "start": review.start, "end": review.end },
+                    "reason": review.reason,
+                })
+            })
+            .collect();
 
         files.push(json!({
             "path": path,
@@ -104,32 +269,315 @@ pub fn run(args: &[String]) -> i32 {
             "import_count": program.imports.len(),
             "parse_error_count": file_errors,
             "diagnostics": diagnostic_values,
+            "automatic_conversion_candidates": edits.len(),
+            "manual_review_items": review_values,
+            "source_map": source_map,
+            "output_path": if output_written {
+                output_path.as_ref().map(|output| output.display().to_string())
+            } else {
+                None
+            },
         }));
     }
 
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "mode": "report_only",
-            "conversion_applied": false,
-            "source_changes": 0,
+            "mode": if applying { "apply" } else { "report_only" },
+            "conversion_applied": applied_edits > 0,
+            "source_changes": applied_edits,
             "summary": {
                 "files": files.len(),
                 "parsed": parsed,
                 "parse_error_files": parse_errors,
-                "manual_review": parsed,
-                "automatic_conversions": 0,
+                "manual_review_items": manual_review_items,
+                "automatic_conversion_candidates": conversion_candidates,
+                "automatic_conversions": applied_edits,
             },
             "files": files,
         }))
         .expect("converter report serializes")
     );
 
-    if parse_errors == 0 {
+    if parse_errors == 0 && (!applying || (applied_edits > 0 && manual_review_items == 0)) {
         0
     } else {
         1
     }
+}
+
+fn collect_conversions(
+    item: &Item,
+    visibility: Visibility,
+    file_exports_all: bool,
+    tokens: &[Spanned<Token>],
+    source: &str,
+    edits: &mut Vec<SourceEdit>,
+    reviews: &mut Vec<ReviewItem>,
+) {
+    match item {
+        Item::Export(inner) | Item::Public(inner) => collect_conversions(
+            inner,
+            Visibility::Public,
+            file_exports_all,
+            tokens,
+            source,
+            edits,
+            reviews,
+        ),
+        Item::Private(inner) => collect_conversions(
+            inner,
+            Visibility::Private,
+            file_exports_all,
+            tokens,
+            source,
+            edits,
+            reviews,
+        ),
+        Item::Function(function) if function.effect == FunctionEffect::Unspecified => {
+            convert_function(
+                function,
+                visibility,
+                file_exports_all,
+                tokens,
+                source,
+                edits,
+                reviews,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn convert_function(
+    function: &FunctionDecl,
+    visibility: Visibility,
+    file_exports_all: bool,
+    tokens: &[Spanned<Token>],
+    source: &str,
+    edits: &mut Vec<SourceEdit>,
+    reviews: &mut Vec<ReviewItem>,
+) {
+    let reject = |reason: &str, reviews: &mut Vec<ReviewItem>| {
+        reviews.push(ReviewItem {
+            name: function.name.clone(),
+            start: function.span.start,
+            end: function.span.end,
+            reason: reason.to_string(),
+        });
+    };
+
+    if function.name == "main" {
+        reject("entry-point effect must be reviewed manually", reviews);
+        return;
+    }
+    if function.is_async
+        || function.extern_abi.is_some()
+        || function.link_name.is_some()
+        || function.is_c_abi_export
+        || function.is_managed
+    {
+        reject(
+            "async, managed, and foreign functions are not auto-converted",
+            reviews,
+        );
+        return;
+    }
+    if !function.generic_params.is_empty()
+        || function.params.iter().any(|param| param.default.is_some())
+    {
+        reject(
+            "generic functions and default parameters require manual review",
+            reviews,
+        );
+        return;
+    }
+    if function
+        .params
+        .iter()
+        .any(|parameter| !is_primitive_type(&parameter.ty))
+        || function
+            .return_ty
+            .as_ref()
+            .is_some_and(|return_type| !is_primitive_type(return_type))
+    {
+        reject(
+            "non-primitive function types may use overloaded or effectful operators",
+            reviews,
+        );
+        return;
+    }
+    if matches!(visibility, Visibility::LegacyDefault) && file_exports_all {
+        reject(
+            "file-wide export directives make legacy visibility ambiguous",
+            reviews,
+        );
+        return;
+    }
+
+    let parameter_names: HashSet<String> = function
+        .params
+        .iter()
+        .map(|parameter| parameter.name.clone())
+        .collect();
+    let Some(expression) = function_expression(function) else {
+        reject("body is not a single expression", reviews);
+        return;
+    };
+    if !is_proven_pure(expression, &parameter_names) {
+        reject(
+            "body contains a construct outside the pure-expression whitelist",
+            reviews,
+        );
+        return;
+    }
+
+    let Some(function_token_index) = tokens.iter().position(|token| {
+        token.span.start == function.span.start && matches!(&token.node, Token::Fn)
+    }) else {
+        reject(
+            "function keyword span could not be matched to source tokens",
+            reviews,
+        );
+        return;
+    };
+    let function_token = &tokens[function_token_index];
+
+    let (start, replacement) = match visibility {
+        Visibility::Public => {
+            if let Some(export_span) = previous_export_span(tokens, function_token_index) {
+                let gap = &source[export_span.end..function_token.span.start];
+                if !gap.chars().all(char::is_whitespace) {
+                    reject(
+                        "comments or modifiers between `export` and `fn` require review",
+                        reviews,
+                    );
+                    return;
+                }
+                (export_span.start, "derive".to_string())
+            } else {
+                (function_token.span.start, "derive".to_string())
+            }
+        }
+        Visibility::Private => (function_token.span.start, "derive".to_string()),
+        Visibility::LegacyDefault => (function_token.span.start, "private derive".to_string()),
+    };
+
+    edits.push(SourceEdit {
+        name: function.name.clone(),
+        start,
+        end: function_token.span.end,
+        replacement,
+    });
+}
+
+fn is_primitive_type(ty: &TypeExpr) -> bool {
+    matches!(
+        ty,
+        TypeExpr::Named(name, arguments, _)
+            if arguments.is_empty()
+                && matches!(name.as_str(), "Int" | "Float" | "Bool" | "Char" | "String")
+    )
+}
+
+fn function_expression(function: &FunctionDecl) -> Option<&Expr> {
+    match &function.body {
+        FunctionBody::Expr(expression) => Some(expression),
+        FunctionBody::Block(block) if block.stmts.len() == 1 => match &block.stmts[0] {
+            Stmt::Expr(expression) => Some(expression),
+            _ => None,
+        },
+        FunctionBody::Block(_) => None,
+    }
+}
+
+fn is_proven_pure(expression: &Expr, parameters: &HashSet<String>) -> bool {
+    match expression {
+        Expr::Literal(_, _) => true,
+        Expr::Ident(name, _) => parameters.contains(name),
+        Expr::BinOp(binary) => {
+            matches!(
+                binary.op,
+                BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Eq
+                    | BinOp::Ne
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge
+                    | BinOp::And
+                    | BinOp::Or
+                    | BinOp::BitAnd
+                    | BinOp::BitOr
+                    | BinOp::BitXor
+            ) && is_proven_pure(&binary.left, parameters)
+                && is_proven_pure(&binary.right, parameters)
+        }
+        Expr::UnaryOp(unary) if matches!(unary.op, UnaryOp::Not | UnaryOp::BitNot) => {
+            is_proven_pure(&unary.operand, parameters)
+        }
+        _ => false,
+    }
+}
+
+fn previous_export_span(
+    tokens: &[Spanned<Token>],
+    function_index: usize,
+) -> Option<compiler::diagnostics::Span> {
+    let mut index = function_index;
+    while index > 0 {
+        index -= 1;
+        match &tokens[index].node {
+            Token::Newline
+            | Token::Indent
+            | Token::Dedent
+            | Token::LineComment(_)
+            | Token::BlockComment(_)
+            | Token::DocComment(_)
+            | Token::ModDocComment(_) => {}
+            Token::Export => return Some(tokens[index].span.clone()),
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn apply_edits(source: &str, edits: &[SourceEdit]) -> Result<(String, Vec<Value>), String> {
+    let mut ordered: Vec<&SourceEdit> = edits.iter().collect();
+    ordered.sort_by_key(|edit| edit.start);
+
+    let mut previous_end = 0usize;
+    for edit in &ordered {
+        if edit.start < previous_end || edit.end < edit.start || edit.end > source.len() {
+            return Err("source edit spans overlap or exceed the source".to_string());
+        }
+        if source.get(edit.start..edit.end).is_none() {
+            return Err("source edit span does not align with UTF-8 boundaries".to_string());
+        }
+        previous_end = edit.end;
+    }
+
+    let mut output = source.to_string();
+    for edit in ordered.iter().rev() {
+        output.replace_range(edit.start..edit.end, &edit.replacement);
+    }
+
+    let mut offset_delta = 0isize;
+    let mut source_map = Vec::with_capacity(ordered.len());
+    for edit in ordered {
+        let output_start = (edit.start as isize + offset_delta) as usize;
+        let output_end = output_start + edit.replacement.len();
+        source_map.push(json!({
+            "name": edit.name,
+            "source_span": { "start": edit.start, "end": edit.end },
+            "output_span": { "start": output_start, "end": output_end },
+            "replacement": edit.replacement,
+        }));
+        offset_delta += edit.replacement.len() as isize - (edit.end - edit.start) as isize;
+    }
+    Ok((output, source_map))
 }
 
 fn count_item(item: &Item, counts: &mut BTreeMap<String, usize>) {
@@ -175,7 +623,8 @@ fn increment(counts: &mut BTreeMap<String, usize>, kind: &str) {
 fn print_help() {
     eprintln!(
         "usage: noct convert --report <file.nv> [file.nv ...]\n\
-         Reports parser diagnostics and top-level AST item counts without changing sources.\n\
-         Automatic source conversion is not implemented yet."
+         \x20  noct convert --apply <file.nv> --output <new-file.nv>\n\
+         Reports parser diagnostics and proposes only proven-pure expression functions.\n\
+         The input is never overwritten; unsupported functions are reported for review."
     );
 }

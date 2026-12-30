@@ -1,10 +1,17 @@
 # Noctivue Language Converter: Source Inventory and Coverage Plan
 
-Status: **report-only preflight prototype**. `noct convert --report <file.nv>`
-parses explicitly selected files, reports top-level AST item counts and parser
-diagnostics, and never modifies source. It does not yet convert syntax and is
-not a migration result. The inventory and coverage evidence below remain the
-requirements for the eventual converter before the old grammar is removed.
+Status: **limited AST-driven converter prototype**. `noct convert --report
+<file.nv>` parses explicitly selected files, reports top-level AST item counts
+and parser diagnostics, and proposes conservative changes. `noct convert
+--apply <file.nv> --output <new-file.nv>` writes a separate reparsed copy and
+never overwrites the input. The only automatic rule converts a legacy `fn`
+whose body is one expression composed of literals, parameters, and a whitelist
+of pure operators with primitive signatures; it preserves public/private
+visibility. Other functions are left unchanged with a manual-review reason.
+This is not a migration result.
+The prototype does not yet classify every legacy AST item or produce a
+repository-wide inventory. The inventory and coverage evidence below remain
+requirements for the complete converter before the old grammar is removed.
 
 ## Baseline
 
