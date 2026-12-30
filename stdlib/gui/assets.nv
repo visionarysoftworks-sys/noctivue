@@ -130,7 +130,7 @@ fn valid_font_metrics(size: Int, weight: Int) -> Bool:
     size >= 6 && size <= 192 && weight >= 100 && weight <= 900 && weight % 100 == 0
 
 fn valid_font_path(path: String) -> Bool:
-    valid_relative_asset_path(path) && (ends_with(path, ".ttf") || ends_with(path, ".otf") || ends_with(path, ".woff2"))
+    valid_relative_asset_path(path) && (string_api::string_ends_with(path, ".ttf") || string_api::string_ends_with(path, ".otf") || string_api::string_ends_with(path, ".woff2"))
 
 fn valid_relative_asset_path(path: String) -> Bool:
     if path == "" || path[0] == '/' || path[0] == '\\':
@@ -149,16 +149,3 @@ fn valid_relative_asset_path(path: String) -> Bool:
         if path_length - segment_start == 2 && path[segment_start] == '.' && path[segment_start + 1] == '.':
             valid = false
         valid
-
-derive ends_with(value: String, suffix: String) -> Bool:
-    let value_length = string_api.string_len(value)
-    let suffix_length = string_api.string_len(suffix)
-    if value_length < suffix_length:
-        false
-    else:
-        var index = 0; var matches = true
-        while index < suffix_length:
-            if value[value_length - suffix_length + index] != suffix[index]:
-                matches = false
-            index = index + 1
-        matches

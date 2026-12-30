@@ -61,7 +61,7 @@ fn string_starts_with(s: String, prefix: String) -> Bool:
         true
 
 /// Return whether `s` ends with `suffix`; the empty suffix matches.
-fn string_ends_with(s: String, suffix: String) -> Bool:
+derive string_ends_with(s: String, suffix: String) -> Bool:
     let suffix_len = string_len(suffix); let s_len = string_len(s)
     if suffix_len > s_len:
         false

@@ -28,17 +28,4 @@ export fn draw(font_id: Int32, x: Int, y: Int, text: String, red: Int, green: In
         Err("native font draw failed ({status})")
 
 fn supports_native_font_file(path: String) -> Bool:
-    ends_with(path, ".ttf") || ends_with(path, ".otf") || ends_with(path, ".TTF") || ends_with(path, ".OTF")
-
-derive ends_with(value: String, suffix: String) -> Bool:
-    let value_length = string_api::string_len(value)
-    let suffix_length = string_api::string_len(suffix)
-    if value_length < suffix_length:
-        false
-    else:
-        var index = 0; var matches = true
-        while index < suffix_length:
-            if value[value_length - suffix_length + index] != suffix[index]:
-                matches = false
-            index = index + 1
-        matches
+    string_api::string_ends_with(path, ".ttf") || string_api::string_ends_with(path, ".otf") || string_api::string_ends_with(path, ".TTF") || string_api::string_ends_with(path, ".OTF")
