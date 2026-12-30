@@ -87,6 +87,9 @@ fn complete(
     if let Some(items) = ui_token_completions(analysis, offset) {
         return items;
     }
+    if let Some(items) = ui_provider_completions(analysis, offset) {
+        return items;
+    }
     if let Some(items) = member_completions(context, uri, analysis, offset) {
         return items;
     }
@@ -134,6 +137,136 @@ fn ui_token_completions(analysis: &AnalysisResult, offset: usize) -> Option<Vec<
             })
             .collect(),
     )
+}
+
+fn ui_provider_completions(
+    analysis: &AnalysisResult,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let has_ui_import = analysis.resolved.imports.iter().any(|import| {
+        import.path.len() == 1 && import.path.first().is_some_and(|part| part == "@ui")
+    });
+    if !has_ui_import || !inside_ui_surface(&analysis.resolved.items, offset) {
+        return None;
+    }
+
+    let source = &analysis.source;
+    if let Some((component, prefix)) = ui_property_context(source, offset) {
+        let prefix = prefix.to_lowercase();
+        return Some(
+            compiler::typeck::ui_component_properties(&component)
+                .into_iter()
+                .filter(|property| property.to_lowercase().starts_with(&prefix))
+                .map(|property| CompletionItem {
+                    label: property.to_string(),
+                    kind: Some(CompletionItemKind::PROPERTY),
+                    detail: Some(format!("`{component}` property")),
+                    ..Default::default()
+                })
+                .collect(),
+        );
+    }
+
+    let line_start = source[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let line_prefix = &source[line_start..offset];
+    let prefix = line_prefix.trim();
+    if !line_prefix.chars().all(char::is_whitespace) && !prefix.chars().all(is_identifier_char) {
+        return None;
+    }
+
+    let prefix = prefix.to_lowercase();
+    Some(
+        compiler::typeck::ui_component_names()
+            .iter()
+            .filter(|name| name.starts_with(&prefix))
+            .map(|name| CompletionItem {
+                label: (*name).to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some("built-in UI component".to_string()),
+                ..Default::default()
+            })
+            .collect(),
+    )
+}
+
+fn inside_ui_surface(items: &[Item], offset: usize) -> bool {
+    items.iter().any(|item| match item {
+        Item::UiSurface(surface) => surface.span.start <= offset && offset <= surface.span.end,
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            inside_ui_surface(std::slice::from_ref(inner.as_ref()), offset)
+        }
+        _ => false,
+    })
+}
+
+fn ui_property_context(source: &str, offset: usize) -> Option<(String, String)> {
+    let before = source.get(..offset)?;
+    let mut open_parens = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, ch) in before.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' => open_parens.push(index),
+            ')' => {
+                open_parens.pop();
+            }
+            _ => {}
+        }
+    }
+    let open = *open_parens.last()?;
+    let head = before[..open].trim_end();
+    let component_start = head
+        .rfind(|ch: char| !is_identifier_char(ch))
+        .map_or(0, |index| index + 1);
+    let component = &head[component_start..];
+    if !compiler::typeck::ui_component_names().contains(&component) {
+        return None;
+    }
+
+    let arguments = &before[open + 1..];
+    let mut depth = 0usize;
+    let mut last_separator = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, ch) in arguments.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => last_separator = index + ch.len_utf8(),
+            _ => {}
+        }
+    }
+    let current = arguments[last_separator..].trim();
+    if current.contains(':') || !current.chars().all(is_identifier_char) {
+        return None;
+    }
+    Some((component.to_string(), current.to_string()))
+}
+
+fn is_identifier_char(ch: char) -> bool {
+    ch == '_' || ch.is_ascii_alphanumeric()
 }
 
 // ── Member access ──────────────────────────────────────────────────────────
@@ -1045,6 +1178,35 @@ mod tests {
         let source = "fn spacing() -> Space:\n    Space.La";
         let analysis = compiler::analysis::analyze_file("ui.nv", source);
         assert!(ui_token_completions(&analysis, source.len()).is_none());
+    }
+
+    #[test]
+    fn ui_components_and_properties_use_compiler_provider_metadata() {
+        let source = "import @ui\nsurface View:\n    col()";
+        let analysis = compiler::analysis::analyze_file("ui.nv", source);
+        let offset = source.find("col").expect("component name");
+        let items = ui_provider_completions(&analysis, offset).expect("component completion");
+        assert!(
+            items.iter().any(|item| item.label == "column"),
+            "component completion should include the provider's `column` form"
+        );
+
+        let source = "import @ui\nsurface View:\n    button(la)";
+        let analysis = compiler::analysis::analyze_file("ui.nv", source);
+        let offset = source.find(')').expect("argument close");
+        let items = ui_provider_completions(&analysis, offset).expect("property completion");
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["label"]
+        );
+
+        let source = "surface View:\n    col()";
+        let analysis = compiler::analysis::analyze_file("ui.nv", source);
+        let offset = source.find("col").expect("component name");
+        assert!(ui_provider_completions(&analysis, offset).is_none());
     }
 
     #[test]

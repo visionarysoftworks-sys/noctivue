@@ -7102,6 +7102,48 @@ pub fn ui_token_members(family: &str) -> &'static [&'static str] {
     }
 }
 
+pub fn ui_component_names() -> &'static [&'static str] {
+    &[
+        "button",
+        "canvas",
+        "card",
+        "check_box",
+        "column",
+        "dialog",
+        "divider",
+        "grid",
+        "heading",
+        "icon",
+        "image",
+        "lazy_column",
+        "paragraph",
+        "positioned",
+        "progress",
+        "radio_button",
+        "row",
+        "scroll",
+        "select",
+        "slider",
+        "spacer",
+        "stack",
+        "switch",
+        "text",
+        "text_area",
+        "text_field",
+    ]
+}
+
+pub fn ui_component_properties(name: &str) -> Vec<&'static str> {
+    ui_component_spec(name)
+        .map(|spec| {
+            spec.properties
+                .into_iter()
+                .map(|property| property.name)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn ui_token_member_exists(family: &str, member: &str) -> bool {
     ui_token_members(family).contains(&member)
 }
