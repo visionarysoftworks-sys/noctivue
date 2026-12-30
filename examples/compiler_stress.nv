@@ -1,0 +1,180 @@
+//! A self-contained, original policy-rule engine for exercising Noctivue's
+//! recursive types, exhaustive routing, recursion, collections, and Results.
+
+state BinaryOperator:
+    Add()
+    Multiply()
+    GreaterThan()
+
+state Expression:
+    Number(value: Int)
+    Variable(name: String)
+    Binary(op: BinaryOperator, left: Expression, right: Expression)
+    IfZero(condition: Expression, zero: Expression, nonzero: Expression)
+    Negate(value: Expression)
+
+archetype Binding:
+    name: String
+    value: Int
+
+archetype Scope:
+    bindings: [Binding]
+
+derive sample_scope() -> Scope:
+    Scope(
+        bindings: [
+            Binding(name: "subtotal", value: 120),
+            Binding(name: "quantity", value: 3),
+            Binding(name: "discount", value: 15),
+        ],
+)
+
+derive sample_rule() -> Expression:
+    Expression.IfZero(
+        condition: Expression.Variable(name: "quantity"),
+        zero: Expression.Number(value: 0),
+        nonzero: Expression.Binary(
+            op: BinaryOperator.Add(),
+            left: Expression.Binary(
+                op: BinaryOperator.Multiply(),
+                left: Expression.Variable(name: "subtotal"),
+                right: Expression.Variable(name: "quantity"),
+            ),
+            right: Expression.Negate(
+                value: Expression.Variable(name: "discount")
+            ),
+        ),
+)
+
+derive sample_rule_with_missing_name() -> Expression:
+    Expression.Binary(
+        op: BinaryOperator.Add(),
+        left: sample_rule(),
+        right: Expression.Variable(name: "missing_rate"),
+)
+
+derive lookup(scope: Scope, name: String) -> Option[Int]:
+    var found: Option[Int] <- Option.None
+    for binding in scope.bindings:
+        if binding.name == name:
+            found: Option.Some(value: binding.value)
+    found
+
+derive apply_binary(op: BinaryOperator, left: Int, right: Int) -> Int:
+    route op: {
+        BinaryOperator.Add(): left + right
+        BinaryOperator.Multiply(): left * right
+        BinaryOperator.GreaterThan(): if left > right: 1 else: 0
+    }
+
+derive evaluate_binary(
+    op: BinaryOperator,
+    left: Expression,
+    right: Expression,
+    scope: Scope
+) -> Result[Int, String]:
+    route evaluate(left, scope): {
+        Result.Err(error: message): Result.Err(error: message)
+        Result.Ok(value: left_value): {
+            route evaluate(right, scope): {
+                Result.Err(error: message): Result.Err(error: message)
+                Result.Ok(value: right_value):
+                    Result.Ok(value: apply_binary(op, left_value, right_value))
+            }
+        }
+    }
+
+derive evaluate(expression: Expression, scope: Scope) -> Result[Int, String]:
+    route expression: {
+        Expression.Number(value: number): Result.Ok(value: number)
+        Expression.Variable(name: name): {
+            route lookup(scope, name): {
+                Option.Some(value: number): Result.Ok(value: number)
+                Option.None(): Result.Err(error: "unbound rule variable `{name}`")
+            }
+        }
+        Expression.Binary(op: op, left: left, right: right):
+            evaluate_binary(op, left, right, scope)
+        Expression.IfZero(condition: condition, zero: zero, nonzero: nonzero): {
+            route evaluate(condition, scope): {
+                Result.Err(error: message): Result.Err(error: message)
+                Result.Ok(value: condition_value):
+                    if condition_value == 0:
+                        evaluate(zero, scope)
+                    else:
+                        evaluate(nonzero, scope)
+            }
+        }
+        Expression.Negate(value: inner): {
+            route evaluate(inner, scope): {
+                Result.Err(error: message): Result.Err(error: message)
+                Result.Ok(value: number): Result.Ok(value: 0 - number)
+            }
+        }
+    }
+
+derive collect_variables(expression: Expression, names: [String]) -> [String]:
+    route expression: {
+        Expression.Number(value: _): names
+        Expression.Variable(name: name): list_append_builtin(names, name)
+        Expression.Binary(op: _, left: left, right: right):
+            collect_variables(right, collect_variables(left, names))
+        Expression.IfZero(condition: condition, zero: zero, nonzero: nonzero):
+            collect_variables(
+                nonzero,
+                collect_variables(zero, collect_variables(condition, names))
+            )
+        Expression.Negate(value: inner): collect_variables(inner, names)
+    }
+
+derive append_if_missing(names: [String], scope: Scope, name: String) -> [String]:
+    route lookup(scope, name): {
+        Option.Some(value: _): names
+        Option.None(): list_append_builtin(names, name)
+    }
+
+derive missing_variables(expression: Expression, scope: Scope) -> [String]:
+    let referenced: [String] <- collect_variables(expression, [])
+    var missing: [String] <- []
+    for name in referenced:
+        missing: append_if_missing(missing, scope, name)
+    missing
+
+derive operator_text(op: BinaryOperator) -> String:
+    route op: {
+        BinaryOperator.Add(): "+"
+        BinaryOperator.Multiply(): "*"
+        BinaryOperator.GreaterThan(): ">"
+    }
+
+derive render(expression: Expression) -> String:
+    route expression: {
+        Expression.Number(value: number): "{number}"
+        Expression.Variable(name: name): name
+        Expression.Binary(op: op, left: left, right: right):
+            "({render(left)} {operator_text(op)} {render(right)})"
+        Expression.IfZero(condition: condition, zero: zero, nonzero: nonzero):
+            "if0({render(condition)}, {render(zero)}, {render(nonzero)})"
+        Expression.Negate(value: inner): "(-{render(inner)})"
+    }
+
+shift main():
+    assert(missing_variables(sample_rule(), sample_scope()).length == 0, "bound rule variables")
+    assert(
+        missing_variables(sample_rule_with_missing_name(), sample_scope()).length == 1,
+        "static variable collection",
+    )
+    println("rule: {render(sample_rule())}")
+    route evaluate(sample_rule(), sample_scope()): {
+        Result.Ok(value: total): assert(total == 345, "evaluate nested pricing rule")
+        Result.Err(error: message): assert(false, "valid rule failed: {message}")
+    }
+    route evaluate(sample_rule_with_missing_name(), sample_scope()): {
+        Result.Err(error: message):
+            assert(
+                message == "unbound rule variable `missing_rate`",
+                "report missing binding"
+            )
+        Result.Ok(value: _): assert(false, "unbound rule variable was accepted")
+    }
+    println("total: 345")
