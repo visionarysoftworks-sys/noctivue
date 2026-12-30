@@ -89,6 +89,9 @@ struct TypeChecker<'s> {
     /// the outer loop); match arms do not touch it (transparent).
     loop_depth: usize,
     ui_provider_enabled: bool,
+    ui_model_names: HashSet<String>,
+    ui_surfaces: HashMap<String, UiSurfaceSignature>,
+    ui_copy_structs: HashSet<String>,
 }
 
 /// A collected type definition used for field resolution.
@@ -96,6 +99,247 @@ struct TypeChecker<'s> {
 enum TypeDef {
     Struct(Vec<(String, Ty)>),
     Enum(Vec<(String, Vec<Ty>)>),
+}
+
+#[derive(Clone, Copy)]
+enum UiPropertyType {
+    Int,
+    Float,
+    Bool,
+    String,
+    Space,
+    Tone,
+    IconName,
+    AssetRef,
+    Choices,
+}
+
+struct UiPropertySpec {
+    name: &'static str,
+    ty: UiPropertyType,
+    optional: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UiChildren {
+    Leaf,
+    Many,
+    One,
+    KeyedRows,
+}
+
+struct UiComponentSpec {
+    properties: Vec<UiPropertySpec>,
+    children: UiChildren,
+    events: &'static [&'static str],
+}
+
+fn ui_prop(name: &'static str, ty: UiPropertyType, optional: bool) -> UiPropertySpec {
+    UiPropertySpec { name, ty, optional }
+}
+
+fn ui_component_spec(name: &str) -> Option<UiComponentSpec> {
+    use UiChildren::{KeyedRows, Leaf, Many, One};
+    use UiPropertyType::{AssetRef, Bool, Choices, Float, IconName, Int, Space, String, Tone};
+
+    let (properties, children, events) = match name {
+        "column" | "row" => (
+            vec![ui_prop("gap", Space, true), ui_prop("padding", Space, true)],
+            Many,
+            &[][..],
+        ),
+        "grid" => (
+            vec![ui_prop("columns", Int, false), ui_prop("gap", Space, true)],
+            Many,
+            &[][..],
+        ),
+        "stack" => (vec![], Many, &[][..]),
+        "scroll" => (vec![], One, &[][..]),
+        "lazy_column" => (
+            vec![ui_prop("gap", Space, true)],
+            KeyedRows,
+            &[][..],
+        ),
+        "card" => (vec![ui_prop("padding", Space, true)], Many, &[][..]),
+        "spacer" => (vec![ui_prop("size", Float, true)], Leaf, &[][..]),
+        "positioned" => (
+            vec![ui_prop("x", Float, false), ui_prop("y", Float, false)],
+            One,
+            &[][..],
+        ),
+        "canvas" => (
+            vec![
+                ui_prop("width", Float, false),
+                ui_prop("height", Float, false),
+                ui_prop("label", String, false),
+            ],
+            Leaf,
+            &["tap", "pointer_move"][..],
+        ),
+        "text" => (
+            vec![ui_prop("value", String, false), ui_prop("tone", Tone, true)],
+            Leaf,
+            &[][..],
+        ),
+        "heading" => (
+            vec![
+                ui_prop("value", String, false),
+                ui_prop("level", Int, true),
+            ],
+            Leaf,
+            &[][..],
+        ),
+        "paragraph" => (vec![ui_prop("value", String, false)], Leaf, &[][..]),
+        "icon" => (
+            vec![
+                ui_prop("name", IconName, false),
+                ui_prop("label", String, true),
+            ],
+            Leaf,
+            &[][..],
+        ),
+        "image" => (
+            vec![
+                ui_prop("source", AssetRef, false),
+                ui_prop("alt", String, false),
+                ui_prop("width", Float, true),
+                ui_prop("height", Float, true),
+            ],
+            Leaf,
+            &[][..],
+        ),
+        "divider" => (vec![], Leaf, &[][..]),
+        "progress" => (
+            vec![
+                ui_prop("value", Float, true),
+                ui_prop("label", String, true),
+            ],
+            Leaf,
+            &[][..],
+        ),
+        "button" => (
+            vec![
+                ui_prop("label", String, false),
+                ui_prop("enabled", Bool, true),
+            ],
+            Leaf,
+            &["tap", "focus_change"][..],
+        ),
+        "text_field" => (
+            vec![
+                ui_prop("value", String, false),
+                ui_prop("label", String, false),
+                ui_prop("enabled", Bool, true),
+                ui_prop("placeholder", String, true),
+            ],
+            Leaf,
+            &["change", "submit", "focus_change"][..],
+        ),
+        "text_area" => (
+            vec![
+                ui_prop("value", String, false),
+                ui_prop("label", String, false),
+                ui_prop("enabled", Bool, true),
+                ui_prop("rows", Int, true),
+                ui_prop("placeholder", String, true),
+            ],
+            Leaf,
+            &["change", "focus_change"][..],
+        ),
+        "check_box" | "switch" => (
+            vec![
+                ui_prop("checked", Bool, false),
+                ui_prop("label", String, false),
+                ui_prop("enabled", Bool, true),
+            ],
+            Leaf,
+            &["change", "focus_change"][..],
+        ),
+        "radio_button" => (
+            vec![
+                ui_prop("selected", Bool, false),
+                ui_prop("label", String, false),
+                ui_prop("enabled", Bool, true),
+            ],
+            Leaf,
+            &["change", "focus_change"][..],
+        ),
+        "slider" => (
+            vec![
+                ui_prop("value", Float, false),
+                ui_prop("min", Float, false),
+                ui_prop("max", Float, false),
+                ui_prop("label", String, false),
+                ui_prop("step", Float, true),
+                ui_prop("enabled", Bool, true),
+            ],
+            Leaf,
+            &["change", "focus_change"][..],
+        ),
+        "select" => (
+            vec![
+                ui_prop("value", String, false),
+                ui_prop("options", Choices, false),
+                ui_prop("label", String, false),
+                ui_prop("enabled", Bool, true),
+            ],
+            Leaf,
+            &["change", "focus_change"][..],
+        ),
+        "dialog" => (
+            vec![
+                ui_prop("open", Bool, false),
+                ui_prop("title", String, false),
+            ],
+            Many,
+            &["change"][..],
+        ),
+        _ => return None,
+    };
+    Some(UiComponentSpec {
+        properties,
+        children,
+        events,
+    })
+}
+
+struct UiSurfaceSignature {
+    params: Vec<(String, Ty)>,
+}
+
+fn ui_copy_eligible(ty: &Ty, copy_structs: &HashSet<String>) -> bool {
+    match ty {
+        Ty::Int
+        | Ty::Int8
+        | Ty::Int16
+        | Ty::Int32
+        | Ty::UInt
+        | Ty::UInt8
+        | Ty::UInt16
+        | Ty::UInt32
+        | Ty::Float
+        | Ty::Float32
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Unit
+        | Ty::String
+        | Ty::Pointer(_, _)
+        | Ty::Reference(_, false) => true,
+        Ty::Option(inner) => ui_copy_eligible(inner, copy_structs),
+        Ty::Result(ok, err) => {
+            ui_copy_eligible(ok, copy_structs) && ui_copy_eligible(err, copy_structs)
+        }
+        Ty::FixedArray(inner, _) => ui_copy_eligible(inner, copy_structs),
+        Ty::Tuple(items) => items.iter().all(|item| ui_copy_eligible(item, copy_structs)),
+        Ty::Named(name, _) => {
+            name == "Ptr" || is_ui_token_family(name) || copy_structs.contains(name)
+        }
+        Ty::List(_)
+        | Ty::Reference(_, true)
+        | Ty::Unknown
+        | Ty::Error
+        | Ty::Fn(_, _) => false,
+    }
 }
 
 fn alias_references(
@@ -933,6 +1177,9 @@ impl<'s> TypeChecker<'s> {
             lvalue_depth: 0,
             loop_depth: 0,
             ui_provider_enabled: false,
+            ui_model_names: HashSet::new(),
+            ui_surfaces: HashMap::new(),
+            ui_copy_structs: HashSet::new(),
         };
         // Register built-in functions so calls to them type-check.
         tc.fn_sigs
@@ -1575,6 +1822,124 @@ impl<'s> TypeChecker<'s> {
             }
         }
 
+        if self.ui_provider_enabled {
+            self.type_defs
+                .entry("Choice".into())
+                .or_insert_with(|| {
+                    TypeDef::Struct(vec![
+                        ("id".into(), Ty::String),
+                        ("label".into(), Ty::String),
+                    ])
+                });
+            self.type_defs
+                .insert("TapEvent".into(), TypeDef::Struct(Vec::new()));
+            self.type_defs.insert(
+                "SubmitEvent".into(),
+                TypeDef::Struct(vec![("value".into(), Ty::String)]),
+            );
+            self.type_defs.insert(
+                "FocusEvent".into(),
+                TypeDef::Struct(vec![("focused".into(), Ty::Bool)]),
+            );
+            self.type_defs.insert(
+                "PointerEvent".into(),
+                TypeDef::Struct(vec![("x".into(), Ty::Float), ("y".into(), Ty::Float)]),
+            );
+        }
+
+        for item in &program.items {
+            let Item::UiModel(model) = unwrap_export_ref(item) else {
+                continue;
+            };
+            let mut env = LocalEnv::new(&[], &Ty::Unit);
+            let mut fields = Vec::new();
+            let mut field_names = HashSet::new();
+            for stmt in &model.body.stmts {
+                let (name, ty, span) = match stmt {
+                    Stmt::UiField(field) => {
+                        let expected = self.lower_ty(&field.ty);
+                        let mut value = self.infer_expr(&field.value, &mut env);
+                        coerce_numeric_literal(&mut value, &expected);
+                        if !value.ty.compatible_with(&expected) {
+                            self.emit_mismatch(
+                                &expected,
+                                &value.ty,
+                                &field.span,
+                                "UI model field initializer",
+                            );
+                        }
+                        (field.name.clone(), expected, field.span.clone())
+                    }
+                    Stmt::Decl(field) => {
+                        let value = self.infer_expr(&field.value, &mut env);
+                        (field.name.clone(), value.ty, field.span.clone())
+                    }
+                    _ => {
+                        self.sink.emit(
+                            Diagnostic::error("UI model bodies may contain only field declarations")
+                                .with_span(model.span.clone(), "not a model field")
+                                .with_code("E0210"),
+                        );
+                        continue;
+                    }
+                };
+                if !field_names.insert(name.clone()) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "UI model `{}` declares field `{name}` more than once",
+                            model.name
+                        ))
+                        .with_span(span, "duplicate model field")
+                        .with_code("E0200"),
+                    );
+                    continue;
+                }
+                env.bind(name.clone(), ty.clone());
+                fields.push((name, ty));
+            }
+            self.type_defs
+                .insert(model.name.clone(), TypeDef::Struct(fields));
+            self.ui_model_names.insert(model.name.clone());
+        }
+
+        loop {
+            let copyable = self
+                .type_defs
+                .iter()
+                .filter_map(|(name, definition)| match definition {
+                    TypeDef::Struct(fields)
+                        if fields
+                            .iter()
+                            .all(|(_, ty)| ui_copy_eligible(ty, &self.ui_copy_structs)) =>
+                    {
+                        Some(name.clone())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let previous_len = self.ui_copy_structs.len();
+            self.ui_copy_structs.extend(copyable);
+            if self.ui_copy_structs.len() == previous_len {
+                break;
+            }
+        }
+
+        if self.ui_provider_enabled {
+            for item in &program.items {
+                if let Item::UiSurface(surface) = unwrap_export_ref(item) {
+                    let params = surface
+                        .params
+                        .iter()
+                        .map(|param| (param.name.clone(), self.lower_ty(&param.ty)))
+                        .collect();
+                    self.ui_surfaces.insert(
+                        surface.name.clone(),
+                        UiSurfaceSignature { params },
+                    );
+                }
+            }
+        }
+
         let (constants, constant_cycle) = order_constants(constants, constant_dependencies);
         if let Some(index) = constant_cycle {
             self.sink.emit(
@@ -1594,7 +1959,7 @@ impl<'s> TypeChecker<'s> {
         // Pass 2: collect all function signatures (needed for callee resolution).
         for item in &program.items {
             match unwrap_export_ref(item) {
-                Item::Function(f) => {
+                Item::Function(f) | Item::UiPulse(f) => {
                     let params: Vec<Ty> = f.params.iter().map(|p| self.lower_ty(&p.ty)).collect();
                     let ret = match &f.return_ty {
                         Some(t) => self.lower_ty(t),
@@ -1661,6 +2026,7 @@ impl<'s> TypeChecker<'s> {
                 _ => {}
             }
         }
+        self.check_ui_surfaces(&program.items);
 
         let mut methods_for_inference = Vec::new();
         for item in &program.items {
@@ -1797,7 +2163,7 @@ impl<'s> TypeChecker<'s> {
         let mut functions: Vec<Function> = Vec::new();
         for item in program.items {
             let item = unwrap_export(item);
-            if let Item::Function(f) = item {
+            if let Item::Function(f) | Item::UiPulse(f) = item {
                 if f.is_c_abi_export {
                     self.validate_exported_c_abi(&f);
                 }
@@ -2407,6 +2773,601 @@ impl<'s> TypeChecker<'s> {
     }
 
     // ── Block / statement checking ────────────────────────────────────────────
+
+    fn check_ui_surfaces(&mut self, items: &[Item]) {
+        if !self.ui_provider_enabled {
+            return;
+        }
+        for item in items {
+            let Item::UiSurface(surface) = unwrap_export_ref(item) else {
+                continue;
+            };
+            let Some(signature) = self.ui_surfaces.get(&surface.name) else {
+                continue;
+            };
+            let params = signature.params.clone();
+            let mut env = LocalEnv::new(&params, &Ty::Unit);
+            for stmt in &surface.body.stmts {
+                self.check_ui_stmt(stmt, &mut env, None);
+            }
+        }
+        for item in items {
+            let Item::UiBind(binding) = unwrap_export_ref(item) else {
+                continue;
+            };
+            self.check_ui_bind(binding);
+        }
+    }
+
+    fn check_ui_bind(&mut self, binding: &ast::UiBindDecl) {
+        let Expr::Call(call) = &binding.target else {
+            self.emit_ui_error(
+                &binding.target.span(),
+                "a UI bind target must call a declared surface",
+            );
+            return;
+        };
+        let Expr::Ident(surface_name, _) = call.callee.as_ref() else {
+            self.emit_ui_error(&call.span, "a UI bind target must name a surface");
+            return;
+        };
+        let Some(signature) = self.ui_surfaces.get(surface_name) else {
+            self.emit_ui_error(
+                &call.span,
+                &format!("UI bind target `{surface_name}` is not a declared surface"),
+            );
+            return;
+        };
+        let params = signature.params.clone();
+        let mut supplied = HashSet::new();
+        let mut env = LocalEnv::new(&[], &Ty::Unit);
+        for (index, arg) in call.args.iter().enumerate() {
+            let label = arg
+                .label
+                .as_deref()
+                .or_else(|| params.get(index).map(|(param, _)| param.as_str()));
+            let Some(label) = label else {
+                self.emit_ui_error(&arg.span, "too many arguments for the bound surface");
+                self.infer_expr(&arg.value, &mut env);
+                continue;
+            };
+            let Some((_, expected)) = params.iter().find(|(param, _)| param == label) else {
+                self.emit_ui_error(
+                    &arg.span,
+                    &format!("surface `{surface_name}` has no parameter `{label}`"),
+                );
+                self.infer_expr(&arg.value, &mut env);
+                continue;
+            };
+            if !supplied.insert(label.to_string()) {
+                self.emit_ui_error(
+                    &arg.span,
+                    &format!("surface parameter `{label}` is supplied more than once"),
+                );
+                continue;
+            }
+            let actual = match &arg.value {
+                Expr::Ident(model, span)
+                    if self.ui_model_names.contains(model)
+                        && matches!(expected, Ty::Named(expected_model, _) if expected_model == model) =>
+                {
+                    TypedExpr {
+                        ty: expected.clone(),
+                        kind: TypedExprKind::Ident(model.clone()),
+                        span: span.clone(),
+                    }
+                }
+                _ => self.infer_expr(&arg.value, &mut env),
+            };
+            if !actual.ty.compatible_with(expected) {
+                self.emit_mismatch(expected, &actual.ty, &arg.span, "UI bind model argument");
+            }
+        }
+        for (param, _) in &params {
+            if !supplied.contains(param) {
+                self.emit_ui_error(
+                    &call.span,
+                    &format!("UI bind is missing surface parameter `{param}`"),
+                );
+            }
+        }
+        if binding.body.stmts.len() != 1 {
+            self.emit_ui_error(
+                &binding.body.span,
+                "a UI bind must contain exactly one window host",
+            );
+        }
+        for stmt in &binding.body.stmts {
+            let Stmt::Expr(Expr::Call(host)) = stmt else {
+                self.emit_ui_error(
+                    &ui_stmt_span(stmt),
+                    "a UI bind body must contain a `window` host call",
+                );
+                continue;
+            };
+            if !matches!(host.callee.as_ref(), Expr::Ident(name, _) if name == "window") {
+                self.emit_ui_error(&host.span, "a UI bind body must contain a `window` host call");
+                for arg in &host.args {
+                    self.infer_expr(&arg.value, &mut env);
+                }
+                continue;
+            }
+            let named_title = host.args.len() == 1
+                && host.args.first().and_then(|arg| arg.label.as_deref()) == Some("title");
+            let positional_title = host.args.len() == 1
+                && host.args.first().is_some_and(|arg| arg.label.is_none());
+            if !named_title && !positional_title {
+                self.emit_ui_error(
+                    &host.span,
+                    "a v1 `window` host requires one String title",
+                );
+            }
+            for arg in &host.args {
+                if arg.label.as_deref().is_some_and(|label| label != "title") {
+                    self.emit_ui_error(&arg.span, "a v1 `window` host accepts only `title`");
+                }
+                let value = self.infer_expr(&arg.value, &mut env);
+                if !value.ty.compatible_with(&Ty::String) {
+                    self.emit_mismatch(&Ty::String, &value.ty, &arg.span, "window title");
+                }
+            }
+        }
+    }
+
+    fn check_ui_stmt(&mut self, stmt: &Stmt, env: &mut LocalEnv, parent: Option<&str>) {
+        match stmt {
+            Stmt::Expr(Expr::Call(call)) => self.check_ui_call(call, env, parent),
+            Stmt::UiFor(builder) if parent == Some("lazy_column") => {
+                let iterable = self.infer_expr(&builder.iterable, env);
+                let item_ty = match iterable.ty {
+                    Ty::List(inner) => *inner,
+                    Ty::Unknown | Ty::Error => Ty::Unknown,
+                    other => {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "`lazy_column` rows require a list, found `{other}`"
+                            ))
+                            .with_span(builder.iterable.span(), "row source")
+                            .with_code("E0200"),
+                        );
+                        Ty::Error
+                    }
+                };
+                let mut row_env = env.child();
+                row_env.bind(builder.binding.clone(), item_ty);
+                let key = self.infer_expr(&builder.key, &mut row_env);
+                if !matches!(key.ty, Ty::Int | Ty::String | Ty::Unknown | Ty::Error) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "keyed UI rows require an `Int` or `String` key, found `{}`",
+                            key.ty
+                        ))
+                        .with_span(builder.key.span(), "row key")
+                        .with_code("E0200"),
+                    );
+                }
+                for child in &builder.body.stmts {
+                    self.check_ui_stmt(child, &mut row_env, Some("row_builder"));
+                }
+            }
+            Stmt::UiFor(builder) => self.emit_ui_error(
+                &builder.span,
+                "keyed `for` rows are only valid as direct children of `lazy_column`",
+            ),
+            _ => self.emit_ui_error(
+                &ui_stmt_span(stmt),
+                "UI surfaces may contain component calls and typed event blocks only",
+            ),
+        }
+    }
+
+    fn check_ui_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv, parent: Option<&str>) {
+        let Expr::Ident(name, _) = call.callee.as_ref() else {
+            self.emit_ui_error(&call.span, "UI component calls must use a component name");
+            for arg in &call.args {
+                self.infer_expr(&arg.value, env);
+            }
+            return;
+        };
+        if let Some(spec) = ui_component_spec(name) {
+            if name == "positioned" && parent != Some("stack") {
+                self.emit_ui_error(
+                    &call.span,
+                    "`positioned` is only valid as a direct child of `stack`",
+                );
+            }
+            self.check_ui_component_args(call, name, &spec, env);
+            self.check_ui_component_children(call, name, &spec, env);
+            return;
+        }
+        if let Some(signature) = self.ui_surfaces.get(name) {
+            let params = signature.params.clone();
+            self.check_ui_surface_args(call, name, &params, env);
+            if call.trailing_block.is_some() {
+                self.emit_ui_error(
+                    &call.span,
+                    "a surface call uses its declared tree and cannot take an inline child block",
+                );
+            }
+            return;
+        }
+        self.emit_ui_error(&call.span, &format!("unknown UI component or surface `{name}`"));
+        for arg in &call.args {
+            self.infer_expr(&arg.value, env);
+        }
+        if let Some(block) = &call.trailing_block {
+            for stmt in &block.stmts {
+                self.check_ui_stmt(stmt, env, Some(name));
+            }
+        }
+    }
+
+    fn check_ui_component_args(
+        &mut self,
+        call: &ast::CallExpr,
+        name: &str,
+        spec: &UiComponentSpec,
+        env: &mut LocalEnv,
+    ) {
+        let mut supplied = HashSet::new();
+        for arg in &call.args {
+            let Some(label) = arg.label.as_deref() else {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI component `{name}` properties must be named"
+                    ))
+                    .with_span(arg.span.clone(), "expected `property: value`")
+                    .with_code("E0200"),
+                );
+                self.infer_expr(&arg.value, env);
+                continue;
+            };
+            let Some(property) = spec.properties.iter().find(|property| property.name == label)
+            else {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI component `{name}` has no property `{label}`"
+                    ))
+                    .with_span(arg.span.clone(), "unknown component property")
+                    .with_code("E0200"),
+                );
+                self.infer_expr(&arg.value, env);
+                continue;
+            };
+            if !supplied.insert(label.to_string()) {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI component `{name}` receives property `{label}` more than once"
+                    ))
+                    .with_span(arg.span.clone(), "duplicate component property")
+                    .with_code("E0200"),
+                );
+            }
+            let expected = self.ui_property_type(property.ty);
+            let mut value = self.infer_expr(&arg.value, env);
+            coerce_numeric_literal(&mut value, &expected);
+            if !value.ty.compatible_with(&expected) {
+                self.emit_mismatch(&expected, &value.ty, &arg.span, "UI component property");
+            }
+            if label == "options" {
+                self.check_static_choice_ids(&arg.value);
+            }
+        }
+        for property in &spec.properties {
+            if !property.optional && !supplied.contains(property.name) {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI component `{name}` requires property `{}`",
+                        property.name
+                    ))
+                    .with_span(call.span.clone(), "missing required property")
+                    .with_code("E0200"),
+                );
+            }
+        }
+    }
+
+    fn check_static_choice_ids(&mut self, expression: &Expr) {
+        let Expr::ListLit(list) = expression else {
+            return;
+        };
+        let mut ids = HashMap::<String, Span>::new();
+        for choice in &list.elements {
+            let Expr::Call(call) = choice else {
+                continue;
+            };
+            if !matches!(call.callee.as_ref(), Expr::Ident(name, _) if name == "Choice") {
+                continue;
+            }
+            let Some(id) = call.args.iter().find(|arg| arg.label.as_deref() == Some("id")) else {
+                continue;
+            };
+            let Expr::Literal(Literal::String(id), span) = &id.value else {
+                continue;
+            };
+            if ids.insert(id.clone(), span.clone()).is_some() {
+                self.emit_ui_error(span, "select choice IDs must be unique");
+            }
+        }
+    }
+
+    fn ui_property_type(&self, property: UiPropertyType) -> Ty {
+        match property {
+            UiPropertyType::Int => Ty::Int,
+            UiPropertyType::Float => Ty::Float,
+            UiPropertyType::Bool => Ty::Bool,
+            UiPropertyType::String => Ty::String,
+            UiPropertyType::Space => Ty::Named("Space".into(), Vec::new()),
+            UiPropertyType::Tone => Ty::Named("Tone".into(), Vec::new()),
+            UiPropertyType::IconName => Ty::Named("IconName".into(), Vec::new()),
+            UiPropertyType::AssetRef => Ty::Named("AssetRef".into(), Vec::new()),
+            UiPropertyType::Choices => Ty::List(Box::new(Ty::Named("Choice".into(), Vec::new()))),
+        }
+    }
+
+    fn check_ui_surface_args(
+        &mut self,
+        call: &ast::CallExpr,
+        name: &str,
+        params: &[(String, Ty)],
+        env: &mut LocalEnv,
+    ) {
+        let mut supplied = HashSet::new();
+        for arg in &call.args {
+            let Some(label) = arg.label.as_deref() else {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI surface `{name}` arguments must be named"
+                    ))
+                    .with_span(arg.span.clone(), "expected `parameter: value`")
+                    .with_code("E0200"),
+                );
+                self.infer_expr(&arg.value, env);
+                continue;
+            };
+            let Some((_, expected)) = params.iter().find(|(param, _)| param == label) else {
+                self.sink.emit(
+                    Diagnostic::error(format!("UI surface `{name}` has no parameter `{label}`"))
+                        .with_span(arg.span.clone(), "unknown surface parameter")
+                        .with_code("E0200"),
+                );
+                self.infer_expr(&arg.value, env);
+                continue;
+            };
+            if !supplied.insert(label.to_string()) {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI surface `{name}` receives parameter `{label}` more than once"
+                    ))
+                    .with_span(arg.span.clone(), "duplicate surface argument")
+                    .with_code("E0200"),
+                );
+            }
+            let mut value = self.infer_expr(&arg.value, env);
+            coerce_numeric_literal(&mut value, expected);
+            if !value.ty.compatible_with(expected) {
+                self.emit_mismatch(expected, &value.ty, &arg.span, "UI surface argument");
+            }
+        }
+        for (param, _) in params {
+            if !supplied.contains(param) {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI surface `{name}` requires parameter `{param}`"
+                    ))
+                    .with_span(call.span.clone(), "missing surface argument")
+                    .with_code("E0200"),
+                );
+            }
+        }
+    }
+
+    fn check_ui_component_children(
+        &mut self,
+        call: &ast::CallExpr,
+        name: &str,
+        spec: &UiComponentSpec,
+        env: &mut LocalEnv,
+    ) {
+        let Some(block) = &call.trailing_block else {
+            if matches!(spec.children, UiChildren::One | UiChildren::KeyedRows) {
+                self.emit_ui_error(&call.span, &format!("`{name}` requires a child block"));
+            }
+            return;
+        };
+        let mut events = HashSet::new();
+        let mut children = Vec::new();
+        let mut rows = Vec::new();
+        for stmt in &block.stmts {
+            match stmt {
+                Stmt::UiEvent(handler) => {
+                    if !spec.events.contains(&handler.event.as_str()) {
+                        self.emit_ui_error(
+                            &handler.span,
+                            &format!("`{name}` does not support `{}` events", handler.event),
+                        );
+                    }
+                    if !events.insert(handler.event.as_str()) {
+                        self.emit_ui_error(
+                            &handler.span,
+                            &format!("`{name}` has more than one `{}` handler", handler.event),
+                        );
+                    }
+                    self.check_ui_event(name, handler, env);
+                }
+                Stmt::UiFor(builder) => rows.push(builder),
+                Stmt::Expr(Expr::Call(child)) => children.push(child),
+                _ => self.emit_ui_error(
+                    &ui_stmt_span(stmt),
+                    "component blocks may contain child calls and typed event blocks only",
+                ),
+            }
+        }
+        match spec.children {
+            UiChildren::Leaf if !children.is_empty() || !rows.is_empty() => self.emit_ui_error(
+                &block.span,
+                &format!("`{name}` does not accept child components"),
+            ),
+            UiChildren::One if children.len() != 1 || !rows.is_empty() => self.emit_ui_error(
+                &block.span,
+                &format!("`{name}` requires exactly one child component"),
+            ),
+            UiChildren::KeyedRows if !children.is_empty() || rows.len() != 1 => self.emit_ui_error(
+                &block.span,
+                "`lazy_column` requires exactly one keyed `for` row builder",
+            ),
+            UiChildren::Many if !rows.is_empty() => self.emit_ui_error(
+                &block.span,
+                "keyed `for` row builders are only valid inside `lazy_column`",
+            ),
+            _ => {}
+        }
+        for child in children {
+            self.check_ui_call(child, env, Some(name));
+        }
+        for row in rows {
+            if spec.children == UiChildren::KeyedRows {
+                self.check_ui_stmt(&Stmt::UiFor((*row).clone()), env, Some("lazy_column"));
+            }
+        }
+    }
+
+    fn check_ui_event(&mut self, component: &str, handler: &ast::UiEventHandler, env: &LocalEnv) {
+        let Some(payload_ty) = self.ui_event_type(component, &handler.event) else {
+            return;
+        };
+        if handler.params.len() != 1 {
+            self.emit_ui_error(
+                &handler.span,
+                &format!(
+                    "`{}` handlers require exactly one typed event parameter",
+                    handler.event
+                ),
+            );
+        }
+        let mut event_env = env.child();
+        let mut names = HashSet::new();
+        for capture in &handler.captures {
+            if !names.insert(capture.name.as_str()) {
+                self.emit_ui_error(&capture.span, "event capture is listed more than once");
+                continue;
+            }
+            let Some(binding) = env.lookup_binding(&capture.name) else {
+                self.emit_unknown_ident(&capture.name, &capture.span, env);
+                continue;
+            };
+            match capture.mode {
+                ast::CaptureMode::Mutable => {
+                    if !matches!(
+                        &binding.ty,
+                        Ty::Named(model, _) if self.ui_model_names.contains(model)
+                    ) {
+                        self.emit_ui_error(
+                            &capture.span,
+                            "mutable event captures must name a UI model",
+                        );
+                    }
+                    event_env.bind_mut(
+                        capture.name.clone(),
+                        Ty::Reference(Box::new(binding.ty.clone()), true),
+                    );
+                }
+                ast::CaptureMode::Shared => {
+                    self.emit_ui_error(
+                        &capture.span,
+                        "shared-reference event captures are not supported; use `&mut model` or `copy`",
+                    );
+                    event_env.bind(capture.name.clone(), binding.ty.clone());
+                }
+                ast::CaptureMode::Value => {
+                    if !self.ui_type_is_copy(&binding.ty) {
+                        self.emit_ui_error(
+                            &capture.span,
+                            "value event captures must have a `Copy` type; use `copy expression as local`",
+                        );
+                    }
+                    event_env.bind(capture.name.clone(), binding.ty.clone());
+                }
+            }
+        }
+        for capture in &handler.copy_captures {
+            if !names.insert(capture.name.as_str()) {
+                self.emit_ui_error(&capture.span, "event capture is listed more than once");
+                continue;
+            }
+            let mut capture_env = env.clone();
+            let value = self.infer_expr(&capture.expression, &mut capture_env);
+            if !self.ui_type_is_copy(&value.ty) {
+                self.emit_ui_error(
+                    &capture.span,
+                    "`copy` event captures require a `Copy` value",
+                );
+            }
+            event_env.bind(capture.name.clone(), value.ty);
+        }
+        if let Some(param) = handler.params.first() {
+            if let Some(annotation) = &param.ty {
+                let annotated_ty = self.lower_ty(annotation);
+                if !annotated_ty.compatible_with(&payload_ty) {
+                    self.emit_mismatch(
+                        &payload_ty,
+                        &annotated_ty,
+                        &param.span,
+                        "UI event parameter",
+                    );
+                }
+            }
+            if !names.insert(param.name.as_str()) {
+                self.emit_ui_error(&param.span, "event parameter conflicts with a capture");
+            }
+            event_env.bind(param.name.clone(), payload_ty);
+        }
+        if ui_block_has_await(&handler.body) {
+            self.emit_ui_error(
+                &handler.span,
+                "event handlers are synchronous and cannot contain `await`",
+            );
+        }
+        let previous_effect = self.current_effect;
+        let previous_loop_depth = self.loop_depth;
+        self.current_effect = ast::FunctionEffect::Effectful;
+        self.loop_depth = 0;
+        self.check_block(&handler.body, &mut event_env);
+        self.current_effect = previous_effect;
+        self.loop_depth = previous_loop_depth;
+    }
+
+    fn ui_event_type(&self, component: &str, event: &str) -> Option<Ty> {
+        let event_ty = match event {
+            "tap" => "TapEvent",
+            "submit" => "SubmitEvent",
+            "focus_change" => "FocusEvent",
+            "pointer_move" => "PointerEvent",
+            "change" => {
+                let value_ty = match component {
+                    "check_box" | "switch" | "radio_button" | "dialog" => Ty::Bool,
+                    "slider" => Ty::Float,
+                    "text_field" | "text_area" | "select" => Ty::String,
+                    _ => return None,
+                };
+                return Some(Ty::Named("ChangeEvent".into(), vec![value_ty]));
+            }
+            _ => return None,
+        };
+        Some(Ty::Named(event_ty.into(), Vec::new()))
+    }
+
+    fn ui_type_is_copy(&self, ty: &Ty) -> bool {
+        ui_copy_eligible(ty, &self.ui_copy_structs)
+    }
+
+    fn emit_ui_error(&mut self, span: &Span, message: &str) {
+        self.sink.emit(
+            Diagnostic::error(message)
+                .with_span(span.clone(), "UI DSL contract violation")
+                .with_code("E0200"),
+        );
+    }
 
     fn check_block(&mut self, block: &Block, env: &mut LocalEnv) -> Vec<TypedStmt> {
         let mut stmts = Vec::new();
@@ -5296,6 +6257,9 @@ impl<'s> TypeChecker<'s> {
     fn resolve_field(&mut self, obj_ty: &Ty, field: &str, span: &Span) -> Ty {
         match obj_ty {
             Ty::Reference(inner, _) => self.resolve_field(inner, field, span),
+            Ty::Named(name, args) if name == "ChangeEvent" && field == "value" => {
+                args.first().cloned().unwrap_or(Ty::Unknown)
+            }
             Ty::Named(name, _) => {
                 if let Some(TypeDef::Struct(fields)) = self.type_defs.get(name.as_str()) {
                     if let Some((_, ty)) = fields.iter().find(|(n, _)| n == field) {
@@ -5484,6 +6448,146 @@ fn is_ui_token_family(name: &str) -> bool {
         name,
         "Space" | "Color" | "Typography" | "Shape" | "Elevation" | "Tone"
     )
+}
+
+fn ui_stmt_span(stmt: &Stmt) -> Span {
+    match stmt {
+        Stmt::Let(value) => value.span.clone(),
+        Stmt::Var(value) => value.span.clone(),
+        Stmt::State(value) => value.span.clone(),
+        Stmt::Assign(value) => value.span.clone(),
+        Stmt::Expr(value) => value.span(),
+        Stmt::Return(value) => value.span.clone(),
+        Stmt::Break(value) => value.span.clone(),
+        Stmt::Continue(span) => span.clone(),
+        Stmt::Defer(value) => value.span.clone(),
+        Stmt::If(value) => value.span.clone(),
+        Stmt::While(value) => value.span.clone(),
+        Stmt::Loop(value) => value.span.clone(),
+        Stmt::For(value) => value.span.clone(),
+        Stmt::Match(value) => value.span.clone(),
+        Stmt::Unsafe(value) => value.span.clone(),
+        Stmt::Function(value) => value.span.clone(),
+        Stmt::Task(value) => value.span.clone(),
+        Stmt::Struct(value) => value.span.clone(),
+        Stmt::BareField(value) => value.span.clone(),
+        Stmt::Decl(value) => value.span.clone(),
+        Stmt::UiEvent(value) => value.span.clone(),
+        Stmt::UiFor(value) => value.span.clone(),
+        Stmt::UiField(value) => value.span.clone(),
+    }
+}
+
+fn ui_block_has_await(block: &Block) -> bool {
+    block.stmts.iter().any(ui_stmt_has_await)
+}
+
+fn ui_stmt_has_await(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Let(value) => ui_expr_has_await(&value.value),
+        Stmt::Var(value) => ui_expr_has_await(&value.value),
+        Stmt::State(value) => ui_expr_has_await(&value.value),
+        Stmt::Assign(value) => {
+            ui_expr_has_await(&value.target) || ui_expr_has_await(&value.value)
+        }
+        Stmt::Expr(value) => ui_expr_has_await(value),
+        Stmt::Return(value) => value.value.as_ref().is_some_and(ui_expr_has_await),
+        Stmt::Break(value) => value.value.as_ref().is_some_and(ui_expr_has_await),
+        Stmt::Defer(value) => ui_expr_has_await(&value.value),
+        Stmt::If(value) => {
+            ui_expr_has_await(&value.condition)
+                || ui_block_has_await(&value.then_block)
+                || value.else_if_clauses.iter().any(|(condition, body)| {
+                    ui_expr_has_await(condition) || ui_block_has_await(body)
+                })
+                || value.else_block.as_ref().is_some_and(ui_block_has_await)
+        }
+        Stmt::While(value) => {
+            ui_expr_has_await(&value.condition) || ui_block_has_await(&value.body)
+        }
+        Stmt::Loop(value) => ui_block_has_await(&value.body),
+        Stmt::For(value) => {
+            ui_expr_has_await(&value.iterable) || ui_block_has_await(&value.body)
+        }
+        Stmt::Match(value) => {
+            ui_expr_has_await(&value.scrutinee)
+                || value.arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(ui_expr_has_await)
+                        || match &arm.body {
+                            MatchBody::Block(body) => ui_block_has_await(body),
+                            MatchBody::Expr(expr) => ui_expr_has_await(expr),
+                        }
+                })
+        }
+        Stmt::Unsafe(value) => ui_block_has_await(value),
+        Stmt::Function(value) => match &value.body {
+            FunctionBody::Block(block) => ui_block_has_await(block),
+            FunctionBody::Expr(expr) => ui_expr_has_await(expr),
+        },
+        Stmt::Task(value) => ui_block_has_await(&value.body),
+        Stmt::Struct(_)
+        | Stmt::BareField(_)
+        | Stmt::Continue(_)
+        | Stmt::UiEvent(_)
+        | Stmt::UiFor(_)
+        | Stmt::UiField(_) => false,
+        Stmt::Decl(value) => ui_expr_has_await(&value.value),
+    }
+}
+
+fn ui_expr_has_await(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call(call) => {
+            ui_expr_has_await(&call.callee)
+                || call.args.iter().any(|arg| ui_expr_has_await(&arg.value))
+                || call.trailing_block.as_ref().is_some_and(ui_block_has_await)
+        }
+        Expr::Member(member) => ui_expr_has_await(&member.object),
+        Expr::Index(index) => {
+            ui_expr_has_await(&index.object) || ui_expr_has_await(&index.index)
+        }
+        Expr::BinOp(binary) => {
+            ui_expr_has_await(&binary.left) || ui_expr_has_await(&binary.right)
+        }
+        Expr::UnaryOp(unary) => {
+            unary.op == UnaryOp::Await || ui_expr_has_await(&unary.operand)
+        }
+        Expr::Cast(cast) => ui_expr_has_await(&cast.expression),
+        Expr::Try(value) => ui_expr_has_await(&value.expr),
+        Expr::Range(value) => {
+            ui_expr_has_await(&value.start) || ui_expr_has_await(&value.end)
+        }
+        Expr::StringInterp(value) => value.parts.iter().any(|part| {
+            matches!(part, InterpPart::Expr(expression) if ui_expr_has_await(expression))
+        }),
+        Expr::StructLit(value) => value.fields.iter().any(|field| match field {
+            StructField::Named(_, value) => ui_expr_has_await(value),
+            StructField::Spread(value) => ui_expr_has_await(value),
+        }),
+        Expr::ListLit(value) => value.elements.iter().any(ui_expr_has_await),
+        Expr::Tuple(values, _) => values.iter().any(ui_expr_has_await),
+        Expr::Closure(value) => ui_expr_has_await(&value.body),
+        Expr::If(value) => {
+            ui_expr_has_await(&value.condition)
+                || ui_block_has_await(&value.then_block)
+                || value.else_if_clauses.iter().any(|(condition, body)| {
+                    ui_expr_has_await(condition) || ui_block_has_await(body)
+                })
+                || value.else_block.as_ref().is_some_and(ui_block_has_await)
+        }
+        Expr::Route(value) => {
+            ui_expr_has_await(&value.scrutinee)
+                || value.arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(ui_expr_has_await)
+                        || match &arm.body {
+                            MatchBody::Block(body) => ui_block_has_await(body),
+                            MatchBody::Expr(expr) => ui_expr_has_await(expr),
+                        }
+                })
+        }
+        Expr::Spread(value) => ui_expr_has_await(&value.expr),
+        Expr::Literal(_, _) | Expr::Ident(_, _) => false,
+    }
 }
 
 // ── Local environment ─────────────────────────────────────────────────────────

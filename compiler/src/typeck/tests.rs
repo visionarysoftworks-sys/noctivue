@@ -77,10 +77,208 @@ bind CounterView(Counter):
         .collect();
     assert_eq!(ui_errors.len(), 4, "diagnostics: {:?}", sink.diagnostics());
     assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+        "valid UI source should have no component or event type errors: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
         ui_errors
             .iter()
             .any(|diagnostic| diagnostic.message.contains("not yet lowered")),
         "expected explicit UI lowering diagnostic"
+    );
+}
+
+#[test]
+fn ui_model_fields_and_pulses_typecheck_against_model_types() {
+    let source = r#"import @ui
+model Counter:
+    value: Int <- 1
+pulse doubled(counter: Counter) -> Int:
+    counter.value * 2
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+        "unexpected model or pulse type error: {:?}",
+        sink.diagnostics()
+    );
+    let pulse = module
+        .functions
+        .iter()
+        .find(|function| function.name == "doubled")
+        .expect("pulse should be lowered as a typed pure function");
+    assert_eq!(pulse.return_ty, Ty::Int);
+}
+
+#[test]
+fn ui_model_field_initializers_are_checked_and_fields_must_be_unique() {
+    let sink = typecheck_source(
+        r#"import @ui
+model Counter:
+    value: Int <- "not an integer"
+    value: Int <- 1
+"#,
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("UI model field initializer")),
+        "expected initializer type mismatch: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("declares field `value` more than once")),
+        "expected duplicate field diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn ui_components_enforce_properties_and_child_contracts() {
+    let sink = typecheck_source(
+        r#"import @ui
+surface View:
+    button(label: 4)
+    scroll():
+        text(value: "one")
+        text(value: "two")
+"#,
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("UI component property")),
+        "expected property type diagnostic: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("requires exactly one child")),
+        "expected child cardinality diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn ui_select_requires_unique_choice_ids() {
+    let sink = typecheck_source(
+        r#"import @ui
+surface View:
+    select(
+        value: "same",
+        options: [
+            Choice(id: "same", label: "First"),
+            Choice(id: "same", label: "Second")
+        ],
+        label: "Choose"
+    )
+"#,
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("choice IDs must be unique")),
+        "expected duplicate choice ID diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn ui_event_handlers_reject_await_and_wrong_payload_annotations() {
+    let sink = typecheck_source(
+        r#"import @ui
+model Form:
+    value: String <- ""
+surface View(form: Form):
+    text_field(value: form.value, label: "Value"):
+        on change [&mut form](change: TapEvent):
+            let later = await 1
+            form.value: change.value
+"#,
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("UI event parameter")),
+        "expected event payload type diagnostic: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("cannot contain `await`")),
+        "expected synchronous handler diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn ui_keyed_rows_typecheck_the_iterable_item_and_key() {
+    let source = r#"import @ui
+archetype Entry:
+    id: Int
+model Catalog:
+    entries: List[Entry] <- [Entry(id: 1)]
+surface View(catalog: Catalog):
+    lazy_column():
+        for entry in catalog.entries key true:
+            row():
+                text(value: "entry")
+"#;
+    let sink = typecheck_source(source);
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("require an `Int` or `String` key")),
+        "expected keyed row type diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn ui_reference_row_and_control_events_have_typed_payloads() {
+    let source = r#"import @ui
+archetype Entry:
+    id: Int
+    label: String
+model Catalog:
+    entries: List[Entry] <- [Entry(id: 1, label: "first")]
+    selected_id: Int <- 0
+    query: String <- ""
+surface View(catalog: Catalog):
+    lazy_column(gap: Space.Small):
+        for entry in catalog.entries key entry.id:
+            row():
+                text(value: entry.label)
+                button(label: "Select"):
+                    on tap [&mut catalog, copy entry.id as id](_event):
+                        catalog.selected_id: id
+    text_field(value: catalog.query, label: "Query"):
+        on change [&mut catalog](change):
+            catalog.query: change.value
+bind View(Catalog):
+    window(title: "Catalog")
+"#;
+    let sink = typecheck_source(source);
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+        "expected the valid reference UI tree to pass semantic checks: {:?}",
+        sink.diagnostics()
     );
 }
 
