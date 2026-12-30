@@ -8,7 +8,7 @@ Version `0.0.1` is the foundation. The public surface is pre-stability.
 
 ## Public surface
 
-One `lib/main.nv` re-exports eight namespaces:
+The root module exposes eight namespaces:
 
 | Namespace | What it provides |
 | --- | --- |
@@ -31,7 +31,7 @@ Tokens are plain strings in one flat namespace:
 - `typography.<role>.<property>` (`typography.body.size`, `.weight`,
   `.line-height`, `.family`).
 
-`InteractionState::Normal` is the base token itself; `Hovered`, `Pressed`,
+`InteractionState.Normal` is the base token itself; `Hovered`, `Pressed`,
 `Disabled`, and `Focused` append `.hovered`, `.pressed`, `.disabled`, and
 `.focused`. `resolve_state` falls back to the base token when a state-specific
 token is not defined, so a theme may style only the states it cares about.
@@ -43,16 +43,17 @@ import color
 import resolve
 import theme
 
-fn main():
-    let light = theme::light_theme()
-    match resolve::resolve_color(light, "color.accent"):
-        Ok(accent):
-            let hex = color::to_hex(accent)
+shift main():
+    let light: theme::light_theme()
+    route resolve::resolve_color(light, "color.accent"):
+        Result.Ok(value: accent):
+            let hex: color::to_hex(accent)
             println("accent: {hex}")
-        Err(e): println("missing: {e}")
+        Result.Err(error: e): println("missing: {e}")
 ```
 
-`examples/minimal.nv` is a complete, compiling example:
+`examples/minimal.nv` uses `derive`/`shift`, typed declarations,
+qualified state variants, and `route` with named payloads:
 
     noct run examples/minimal.nv
 
@@ -71,7 +72,7 @@ read.
 
 - Every value is immutable data. Every operation returns a new value; nothing is
   global or implicitly shared. Two themes can coexist in one process.
-- `Color` constructors return `Result<Color, String>` instead of clamping, so an
+- `Color` constructors return `Result[Color, String]` instead of clamping, so an
   out-of-range channel is an error that names the channel and value. `mix` is
   the documented exception: it clamps the percentage and stays in range.
 - Token lookup is last-wins over an ordered list. Missing tokens are errors:

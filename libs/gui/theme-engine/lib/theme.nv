@@ -11,94 +11,89 @@ import state
 import tokens
 import typography
 
-export enum ThemeMode:
+state ThemeMode:
     Light()
     Dark()
 
-export struct Theme:
+archetype Theme:
     name: String
     mode: ThemeMode
-    tokens: tokens::TokenSet
+    tokens: TokenSet
 
-export fn mode_name(mode: ThemeMode) -> String:
-    match mode:
-        Light(): "light"
-        Dark(): "dark"
+derive mode_name(mode: ThemeMode) -> String:
+    route mode: {
+        ThemeMode.Light(): "light"
+        ThemeMode.Dark(): "dark"
+    }
 
-fn append_all(out: tokens::TokenSet, more: [tokens::Token]) -> tokens::TokenSet:
-    var result = out
+private derive append_all(out: TokenSet, more: [Token]) -> TokenSet:
+    var result: out
     for token in more:
-        result = tokens::append(result, token)
+        result: tokens::append(result, token)
     result
 
 /// A state layer derived from one base color: hover and press move toward the
 /// foreground, disabled fades toward the background, focus blends toward the
 /// focus-ring color. Mixing is convex, so every result stays a valid color.
-fn layer_for(base: String, value: color::Color, colors: palette::Palette) -> state::StateLayer:
-    let hovered = color::mix(value, colors.foreground, 20)
-    let pressed = color::mix(value, colors.foreground, 40)
-    let disabled = color::mix(value, colors.background, 60)
-    let focused = color::mix(value, colors.focus, 40)
-    let layer = state::state_layer(base, value, hovered, pressed, disabled, focused)
+private derive layer_for(base: String, value: Color, colors: Palette) -> StateLayer:
+    let hovered: mix(value, colors.foreground, 20)
+    let pressed: mix(value, colors.foreground, 40)
+    let disabled: mix(value, colors.background, 60)
+    let focused: mix(value, colors.focus, 40)
+    let layer: state_layer(base, value, hovered, pressed, disabled, focused)
     layer
 
-fn palette_layers(colors: palette::Palette) -> [state::StateLayer]:
+private derive palette_layers(colors: Palette) -> [StateLayer]:
     [
-        layer_for("color.background", colors.background, colors),
-        layer_for("color.surface", colors.surface, colors),
-        layer_for("color.foreground", colors.foreground, colors),
-        layer_for("color.muted", colors.muted, colors),
-        layer_for("color.accent", colors.accent, colors),
-        layer_for("color.border", colors.border, colors),
-        layer_for("color.danger", colors.danger, colors),
-        layer_for("color.success", colors.success, colors),
-        layer_for("color.warning", colors.warning, colors),
-        layer_for("color.focus", colors.focus, colors),
-    ]
+    layer_for("color.background", colors.background, colors),
+    layer_for("color.surface", colors.surface, colors),
+    layer_for("color.foreground", colors.foreground, colors),
+    layer_for("color.muted", colors.muted, colors),
+    layer_for("color.accent", colors.accent, colors),
+    layer_for("color.border", colors.border, colors),
+    layer_for("color.danger", colors.danger, colors),
+    layer_for("color.success", colors.success, colors),
+    layer_for("color.warning", colors.warning, colors),
+    layer_for("color.focus", colors.focus, colors),
+]
 
-fn theme_tokens(
-    colors: palette::Palette,
-    space: spacing::SpacingScale,
-    type_scale: typography::TypographyScale,
-) -> tokens::TokenSet:
-    var out = tokens::empty_set()
-    out = append_all(out, palette::palette_tokens(colors))
+private derive theme_tokens(colors: Palette, space: SpacingScale, type_scale: TypographyScale) -> TokenSet:
+    var out: empty_set()
+    out: append_all(out, palette_tokens(colors))
     for layer in palette_layers(colors):
-        out = append_all(out, state::layer_tokens(layer))
-    out = append_all(out, spacing::spacing_tokens(space))
-    out = append_all(out, typography::typography_tokens(type_scale))
+        out: append_all(out, layer_tokens(layer))
+    out: append_all(out, spacing_tokens(space))
+    out: append_all(out, typography_tokens(type_scale))
     out
 
-export fn light_theme() -> Theme:
-    let colors = palette::light_palette()
-    let set = theme_tokens(colors, spacing::default_spacing(), typography::default_typography())
-    Theme { name: "light", mode: Light, tokens: set }
+derive light_theme() -> Theme:
+    let colors: light_palette()
+    let set: theme_tokens(colors, default_spacing(), default_typography())
+    Theme(name: "light", mode: ThemeMode.Light, tokens: set)
 
-export fn dark_theme() -> Theme:
-    let colors = palette::dark_palette()
-    let set = theme_tokens(colors, spacing::default_spacing(), typography::default_typography())
-    Theme { name: "dark", mode: Dark, tokens: set }
+derive dark_theme() -> Theme:
+    let colors: dark_palette()
+    let set: theme_tokens(colors, default_spacing(), default_typography())
+    Theme(name: "dark", mode: ThemeMode.Dark, tokens: set)
 
 /// A copy with one token appended; later entries shadow earlier ones.
-export fn with_override(value: Theme, token: tokens::Token) -> Theme:
-    let set = tokens::append(value.tokens, token)
-    Theme { name: value.name, mode: value.mode, tokens: set }
+derive with_override(value: Theme, token: Token) -> Theme:
+    let set: append(value.tokens, token)
+    Theme(name: value.name, mode: value.mode, tokens: set)
 
 /// Apply overrides left to right, so the last one wins.
-export fn with_overrides(value: Theme, overrides: [tokens::Token]) -> Theme:
-    var out = value
+derive with_overrides(value: Theme, overrides: [Token]) -> Theme:
+    var out: value
     for token in overrides:
-        out = with_override(out, token)
+        out: with_override(out, token)
     out
 
 /// A copy with a different display name; mode and tokens are kept.
-export fn renamed(value: Theme, name: String) -> Theme:
-    Theme { name: name, mode: value.mode, tokens: value.tokens }
+derive renamed(value: Theme, name: String) -> Theme:
+    Theme(name: name, mode: value.mode, tokens: value.tokens)
 
-export fn find_token(value: Theme, name: String) -> Option<tokens::Token>:
-    tokens::find(value.tokens, name)
+derive find_token(value: Theme, name: String) -> Option[Token]:
+    find(value.tokens, name)
 
-export fn theme_token_count(value: Theme) -> Int:
-    tokens::token_count(value.tokens)
-
-export *
+derive theme_token_count(value: Theme) -> Int:
+    token_count(value.tokens)

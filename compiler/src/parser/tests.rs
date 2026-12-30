@@ -67,6 +67,52 @@ derive incremented(values: List[Int]) -> List[Int]:
         visibility_inner(&prog.items[4]),
         Item::Function(function) if function.effect == FunctionEffect::Pure
     ));
+    let function = match visibility_inner(&prog.items[4]) {
+        Item::Function(function) => function,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &function.body {
+        FunctionBody::Block(block) => block,
+        other => panic!("expected block body, got {other:?}"),
+    };
+    assert!(
+        matches!(body.stmts[2], Stmt::Assign(_)),
+        "{:?}",
+        body.stmts
+    );
+}
+
+#[test]
+fn redesign_assignment_inside_control_flow_parses_as_update() {
+    let prog = parse_clean(
+        r#"
+shift update():
+    var value: Int <- 0
+    let source: 1
+    if true:
+        value: source
+    value
+"#,
+    );
+    let function = match visibility_inner(&prog.items[0]) {
+        Item::Function(function) => function,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &function.body {
+        FunctionBody::Block(block) => block,
+        other => panic!("expected block body, got {other:?}"),
+    };
+    let condition = match &body.stmts[2] {
+        Stmt::If(condition) => condition,
+        other => panic!("expected if statement, got {other:?}"),
+    };
+    match &condition.then_block.stmts[0] {
+        Stmt::Assign(assignment) => {
+            assert!(matches!(&assignment.target, Expr::Ident(name, _) if name == "value"));
+            assert!(matches!(&assignment.value, Expr::Ident(name, _) if name == "source"));
+        }
+        other => panic!("expected assignment, got {other:?}"),
+    }
 }
 
 #[test]

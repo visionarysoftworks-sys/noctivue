@@ -5,86 +5,116 @@ import resolve
 import theme
 import tokens
 
-fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
-    match color::rgb(red, green, blue):
-        Ok(value): value
-        Err(e): panic("expected color: {e}")
+derive expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    color::Color(red: red, green: green, blue: blue, alpha: 255)
 
-fn theme_color(value: theme::Theme, name: String) -> color::Color:
-    match resolve::resolve_color(value, name):
-        Ok(c): c
-        Err(e): panic("expected {name}: {e}")
+shift assert_colors_differ(left: theme::Theme, right: theme::Theme, name: String):
+    route resolve::resolve_color(left, name): {
+        Result.Ok(value: left_color): {
+            route resolve::resolve_color(right, name): {
+                Result.Ok(value: right_color): {
+                    assert(!color::color_eq(left_color, right_color), "{name} colors differ")
+                }
+                Result.Err(error: e): panic("resolve right {name}: {e}")
+            }
+        }
+        Result.Err(error: e): panic("resolve left {name}: {e}")
+    }
 
-fn theme_length(value: theme::Theme, name: String) -> Int:
-    match resolve::resolve_length(value, name):
-        Ok(length): length
-        Err(e): panic("expected {name}: {e}")
+shift assert_lengths_equal(left: theme::Theme, right: theme::Theme, name: String):
+    route resolve::resolve_length(left, name): {
+        Result.Ok(value: left_length): {
+            route resolve::resolve_length(right, name): {
+                Result.Ok(value: right_length): {
+                    assert(left_length == right_length, "{name} lengths are shared")
+                }
+                Result.Err(error: e): panic("resolve right {name}: {e}")
+            }
+        }
+        Result.Err(error: e): panic("resolve left {name}: {e}")
+    }
 
-main():
-    let light = theme::light_theme()
-    let dark = theme::dark_theme()
+shift main():
+    let light: theme::light_theme()
+    let dark: theme::dark_theme()
     assert(theme::mode_name(light.mode) == "light", "light mode")
     assert(theme::mode_name(dark.mode) == "dark", "dark mode")
     assert(light.name == "light", "light name")
     assert(theme::theme_token_count(light) == theme::theme_token_count(dark), "same token shape")
     assert(theme::theme_token_count(light) > 0, "tokens exist")
-
     // Light and dark differ where expected.
-    assert(!color::color_eq(theme_color(light, "color.background"), theme_color(dark, "color.background")), "backgrounds differ")
-    assert(!color::color_eq(theme_color(light, "color.foreground"), theme_color(dark, "color.foreground")), "foregrounds differ")
-    assert(!color::color_eq(theme_color(light, "color.accent"), theme_color(dark, "color.accent")), "accents differ")
-
+    assert_colors_differ(light, dark, "color.background")
+    assert_colors_differ(light, dark, "color.foreground")
+    assert_colors_differ(light, dark, "color.accent")
     // Spacing and typography are shared between modes.
-    assert(theme_length(light, "spacing.md") == theme_length(dark, "spacing.md"), "spacing shared")
-
+    assert_lengths_equal(light, dark, "spacing.md")
     // Missing token names the theme.
-    match resolve::resolve(light, "color.missing"):
-        Ok(_): panic("missing token must fail")
-        Err(e): assert(e == "theme `light` has no token `color.missing`", "missing message")
-
+    route resolve::resolve(light, "color.missing"): {
+        Result.Ok(value: _): panic("missing token must fail")
+        Result.Err(error: e): assert(e == "theme `light` has no token `color.missing`", "missing message")
+    }
     // Wrong kind is a typed error.
-    match resolve::resolve_color(light, "spacing.md"):
-        Ok(_): panic("spacing is not a color")
-        Err(e): assert(e == "token `spacing.md` is a length, not a color", "kind message")
-    match resolve::resolve_text(light, "color.accent"):
-        Ok(_): panic("color is not text")
-        Err(e): assert(e == "token `color.accent` is a color, not a text", "text kind message")
-    match resolve::resolve_number(light, "typography.body.weight"):
-        Ok(weight): assert(weight == 400, "body weight")
-        Err(e): panic("expected body weight: {e}")
-
+    route resolve::resolve_color(light, "spacing.md"): {
+        Result.Ok(value: _): panic("spacing is not a color")
+        Result.Err(error: e): assert(e == "token `spacing.md` is a length, not a color", "kind message")
+    }
+    route resolve::resolve_text(light, "color.accent"): {
+        Result.Ok(value: _): panic("color is not text")
+        Result.Err(error: e): assert(e == "token `color.accent` is a color, not a text", "text kind message")
+    }
+    route resolve::resolve_number(light, "typography.body.weight"): {
+        Result.Ok(value: weight): assert(weight == 400, "body weight")
+        Result.Err(error: e): panic("expected body weight: {e}")
+    }
     // Overrides: last wins, deterministic, and the original is unchanged.
-    let red = expect_rgb(255, 0, 0)
-    let blue = expect_rgb(0, 0, 255)
-    let overridden = theme::with_override(light, tokens::color_token("color.background", red))
-    assert(color::color_eq(theme_color(overridden, "color.background"), red), "override applied")
-    assert(!color::color_eq(theme_color(light, "color.background"), red), "original unchanged")
-
-    var overrides: [tokens::Token] = []
-    overrides = list_append_builtin(overrides, tokens::color_token("color.background", red))
-    overrides = list_append_builtin(overrides, tokens::color_token("color.background", blue))
-    let twice = theme::with_overrides(light, overrides)
-    assert(color::color_eq(theme_color(twice, "color.background"), blue), "last override wins")
-    let again = theme::with_overrides(light, overrides)
-    assert(color::color_eq(theme_color(again, "color.background"), theme_color(twice, "color.background")), "deterministic")
-
-    match resolve::resolve_with(light, "color.background", overrides):
-        Ok(token):
-            match tokens::token_color(token):
-                Some(c): assert(color::color_eq(c, blue), "resolve_with last wins")
-                None(): panic("expected color token")
-        Err(e): panic("resolve_with: {e}")
-
+    let red: expect_rgb(255, 0, 0)
+    let blue: expect_rgb(0, 0, 255)
+    let overridden: theme::with_override(light, tokens::color_token("color.background", red))
+    route resolve::resolve_color(overridden, "color.background"): {
+        Result.Ok(value: value): assert(color::color_eq(value, red), "override applied")
+        Result.Err(error: e): panic("expected overridden background: {e}")
+    }
+    route resolve::resolve_color(light, "color.background"): {
+        Result.Ok(value: value): assert(!color::color_eq(value, red), "original unchanged")
+        Result.Err(error: e): panic("expected original background: {e}")
+    }
+    var overrides: [tokens::Token] <- []
+    overrides: list_append_builtin(overrides, tokens::color_token("color.background", red))
+    overrides: list_append_builtin(overrides, tokens::color_token("color.background", blue))
+    let twice: theme::with_overrides(light, overrides)
+    route resolve::resolve_color(twice, "color.background"): {
+        Result.Ok(value: value): assert(color::color_eq(value, blue), "last override wins")
+        Result.Err(error: e): panic("expected last override: {e}")
+    }
+    let again: theme::with_overrides(light, overrides)
+    route resolve::resolve_color(again, "color.background"): {
+        Result.Ok(value: again_value): {
+            route resolve::resolve_color(twice, "color.background"): {
+                Result.Ok(value: twice_value): assert(color::color_eq(again_value, twice_value), "deterministic")
+                Result.Err(error: e): panic("expected second override result: {e}")
+            }
+        }
+        Result.Err(error: e): panic("expected first override result: {e}")
+    }
+    route resolve::resolve_with(light, "color.background", overrides): {
+        Result.Ok(value: token): {
+            route tokens::token_color(token): {
+                Option.Some(value: c): assert(color::color_eq(c, blue), "resolve_with last wins")
+                Option.None(): panic("expected color token")
+            }
+        }
+        Result.Err(error: e): panic("resolve_with: {e}")
+    }
     assert(theme::theme_token_count(twice) == theme::theme_token_count(light) + 2, "override count")
-
     // find_token agrees with resolve.
-    match theme::find_token(light, "spacing.md"):
-        Some(_): assert(true, "find token")
-        None(): panic("expected spacing token")
-    match theme::find_token(light, "nope"):
-        Some(_): panic("expected no token")
-        None(): assert(true, "find missing")
-
-    let renamed = theme::renamed(light, "brand")
+    route theme::find_token(light, "spacing.md"): {
+        Option.Some(value: _): assert(true, "find token")
+        Option.None(): panic("expected spacing token")
+    }
+    route theme::find_token(light, "nope"): {
+        Option.Some(value: _): panic("expected no token")
+        Option.None(): assert(true, "find missing")
+    }
+    let renamed: theme::renamed(light, "brand")
     assert(renamed.name == "brand", "renamed")
     assert(theme::mode_name(renamed.mode) == "light", "mode kept")

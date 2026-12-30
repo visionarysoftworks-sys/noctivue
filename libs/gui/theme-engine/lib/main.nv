@@ -4,13 +4,18 @@
 //! `spacing`, `typography`, `state`, `theme`, and `resolve`.
 //! Nothing here assumes a renderer; themes are plain data.
 
-import color
-import tokens
-import palette
-import spacing
-import typography
-import state
-import theme
-import resolve
+export import color
 
-export *
+export import tokens
+
+export import palette
+
+export import spacing
+
+export import typography
+
+export import state
+
+export import theme
+
+export import resolve

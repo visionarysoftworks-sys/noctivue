@@ -1115,11 +1115,17 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         && suffix.is_empty();
     match stmt {
         Stmt::Let(l) => {
-            let text = cx.source.get(l.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
-            let redesigned = text.trim_start().starts_with("let ")
-                && text.contains(':')
-                && !text.contains('=');
+            let text = cx
+                .source
+                .get(l.span.start..)
+                .unwrap_or("")
+                .split('\n')
+                .next()
+                .unwrap_or("");
+            let redesigned =
+                text.trim_start().starts_with("let ") && text.contains(':') && !text.contains('=');
             if redesigned {
+                joinable = false;
                 lines.push(format!(
                     "{pad}let {}{}",
                     l.name,
@@ -1139,11 +1145,17 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             }
         }
         Stmt::Var(v) => {
-            let text = cx.source.get(v.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
-            let redesigned = text.trim_start().starts_with("var ")
-                && text.contains(':')
-                && !text.contains('=');
+            let text = cx
+                .source
+                .get(v.span.start..)
+                .unwrap_or("")
+                .split('\n')
+                .next()
+                .unwrap_or("");
+            let redesigned =
+                text.trim_start().starts_with("var ") && text.contains(':') && !text.contains('=');
             if redesigned {
+                joinable = false;
                 lines.push(format!(
                     "{pad}var {}{}",
                     v.name,
@@ -1169,17 +1181,17 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         }
         Stmt::Assign(a) => {
             let text = cx.source.get(a.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
-            let op = if matches!(a.op, AssignOp::Eq) && uses_colon_update(text) {
-                ":"
+            let target = print_expr(&a.target, cx);
+            let value = print_expr(&a.value, cx);
+            if matches!(a.op, AssignOp::Eq) && uses_colon_update(text) {
+                joinable = false;
+                lines.push(format!("{pad}{target}: {value}"));
             } else {
-                assign_op(a.op.clone())
-            };
-            lines.push(format!(
-                "{pad}{} {} {}",
-                print_expr(&a.target, cx),
-                op,
-                print_expr(&a.value, cx)
-            ));
+                lines.push(format!(
+                    "{pad}{target} {} {value}",
+                    assign_op(a.op.clone())
+                ));
+            }
         }
         Stmt::Expr(e) => {
             let expr_lines = print_expr_stmt(e, level, cx);
@@ -1256,7 +1268,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             let arm_starts: Vec<usize> = m.arms.iter().map(|a| a.span.start).collect();
             let arm_suffixes = cx.trailing_suffixes(&arm_starts);
             for (arm, suffix) in m.arms.iter().zip(arm_suffixes) {
-                lines.extend(print_arm(arm, level + 1, cx, &suffix));
+                lines.extend(print_arm(arm, level + 1, cx, &suffix, false));
             }
         }
         Stmt::Unsafe(block) => {
@@ -1419,7 +1431,13 @@ fn assign_op(op: AssignOp) -> &'static str {
 /// plus block lines, or `pat[ if g]: expr` inline. Block-vs-inline
 /// is AST-real (MatchBody), never a density choice. `suffix` lands
 /// on the head line (the only placement stable across reparses).
-fn print_arm(arm: &MatchArm, level: usize, cx: &mut Cx, suffix: &str) -> Vec<String> {
+fn print_arm(
+    arm: &MatchArm,
+    level: usize,
+    cx: &mut Cx,
+    suffix: &str,
+    braced_block: bool,
+) -> Vec<String> {
     let pad = INDENT.repeat(level);
     let mut head = if arm.is_otherwise {
         "otherwise".to_string()
@@ -1436,6 +1454,11 @@ fn print_arm(arm: &MatchArm, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Str
         .collect();
     match &arm.body {
         MatchBody::Expr(e) => lines.push(format!("{pad}{head}: {}", print_expr(e, cx))),
+        MatchBody::Block(b) if braced_block => {
+            lines.push(format!("{pad}{head}: {{"));
+            lines.extend(print_block(b, level + 1, cx));
+            lines.push(format!("{pad}}}"));
+        }
         MatchBody::Block(b) => {
             lines.push(format!("{pad}{head}:"));
             lines.extend(print_block(b, level + 1, cx));
@@ -1781,7 +1804,7 @@ fn print_route_expr(route: &RouteExpr, cx: &mut Cx) -> String {
     let level = cx.indent_level_at(route.span.start);
     let mut rows = Vec::new();
     for arm in &route.arms {
-        rows.extend(print_arm(arm, level + 1, cx, ""));
+        rows.extend(print_arm(arm, level + 1, cx, "", true));
     }
     let pad = INDENT.repeat(level);
     format!("route {scrutinee}: {{\n{}\n{pad}}}", rows.join("\n"))
@@ -2584,6 +2607,26 @@ derive point_x(region: Region) -> Int:
         let redesigned = "derive f():\n    var status: Int <- 0\n    status: api::call()\n";
         let redesigned_output = format_v2(redesigned).expect("format redesigned update");
         assert!(redesigned_output.contains("status: api::call()"), "{redesigned_output}");
+    }
+
+    #[test]
+    fn v2_does_not_join_redesigned_bindings_with_semicolons() {
+        let source = "derive f(text: String):\n    let blue: hex_value(text[5]) * 16 + hex_value(text[6])\n    var alpha: Int <- 255\n";
+        let output = format_v2(source).expect("format redesigned bindings");
+        assert!(
+            output.contains("    let blue: hex_value(text[5]) * 16 + hex_value(text[6])\n")
+        );
+        assert!(output.contains("    var alpha: Int <- 255\n"));
+        assert!(!output.contains(';'), "{output}");
+    }
+
+    #[test]
+    fn v2_preserves_block_arms_containing_nested_routes() {
+        let source = "derive nested(value: Int) -> Int:\n    route value:\n        0:\n            route value:\n                0: 1\n                otherwise: 2\n        otherwise: 3\n";
+        let output = format_v2(source).expect("format nested route blocks");
+        let output_again = format_v2(&output).expect("reformat nested route blocks");
+        assert_eq!(output, output_again);
+        assert!(output.contains("        0: {\n"), "{output}");
     }
 
     #[test]

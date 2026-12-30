@@ -944,6 +944,7 @@ fn is_pure_builtin(name: &str) -> bool {
             | "abs"
             | "min"
             | "max"
+            | "list_append_builtin"
     )
 }
 

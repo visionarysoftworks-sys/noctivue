@@ -2148,12 +2148,12 @@ impl<'a> Parser<'a> {
                 if *self.peek2() == Token::LParen {
                     self.parse_ident_paren_stmt()
                 } else if *self.peek2() == Token::Colon {
-                    if self.is_field_decl_ahead() {
-                        self.parse_bare_field_stmt()
-                    } else if self.is_bare_decl_ahead_no_parens() {
+                    if self.is_bare_decl_ahead_no_parens() {
                         self.parse_bare_decl_stmt()
+                    } else if self.is_field_decl_ahead() {
+                        self.parse_bare_field_stmt()
                     } else {
-                        self.parse_decl_stmt()
+                        self.parse_expr_or_assign_stmt()
                     }
                 } else {
                     self.parse_expr_or_assign_stmt()
@@ -2442,7 +2442,23 @@ impl<'a> Parser<'a> {
             return false;
         }
         match self.peek3() {
-            Token::Ident(ref name) => self.known_types.contains(name.as_str()),
+            Token::Ident(ref name) if self.known_types.contains(name.as_str()) => {
+                !matches!(
+                    self.peek4(),
+                    Token::Dot
+                        | Token::LParen
+                        | Token::Plus
+                        | Token::Minus
+                        | Token::Star
+                        | Token::Slash
+                        | Token::Percent
+                        | Token::EqEq
+                        | Token::BangEq
+                        | Token::Gt
+                        | Token::LtEq
+                        | Token::GtEq
+                )
+            }
             Token::LParen => true,
             Token::LBracket => match self.peek4() {
                 Token::Ident(_) | Token::LParen => true,
@@ -2576,21 +2592,6 @@ impl<'a> Parser<'a> {
             target,
             span: Span { start, end },
         })
-    }
-
-    /// Parse a bare declaration `name: expr` without a type annotation.
-    fn parse_decl_stmt(&mut self) -> Option<Stmt> {
-        let start = self.current_span().start;
-        let name = self.parse_ident()?;
-        self.expect(&Token::Colon)?;
-        let value = self.parse_expr()?;
-        let end = self.current_span().start;
-        self.skip_newlines();
-        Some(Stmt::Decl(DeclStmt {
-            name,
-            value,
-            span: Span { start, end },
-        }))
     }
 
     fn parse_let_stmt(&mut self) -> Option<LetStmt> {
@@ -3032,7 +3033,11 @@ impl<'a> Parser<'a> {
 
     /// Expression statement or assignment: `expr` or `lvalue op= expr`.
     fn parse_expr_or_assign_stmt(&mut self) -> Option<Stmt> {
-        let expr = self.parse_expr()?;
+        let previous_suppression = self.suppress_colon_call;
+        self.suppress_colon_call += 1;
+        let parsed = self.parse_expr();
+        self.suppress_colon_call = previous_suppression;
+        let expr = parsed?;
         let op = match self.peek() {
             Token::Eq => Some(AssignOp::Eq),
             Token::Colon => {

@@ -5,94 +5,99 @@ import palette
 import spacing
 import typography
 
-main():
+shift main():
     // Spacing is strictly increasing and positive.
-    var space = spacing::default_spacing()
-    match spacing::validate_spacing(space):
-        Ok(valid):
-            space = valid
-        Err(e): panic("default spacing must be valid: {e}")
-    let steps = spacing::spacing_steps(space)
+    var space: spacing::default_spacing()
+    route spacing::validate_spacing(space): {
+        Result.Ok(value: valid): {
+            space: valid
+        }
+        Result.Err(error: e): panic("default spacing must be valid: {e}")
+    }
+    let steps: spacing::spacing_steps(space)
     assert(steps.length == 6, "six spacing steps")
-    var previous = 0
+    var previous: Int <- 0
     for step in steps:
         assert(step > previous, "spacing strictly increasing")
-        previous = step
-    assert(steps[0] == 4, "xs is 4")
-    assert(steps[5] == 48, "xxl is 48")
-
-    match spacing::spacing_named(space, "md"):
-        Ok(value): assert(value == 12, "named md")
-        Err(e): panic("expected md: {e}")
-    match spacing::spacing_named(space, "huge"):
-        Ok(_): panic("unknown step must fail")
-        Err(e): assert(e == "unknown spacing step `huge`", "unknown step message")
-
-    let unordered = spacing::SpacingScale { xs: 4, sm: 8, md: 6, lg: 20, xl: 32, xxl: 48 }
-    match spacing::validate_spacing(unordered):
-        Ok(_): panic("non-monotonic spacing must fail")
-        Err(e): assert(e.length > 0, "spacing order message")
-    let zero = spacing::SpacingScale { xs: 0, sm: 8, md: 12, lg: 20, xl: 32, xxl: 48 }
-    match spacing::validate_spacing(zero):
-        Ok(_): panic("zero spacing must fail")
-        Err(e): assert(e.length > 0, "spacing zero message")
-
+        previous: step
+    assert(steps[0] == 4, "xs is 4"); assert(steps[5] == 48, "xxl is 48")
+    route spacing::spacing_named(space, "md"): {
+        Result.Ok(value: value): assert(value == 12, "named md")
+        Result.Err(error: e): panic("expected md: {e}")
+    }
+    route spacing::spacing_named(space, "huge"): {
+        Result.Ok(value: _): panic("unknown step must fail")
+        Result.Err(error: e): assert(e == "unknown spacing step `huge`", "unknown step message")
+    }
+    let unordered: spacing::SpacingScale(xs: 4, sm: 8, md: 6, lg: 20, xl: 32, xxl: 48)
+    route spacing::validate_spacing(unordered): {
+        Result.Ok(value: _): panic("non-monotonic spacing must fail")
+        Result.Err(error: e): assert(e.length > 0, "spacing order message")
+    }
+    let zero: spacing::SpacingScale(xs: 0, sm: 8, md: 12, lg: 20, xl: 32, xxl: 48)
+    route spacing::validate_spacing(zero): {
+        Result.Ok(value: _): panic("zero spacing must fail")
+        Result.Err(error: e): assert(e.length > 0, "spacing zero message")
+    }
     // Typography sizes are strictly increasing.
-    var fonts = typography::default_typography()
-    match typography::validate_typography(fonts):
-        Ok(valid):
-            fonts = valid
-        Err(e): panic("default typography must be valid: {e}")
-    let sizes = typography::typography_sizes(fonts)
+    var fonts: typography::default_typography()
+    route typography::validate_typography(fonts): {
+        Result.Ok(value: valid): {
+            fonts: valid
+        }
+        Result.Err(error: e): panic("default typography must be valid: {e}")
+    }
+    let sizes: typography::typography_sizes(fonts)
     assert(sizes.length == 5, "five typography roles")
-    var previous_size = 0
+    var previous_size: Int <- 0
     for size in sizes:
         assert(size > previous_size, "typography increasing")
-        previous_size = size
-    assert(sizes[0] == 12, "caption size")
-    assert(sizes[4] == 32, "display size")
-
-    match typography::typography_style(fonts, "body"):
-        Ok(style): assert(style.size == 14, "named body")
-        Err(e): panic("expected body: {e}")
-    match typography::typography_style(fonts, "huge"):
-        Ok(_): panic("unknown role must fail")
-        Err(e): assert(e == "unknown typography role `huge`", "unknown role message")
-
-    let unordered_fonts = typography::TypographyScale {
-        caption: typography::type_style("system-ui", 16, 400, 20),
-        body: typography::type_style("system-ui", 14, 400, 20),
-        subtitle: typography::type_style("system-ui", 16, 500, 24),
-        title: typography::type_style("system-ui", 22, 600, 28),
-        display: typography::type_style("system-ui", 32, 700, 40),
+        previous_size: size
+    assert(sizes[0] == 12, "caption size"); assert(sizes[4] == 32, "display size")
+    route typography::typography_style(fonts, "body"): {
+        Result.Ok(value: style): assert(style.size == 14, "named body")
+        Result.Err(error: e): panic("expected body: {e}")
     }
-    match typography::validate_typography(unordered_fonts):
-        Ok(_): panic("non-monotonic typography must fail")
-        Err(e): assert(e.length > 0, "typography order message")
-    let heavy = typography::TypographyScale {
-        caption: typography::type_style("system-ui", 12, 1000, 16),
-        body: typography::type_style("system-ui", 14, 400, 20),
-        subtitle: typography::type_style("system-ui", 16, 500, 24),
-        title: typography::type_style("system-ui", 22, 600, 28),
-        display: typography::type_style("system-ui", 32, 700, 40),
+    route typography::typography_style(fonts, "huge"): {
+        Result.Ok(value: _): panic("unknown role must fail")
+        Result.Err(error: e): assert(e == "unknown typography role `huge`", "unknown role message")
     }
-    match typography::validate_typography(heavy):
-        Ok(_): panic("weight 1000 must fail")
-        Err(e): assert(e.length > 0, "typography weight message")
-
+    let unordered_fonts: typography::TypographyScale(
+    caption: typography::type_style("system-ui", 16, 400, 20),
+    body: typography::type_style("system-ui", 14, 400, 20),
+    subtitle: typography::type_style("system-ui", 16, 500, 24),
+    title: typography::type_style("system-ui", 22, 600, 28),
+    display: typography::type_style("system-ui", 32, 700, 40),
+)
+    route typography::validate_typography(unordered_fonts): {
+        Result.Ok(value: _): panic("non-monotonic typography must fail")
+        Result.Err(error: e): assert(e.length > 0, "typography order message")
+    }
+    let heavy: typography::TypographyScale(
+    caption: typography::type_style("system-ui", 12, 1000, 16),
+    body: typography::type_style("system-ui", 14, 400, 20),
+    subtitle: typography::type_style("system-ui", 16, 500, 24),
+    title: typography::type_style("system-ui", 22, 600, 28),
+    display: typography::type_style("system-ui", 32, 700, 40),
+)
+    route typography::validate_typography(heavy): {
+        Result.Ok(value: _): panic("weight 1000 must fail")
+        Result.Err(error: e): assert(e.length > 0, "typography weight message")
+    }
     // Light and dark palettes differ where expected.
-    let light = palette::light_palette()
-    let dark = palette::dark_palette()
+    let light: palette::light_palette()
+    let dark: palette::dark_palette()
     assert(!color::color_eq(light.background, dark.background), "backgrounds differ")
     assert(!color::color_eq(light.surface, dark.surface), "surfaces differ")
     assert(!color::color_eq(light.foreground, dark.foreground), "foregrounds differ")
     assert(!color::color_eq(light.accent, dark.accent), "accents differ")
     assert(color::color_eq(light.accent, palette::light_palette().accent), "palette is deterministic")
     assert(palette::palette_names().length == 10, "ten palette colors")
-
-    match palette::palette_named(light, "accent"):
-        Ok(value): assert(color::color_eq(value, light.accent), "named accent")
-        Err(e): panic("expected accent: {e}")
-    match palette::palette_named(light, "nope"):
-        Ok(_): panic("unknown palette color must fail")
-        Err(e): assert(e == "unknown palette color `nope`", "unknown palette message")
+    route palette::palette_named(light, "accent"): {
+        Result.Ok(value: value): assert(color::color_eq(value, light.accent), "named accent")
+        Result.Err(error: e): panic("expected accent: {e}")
+    }
+    route palette::palette_named(light, "nope"): {
+        Result.Ok(value: _): panic("unknown palette color must fail")
+        Result.Err(error: e): assert(e == "unknown palette color `nope`", "unknown palette message")
+    }
