@@ -86,7 +86,11 @@ fn is_copy_eligible(ty: &Ty, copy_structs: &HashSet<String>) -> bool {
         Ty::FixedArray(inner, _) => is_copy_eligible(inner, copy_structs),
         Ty::Tuple(types) => types.iter().all(|ty| is_copy_eligible(ty, copy_structs)),
         Ty::Named(name, _) => name == "Ptr" || copy_structs.contains(name),
-        Ty::Reference(_, true) | Ty::Unknown | Ty::Error | Ty::Fn(_, _) => false,
+        Ty::Reference(_, true)
+        | Ty::TaskHandle(_)
+        | Ty::Unknown
+        | Ty::Error
+        | Ty::Fn(_, _) => false,
     }
 }
 

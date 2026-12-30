@@ -47,12 +47,17 @@ fn error_codes(sink: &DiagnosticSink) -> Vec<String> {
 }
 
 fn typecheck_source(source: &str) -> DiagnosticSink {
+    let (_, sink) = typecheck_source_module(source);
+    sink
+}
+
+fn typecheck_source_module(source: &str) -> (hir::Module, DiagnosticSink) {
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
     let program = parse(&tokens, &mut sink);
     let program = resolve(program, &mut sink);
-    let _module = typecheck(program, &mut sink);
-    sink
+    let module = typecheck(program, &mut sink);
+    (module, sink)
 }
 
 #[test]
@@ -161,7 +166,7 @@ fn async_shift_and_await_fail_closed_until_task_groups_are_lowered() {
 #[test]
 fn task_group_and_spawn_require_async_task_scope() {
     let invalid = typecheck_source(
-        "shift run():\n    task_group:\n        let child: spawn work()\n",
+        "async shift work() -> Int: 1\nshift run():\n    task_group:\n        let child: spawn work()\n",
     );
     assert!(
         invalid
@@ -174,8 +179,8 @@ fn task_group_and_spawn_require_async_task_scope() {
         invalid.diagnostics()
     );
 
-    let valid_scope_but_unlowered = typecheck_source(
-        "async shift work() -> Int: 1\nasync shift run():\n    task_group:\n        let child: spawn work()\n",
+    let (module, valid_scope_but_unlowered) = typecheck_source_module(
+        "async shift work() -> Result<Int, String>: Ok(1)\nasync shift run():\n    task_group:\n        let child: spawn work()\n        await child?\n",
     );
     assert!(
         valid_scope_but_unlowered
@@ -192,6 +197,68 @@ fn task_group_and_spawn_require_async_task_scope() {
             .all(|diagnostic| diagnostic.code.as_deref() != Some("E0214")),
         "well-scoped async task groups must not be misdiagnosed: {:?}",
         valid_scope_but_unlowered.diagnostics()
+    );
+    let run = module
+        .functions
+        .iter()
+        .find(|function| function.name == "run")
+        .expect("async run function");
+    assert!(run.is_async);
+    let [hir::items::TypedStmt {
+        kind: hir::items::TypedStmtKind::TaskGroup(group),
+        ..
+    }] = run.body.as_slice()
+    else {
+        panic!("expected task-group HIR");
+    };
+    assert!(matches!(
+        &group[0].kind,
+        hir::items::TypedStmtKind::Let {
+            ty: Ty::TaskHandle(inner),
+            ..
+        } if matches!(inner.as_ref(), Ty::Result(ok, err)
+            if **ok == Ty::Int && **err == Ty::String)
+    ));
+    assert!(matches!(
+        &group[1].kind,
+        hir::items::TypedStmtKind::Expr(value)
+            if value.ty == Ty::Int
+                && matches!(&value.kind, hir::items::TypedExprKind::Try(inner)
+                    if matches!(&inner.kind, hir::items::TypedExprKind::UnaryOp {
+                        op: crate::ast::UnaryOp::Await,
+                        operand,
+                    } if matches!(&operand.ty, Ty::TaskHandle(_))))
+    ));
+}
+
+#[test]
+fn async_calls_must_be_the_spawn_target() {
+    let direct = typecheck_source(
+        "async shift work() -> Int: 1\nshift run():\n    work()\n",
+    );
+    assert!(
+        direct
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0215")),
+        "direct async call must require spawn: {:?}",
+        direct.diagnostics()
+    );
+
+    let nested = typecheck_source(
+        "async shift value() -> Int: 1\n\
+         async shift work(input: Int) -> Int: input\n\
+         async shift run():\n\
+             task_group:\n\
+                 let child: spawn work(value())\n",
+    );
+    assert!(
+        nested
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0215")),
+        "nested async call must not inherit spawn permission: {:?}",
+        nested.diagnostics()
     );
 }
 

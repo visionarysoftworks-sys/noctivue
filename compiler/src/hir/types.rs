@@ -56,6 +56,9 @@ pub enum Ty {
     Option(Box<Ty>),
     /// `Result<T, E>` — fallible computation.
     Result(Box<Ty>, Box<Ty>),
+    /// Opaque handle returned by `spawn`; carries the async function's result
+    /// type for `await`.
+    TaskHandle(Box<Ty>),
 
     // ── Compound ──────────────────────────────────────────────────────────
     /// `[T]` — growable list / array.
@@ -166,6 +169,7 @@ impl Ty {
             (Ty::Result(a_ok, a_err), Ty::Result(b_ok, b_err)) => {
                 a_ok.compatible_with(b_ok) && a_err.compatible_with(b_err)
             }
+            (Ty::TaskHandle(a), Ty::TaskHandle(b)) => a.compatible_with(b),
             (Ty::List(a), Ty::List(b)) => a.compatible_with(b),
             (Ty::FixedArray(a, alen), Ty::FixedArray(b, blen)) => {
                 alen == blen && a.compatible_with(b)
@@ -225,6 +229,7 @@ impl std::fmt::Display for Ty {
             }
             Ty::Option(inner) => write!(f, "Option[{inner}]"),
             Ty::Result(ok, err) => write!(f, "Result[{ok}, {err}]"),
+            Ty::TaskHandle(result) => write!(f, "TaskHandle[{result}]"),
             Ty::List(inner) => write!(f, "[{inner}]"),
             Ty::FixedArray(inner, len) => write!(f, "[{inner}; {len}]"),
             Ty::Tuple(elems) => {

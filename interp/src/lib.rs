@@ -440,6 +440,9 @@ impl std::fmt::Display for Value {
 /// (`EarlyReturn`) or converted to diagnostics (`Panic`, `UncaughtError`).
 #[derive(Debug)]
 pub enum RuntimeError {
+    /// Structured task cancellation; unlike a `Result` error, this cannot be
+    /// caught with `?`.
+    Cancelled,
     /// `?` propagated an `Err` / `None` out of the current function.
     UncaughtError(Value),
     /// `return expr` — unwound to the nearest function call.
@@ -631,6 +634,8 @@ pub struct Interpreter {
     /// `Mutex` because worker threads are joined through `&self`
     /// methods; cleared (after draining) on every `run`.
     tasks: Mutex<TaskRegistry>,
+    /// Existing task ids for each active structured task group.
+    task_groups: RefCell<Vec<HashSet<u64>>>,
 }
 
 /// Open database connections for one interpreter run.
@@ -841,6 +846,7 @@ struct TaskRegistry {
 struct TaskEntry {
     handle: std::thread::JoinHandle<TaskOutcome>,
     cancel: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
 }
 
 impl Default for TaskRegistry {
@@ -1023,9 +1029,50 @@ pub fn is_cancelled_value(v: &Value) -> bool {
     }
 }
 
+fn task_result_failed(result: &std::result::Result<Value, RuntimeError>) -> bool {
+    match result {
+        Err(RuntimeError::Cancelled) => false,
+        Err(_) => true,
+        Ok(Value::Result(result)) => result.is_err(),
+        Ok(Value::Option(value)) => value.is_none(),
+        Ok(_) => false,
+    }
+}
+
+fn task_group_value_error(value: Value) -> Option<RuntimeError> {
+    match value {
+        Value::Result(result @ Err(_)) => Some(RuntimeError::UncaughtError(Value::Result(result))),
+        Value::Option(None) => Some(RuntimeError::UncaughtError(Value::Option(None))),
+        _ => None,
+    }
+}
+
+fn record_task_group_error(
+    id: u64,
+    error: RuntimeError,
+    first_error: &mut Option<RuntimeError>,
+    sink: &mut DiagnosticSink,
+) {
+    if first_error.is_none() {
+        *first_error = Some(error);
+    } else {
+        sink.emit(
+            Diagnostic::note(format!(
+                "task-group child {id} had a suppressed failure: {error:?}"
+            ))
+            .with_code("N1003"),
+        );
+    }
+}
+
 /// Read the current worker's cancel flag (if any). `None` on `main`.
 fn current_task_cancel_flag() -> Option<(u64, Arc<AtomicBool>)> {
     CURRENT_TASK_CANCEL.with(|c| c.borrow().clone())
+}
+
+fn task_cancellation_requested() -> bool {
+    current_task_cancel_flag()
+        .is_some_and(|(_, flag)| flag.load(Ordering::Relaxed))
 }
 
 /// A tickless timer heap: wake at the next expiry, no fixed tick.
@@ -1156,6 +1203,7 @@ impl Interpreter {
             json_docs: RefCell::new(JsonRegistry::default()),
             rng: RefCell::new(RngRegistry::default()),
             tasks: Mutex::new(TaskRegistry::default()),
+            task_groups: RefCell::new(Vec::new()),
         }
     }
 
@@ -1176,6 +1224,7 @@ impl Interpreter {
             json_docs: RefCell::new(JsonRegistry::default()),
             rng: RefCell::new(RngRegistry::default()),
             tasks: Mutex::new(TaskRegistry::default()),
+            task_groups: RefCell::new(Vec::new()),
         }
     }
 
@@ -1227,6 +1276,7 @@ impl Interpreter {
             reg.completed.clear();
             reg.next_id = 1;
         }
+        self.task_groups.borrow_mut().clear();
 
         for s in &module.structs {
             self.structs.insert(s.name.clone(), s.clone());
@@ -1313,6 +1363,13 @@ impl Interpreter {
             }
             Err(RuntimeError::Panic(msg)) => {
                 sink.emit(Diagnostic::error(format!("panic: {msg}")).with_code("E1002"));
+                1
+            }
+            Err(RuntimeError::Cancelled) => {
+                sink.emit(
+                    Diagnostic::error("task cancellation escaped its structured task group")
+                        .with_code("E1002"),
+                );
                 1
             }
             Err(RuntimeError::Undefined(name)) => {
@@ -1431,6 +1488,15 @@ impl Interpreter {
                         );
                         1
                     }
+                    Err(RuntimeError::Cancelled) => {
+                        sink.emit(
+                            Diagnostic::error(
+                                "task cancellation escaped its structured task group",
+                            )
+                            .with_code("E1002"),
+                        );
+                        1
+                    }
                     Err(RuntimeError::Undefined(name)) => {
                         sink.emit(
                             Diagnostic::error(format!("undefined name `{name}`"))
@@ -1489,6 +1555,11 @@ impl Interpreter {
                     "extern function `{name}` cannot be called by the interpreter"
                 )));
             }
+            if func.is_async {
+                return Err(RuntimeError::Panic(format!(
+                    "async shift `{name}` must be spawned inside a task_group"
+                )));
+            }
 
             // Phase 5/M4: calling a task spawns it on a new OS thread and
             // returns an opaque join-handle id (`Int`). The body runs on a
@@ -1526,6 +1597,39 @@ impl Interpreter {
         Err(RuntimeError::Undefined(name.to_string()))
     }
 
+    fn eval_spawn(
+        &self,
+        expression: &compiler::hir::items::TypedExpr,
+        scope: &mut ScopeStack,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<Value, RuntimeError> {
+        let compiler::hir::items::TypedExprKind::Call { callee, args } = &expression.kind else {
+            return Err(RuntimeError::Panic(
+                "`spawn` requires a named async function call".to_string(),
+            ));
+        };
+        let compiler::hir::items::TypedExprKind::Ident(name) = &callee.kind else {
+            return Err(RuntimeError::Panic(
+                "`spawn` currently requires a named async function".to_string(),
+            ));
+        };
+        let func = self
+            .functions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| RuntimeError::Undefined(name.clone()))?;
+        if !func.is_async || func.is_extern {
+            return Err(RuntimeError::Panic(format!(
+                "`spawn` requires an implemented async shift, found `{name}`"
+            )));
+        }
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(self.eval_expr(arg, scope, sink)?);
+        }
+        self.spawn_task(func, &values)
+    }
+
     // ── Task spawning / joining (Phase 5/M4 + M5 executor core) ───────────────
 
     /// Spawn `func` on a new OS thread; return the opaque join-handle
@@ -1561,6 +1665,8 @@ impl Interpreter {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
+        let failed = Arc::new(AtomicBool::new(false));
+        let worker_failed = failed.clone();
         let worker = self.for_task();
         let owned_args: Vec<Value> = args.to_vec();
         // Ids are monotonic within a run and NEVER reused (reusing an
@@ -1601,8 +1707,13 @@ impl Interpreter {
                     .unwrap_or(false)
             });
             if flag_set {
-                result = Ok(cancelled_value(id));
+                result = if func.is_async {
+                    Err(RuntimeError::Cancelled)
+                } else {
+                    Ok(cancelled_value(id))
+                };
             }
+            worker_failed.store(task_result_failed(&result), Ordering::Relaxed);
             CURRENT_TASK_CANCEL.with(|c| *c.borrow_mut() = None);
             TaskOutcome {
                 result,
@@ -1620,7 +1731,14 @@ impl Interpreter {
         };
         {
             let mut reg = lock_tasks(&self.tasks);
-            reg.tasks.insert(id, TaskEntry { handle, cancel });
+            reg.tasks.insert(
+                id,
+                TaskEntry {
+                    handle,
+                    cancel,
+                    failed,
+                },
+            );
         }
         Ok(Value::Int(id as i128))
     }
@@ -1725,6 +1843,137 @@ impl Interpreter {
             sink.emit(diag);
         }
         outcome.result
+    }
+
+    fn observed_task_group_failure(
+        &self,
+        sink: &mut DiagnosticSink,
+    ) -> Option<RuntimeError> {
+        let existing = self.task_groups.borrow().last()?.clone();
+        let mut failed: Vec<u64> = lock_tasks(&self.tasks)
+            .tasks
+            .iter()
+            .filter(|(id, entry)| {
+                !existing.contains(id) && entry.failed.load(Ordering::Relaxed)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        failed.sort_unstable();
+        for id in failed {
+            match self.join_task(id, sink) {
+                Ok(value) => {
+                    if let Some(error) = task_group_value_error(value) {
+                        return Some(error);
+                    }
+                }
+                Err(RuntimeError::Cancelled) => {}
+                Err(error) => return Some(error),
+            }
+        }
+        None
+    }
+
+    fn finish_task_group(
+        &self,
+        existing: &std::collections::HashSet<u64>,
+        body_result: std::result::Result<Value, RuntimeError>,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<Value, RuntimeError> {
+        let mut children: Vec<u64> = lock_tasks(&self.tasks)
+            .tasks
+            .keys()
+            .filter(|id| !existing.contains(id))
+            .copied()
+            .collect();
+        children.sort_unstable();
+
+        let body_error = body_result.err();
+        let mut child_error = None;
+        let mut joined = std::collections::HashSet::new();
+
+        if body_error.is_none() {
+            let completed: Vec<u64> = children
+                .iter()
+                .copied()
+                .filter(|id| {
+                    lock_tasks(&self.tasks)
+                        .tasks
+                        .get(id)
+                        .is_some_and(|entry| {
+                            entry.failed.load(Ordering::Relaxed) || entry.handle.is_finished()
+                        })
+                })
+                .collect();
+            for id in completed {
+                joined.insert(id);
+                match self.join_task(id, sink) {
+                    Ok(value) => {
+                        if let Some(error) = task_group_value_error(value) {
+                            record_task_group_error(id, error, &mut child_error, sink);
+                        }
+                    }
+                    Err(error) => {
+                        record_task_group_error(id, error, &mut child_error, sink);
+                    }
+                }
+            }
+        }
+
+        let remaining: Vec<u64> = children
+            .iter()
+            .copied()
+            .filter(|id| !joined.contains(id))
+            .collect();
+        let mut cancelled_by_group = std::collections::HashSet::new();
+        for id in &remaining {
+            let failed_before_cancel = lock_tasks(&self.tasks)
+                .tasks
+                .get(id)
+                .is_some_and(|entry| entry.failed.load(Ordering::Relaxed));
+            if failed_before_cancel {
+                continue;
+            }
+            match self.task_cancel(*id) {
+                Ok(()) => {
+                    cancelled_by_group.insert(*id);
+                }
+                Err(message) => record_task_group_error(
+                    *id,
+                    RuntimeError::Panic(message),
+                    &mut child_error,
+                    sink,
+                ),
+            }
+        }
+
+        for id in remaining {
+            match self.join_task(id, sink) {
+                Ok(value) if is_cancelled_value(&value) && cancelled_by_group.contains(&id) => {}
+                Ok(value) => {
+                    if let Some(error) = task_group_value_error(value) {
+                        record_task_group_error(id, error, &mut child_error, sink);
+                    }
+                }
+                Err(RuntimeError::Cancelled) if cancelled_by_group.contains(&id) => {}
+                Err(error) => record_task_group_error(id, error, &mut child_error, sink),
+            }
+        }
+
+        if let Some(error) = body_error {
+            if let Some(child_error) = child_error {
+                sink.emit(
+                    Diagnostic::note(format!(
+                        "task-group child failure was suppressed while unwinding: {child_error:?}"
+                    ))
+                    .with_code("N1003"),
+                );
+            }
+            return Err(error);
+        }
+        if let Some(error) = child_error {
+            return Err(error);
+        }
+        Ok(Value::Unit)
     }
 
     /// Join every outstanding task (program-scope structured
@@ -3202,6 +3451,17 @@ impl Interpreter {
         let mut last = Value::Unit;
         let mut defers: Vec<compiler::hir::items::TypedExpr> = Vec::new();
         for stmt in stmts {
+            let preflight_error = if task_cancellation_requested() {
+                Some(RuntimeError::Cancelled)
+            } else {
+                self.observed_task_group_failure(sink)
+            };
+            if let Some(error) = preflight_error {
+                for defer in defers.iter().rev() {
+                    let _ = self.eval_expr(defer, scope, sink);
+                }
+                return Err(error);
+            }
             if let TypedStmtKind::Defer(value) = &stmt.kind {
                 defers.push(value.clone());
                 continue;
@@ -3221,6 +3481,22 @@ impl Interpreter {
             let _ = self.eval_expr(defer, scope, sink);
         }
         Ok(last)
+    }
+
+    fn eval_task_group(
+        &self,
+        body: &[compiler::hir::items::TypedStmt],
+        scope: &mut ScopeStack,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<Value, RuntimeError> {
+        let existing: std::collections::HashSet<u64> =
+            lock_tasks(&self.tasks).tasks.keys().copied().collect();
+        self.task_groups.borrow_mut().push(existing.clone());
+        scope.push();
+        let body_result = self.eval_body(body, scope, sink);
+        scope.pop();
+        self.task_groups.borrow_mut().pop();
+        self.finish_task_group(&existing, body_result, sink)
     }
 
     fn eval_stmt(
@@ -3288,10 +3564,7 @@ impl Interpreter {
             }
             TypedStmtKind::Continue => Err(RuntimeError::Continue),
             TypedStmtKind::Unsafe(body) => self.eval_body(body, scope, sink),
-            TypedStmtKind::TaskGroup(_) => Err(RuntimeError::Panic(
-                "`task_group` reached the interpreter before structured concurrency support"
-                    .to_string(),
-            )),
+            TypedStmtKind::TaskGroup(body) => self.eval_task_group(body, scope, sink),
 
             TypedStmtKind::Expr(expr) => self.eval_expr(expr, scope, sink),
 
@@ -3834,6 +4107,9 @@ impl Interpreter {
 
             // ── Unary operations ──────────────────────────────────────────
             TypedExprKind::UnaryOp { op, operand } => {
+                if *op == UnaryOp::Spawn {
+                    return self.eval_spawn(operand, scope, sink);
+                }
                 let v = self.eval_expr(operand, scope, sink)?;
                 match op {
                     UnaryOp::Neg => match v {
@@ -3867,10 +4143,7 @@ impl Interpreter {
                             "await requires a task handle (call a `task` to get one)".to_string(),
                         )),
                     },
-                    UnaryOp::Spawn => Err(RuntimeError::Panic(
-                        "`spawn` reached the interpreter before structured task-group lowering"
-                            .to_string(),
-                    )),
+                    UnaryOp::Spawn => unreachable!("spawn returned above"),
                     UnaryOp::AddressOf
                     | UnaryOp::AddressOfMut
                     | UnaryOp::RawAddressOf
@@ -5398,6 +5671,35 @@ mod tests {
         (exit, sink)
     }
 
+    fn run_async_function_body(
+        source: &str,
+        function_name: &str,
+    ) -> (
+        std::result::Result<Value, RuntimeError>,
+        DiagnosticSink,
+        usize,
+    ) {
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        let mut interp = Interpreter::new();
+        for function in &module.functions {
+            interp
+                .functions
+                .insert(function.name.clone(), function.clone());
+        }
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name == function_name)
+            .expect("async test function");
+        let mut scope = ScopeStack::new(interp.root_scope.clone());
+        let result = interp.eval_body(&function.body, &mut scope, &mut sink);
+        (result, sink, interp.outstanding_tasks())
+    }
+
     /// Run and assert exit code 0 with no errors.
     fn run_ok(source: &str) {
         let (exit, sink) = run_source(source);
@@ -5412,6 +5714,90 @@ mod tests {
             "unexpected errors: {:#?}",
             sink.diagnostics()
         );
+    }
+
+    #[test]
+    fn async_task_group_spawns_awaits_and_joins_child() {
+        let (result, _sink, outstanding) = run_async_function_body(
+            "async shift child() -> Int: 42\n\
+             async shift run():\n\
+                 task_group:\n\
+                     let child_handle: spawn child()\n\
+                     await child_handle\n",
+            "run",
+        );
+
+        assert!(matches!(result, Ok(Value::Unit)));
+        assert_eq!(outstanding, 0);
+    }
+
+    #[test]
+    fn task_group_propagates_child_result_error() {
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex("async shift run():\n    1 / 0\n", &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        let interp = Interpreter::new();
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name == "run")
+            .expect("async test function");
+        let handle = std::thread::spawn(|| TaskOutcome {
+            result: Ok(Value::Result(Err(Box::new(Value::String(
+                "child failure".to_string(),
+            ))))),
+            diagnostics: Vec::new(),
+        });
+        while !handle.is_finished() {
+            std::thread::yield_now();
+        }
+        {
+            let mut registry = lock_tasks(&interp.tasks);
+            registry.next_id = 2;
+            registry.tasks.insert(
+                1,
+                TaskEntry {
+                    handle,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    failed: Arc::new(AtomicBool::new(true)),
+                },
+            );
+        }
+        EXECUTOR_LIVE_TASKS.fetch_add(1, Ordering::Relaxed);
+
+        let group_start = std::collections::HashSet::new();
+        interp.task_groups.borrow_mut().push(group_start.clone());
+        let mut scope = ScopeStack::new(interp.root_scope.clone());
+        let body_result = interp.eval_body(&function.body, &mut scope, &mut sink);
+        interp.task_groups.borrow_mut().pop();
+        let result = interp.finish_task_group(&group_start, body_result, &mut sink);
+
+        assert!(matches!(
+            result,
+            Err(RuntimeError::UncaughtError(Value::Result(value)))
+                if matches!(value.as_ref(), Err(error)
+                    if matches!(error.as_ref(), Value::String(message)
+                        if message == "child failure"))
+        ));
+        assert_eq!(interp.outstanding_tasks(), 0);
+    }
+
+    #[test]
+    fn task_group_exit_cancels_and_joins_unfinished_child() {
+        let (result, _sink, outstanding) = run_async_function_body(
+            "async shift spin():\n\
+                 loop:\n\
+                     1\n\
+             async shift run():\n\
+                 task_group:\n\
+                     let pending: spawn spin()\n",
+            "run",
+        );
+
+        assert!(matches!(result, Ok(Value::Unit)));
+        assert_eq!(outstanding, 0);
     }
 
     #[test]

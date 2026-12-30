@@ -846,7 +846,9 @@ pub fn nominal_name_of(ty: &crate::hir::types::Ty) -> Option<String> {
         | Ty::Pointer(inner, _)
         | Ty::Reference(inner, _) => nominal_name_of(inner),
         Ty::Result(ok, _) => nominal_name_of(ok),
-        Ty::Tuple(_) | Ty::Fn(_, _) | Ty::Unit | Ty::Unknown | Ty::Error => None,
+        Ty::Tuple(_) | Ty::Fn(_, _) | Ty::TaskHandle(_) | Ty::Unit | Ty::Unknown | Ty::Error => {
+            None
+        }
         Ty::Int
         | Ty::Int8
         | Ty::Int16

@@ -23,6 +23,7 @@
 //! | E0212 | Async shifts are not yet executable             |
 //! | E0213 | `await` outside async execution                 |
 //! | E0214 | `spawn`/`task_group` outside async task scope    |
+//! | E0215 | Async shifts must be spawned                    |
 
 use std::collections::{HashMap, HashSet};
 
@@ -71,10 +72,12 @@ struct TypeChecker<'s> {
     fn_sigs: HashMap<String, (Vec<Ty>, Ty)>,
     /// Compile-time effect category for callable declarations.
     fn_effects: HashMap<String, ast::FunctionEffect>,
+    async_functions: HashSet<String>,
     current_effect: ast::FunctionEffect,
     await_allowed: bool,
     current_async: bool,
     task_group_depth: usize,
+    spawn_target_span: Option<Span>,
     /// Maps top-level constants to their resolved types.
     const_types: HashMap<String, Ty>,
     /// Maps top-level statics to their declared types and mutability.
@@ -348,6 +351,7 @@ fn ui_copy_eligible(ty: &Ty, copy_structs: &HashSet<String>) -> bool {
         | Ty::Reference(_, true)
         | Ty::Unknown
         | Ty::Error
+        | Ty::TaskHandle(_)
         | Ty::Fn(_, _) => false,
     }
 }
@@ -1451,10 +1455,12 @@ impl<'s> TypeChecker<'s> {
             current_self_ty: None,
             fn_sigs: HashMap::new(),
             fn_effects: HashMap::new(),
+            async_functions: HashSet::new(),
             current_effect: ast::FunctionEffect::Unspecified,
             await_allowed: false,
             current_async: false,
             task_group_depth: 0,
+            spawn_target_span: None,
             const_types: HashMap::new(),
             static_types: HashMap::new(),
             mutable_statics: HashSet::new(),
@@ -2300,6 +2306,9 @@ impl<'s> TypeChecker<'s> {
                     };
                     self.fn_sigs.insert(f.name.clone(), (params, ret));
                     self.fn_effects.insert(f.name.clone(), f.effect);
+                    if f.is_async {
+                        self.async_functions.insert(f.name.clone());
+                    }
                     if f.extern_abi.is_some() {
                         self.extern_functions.insert(f.name.clone());
                     }
@@ -2321,6 +2330,9 @@ impl<'s> TypeChecker<'s> {
                                 function.name.clone(),
                                 function.effect,
                             );
+                            if function.is_async {
+                                self.async_functions.insert(function.name.clone());
+                            }
                             if function.extern_abi.is_some() {
                                 self.extern_functions.insert(function.name.clone());
                             }
@@ -2962,10 +2974,12 @@ impl<'s> TypeChecker<'s> {
         let previous_await_allowed = self.await_allowed;
         let previous_async = self.current_async;
         let previous_task_group_depth = self.task_group_depth;
+        let previous_spawn_target_span = self.spawn_target_span.clone();
         self.current_effect = f.effect;
         self.await_allowed = f.is_async || f.effect == ast::FunctionEffect::Unspecified;
         self.current_async = f.is_async;
         self.task_group_depth = 0;
+        self.spawn_target_span = None;
         if f.is_async {
             self.sink.emit(
                 Diagnostic::error(
@@ -3096,6 +3110,7 @@ impl<'s> TypeChecker<'s> {
         self.await_allowed = previous_await_allowed;
         self.current_async = previous_async;
         self.task_group_depth = previous_task_group_depth;
+        self.spawn_target_span = previous_spawn_target_span;
         Some(Function {
             name: f.name.clone(),
             params,
@@ -4471,6 +4486,9 @@ impl<'s> TypeChecker<'s> {
                 self.fn_sigs
                     .insert(f.name.clone(), (params.clone(), ret.clone()));
                 self.fn_effects.insert(f.name.clone(), f.effect);
+                if f.is_async {
+                    self.async_functions.insert(f.name.clone());
+                }
 
                 // Also bind the function name in the local env.
                 let fn_ty = Ty::Fn(params, Box::new(ret));
@@ -5352,7 +5370,17 @@ impl<'s> TypeChecker<'s> {
 
             // ── Unary ops ─────────────────────────────────────────────────────
             Expr::UnaryOp(uo) => {
+                let previous_spawn_target_span = self.spawn_target_span.clone();
+                self.spawn_target_span = if uo.op == UnaryOp::Spawn {
+                    match &*uo.operand {
+                        Expr::Call(call) => Some(call.span.clone()),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 let operand = self.infer_expr(&uo.operand, env);
+                self.spawn_target_span = previous_spawn_target_span;
                 let result_ty = match &uo.op {
                     UnaryOp::Neg => operand.ty.clone(),
                     UnaryOp::Not => Ty::Bool,
@@ -5476,7 +5504,21 @@ impl<'s> TypeChecker<'s> {
                                     .with_code("E0200"),
                             );
                         }
-                        Ty::Unknown
+                        let target_is_async = match &*uo.operand {
+                            Expr::Call(call) => match call.callee.as_ref() {
+                                    Expr::Ident(name, _) => self.async_functions.contains(name),
+                                    _ => false,
+                            },
+                            _ => false,
+                        };
+                        if !target_is_async {
+                            self.sink.emit(
+                                    Diagnostic::error("`spawn` must call an async shift")
+                                        .with_span(uo.span.clone(), "target is not async")
+                                        .with_code("E0214"),
+                            );
+                        }
+                        Ty::TaskHandle(Box::new(operand.ty.clone()))
                     }
                     UnaryOp::Await => {
                         if !self.await_allowed {
@@ -5486,7 +5528,21 @@ impl<'s> TypeChecker<'s> {
                                     .with_code("E0213"),
                             );
                         }
-                        Ty::Unknown
+                        match &operand.ty {
+                            Ty::TaskHandle(result) => result.as_ref().clone(),
+                            Ty::Unknown | Ty::Error => Ty::Unknown,
+                            other if self.current_async => {
+                                self.sink.emit(
+                                    Diagnostic::error(format!(
+                                        "`await` requires a task handle, found `{other}`"
+                                    ))
+                                    .with_span(uo.span.clone(), "invalid await operand")
+                                    .with_code("E0200"),
+                                );
+                                Ty::Error
+                            }
+                            _ => Ty::Unknown,
+                        }
                     }
                 };
                 TypedExpr {
@@ -5773,13 +5829,16 @@ impl<'s> TypeChecker<'s> {
                 }
                 let previous_await_allowed = self.await_allowed;
                 let previous_async = self.current_async;
+                let previous_task_group_depth = self.task_group_depth;
                 if self.current_effect != ast::FunctionEffect::Unspecified {
                     self.await_allowed = false;
                 }
                 self.current_async = false;
+                self.task_group_depth = 0;
                 let body_expr = self.infer_expr(&cl.body, &mut closure_env);
                 self.await_allowed = previous_await_allowed;
                 self.current_async = previous_async;
+                self.task_group_depth = previous_task_group_depth;
                 let return_ty = body_expr.ty.clone();
                 let fn_ty = Ty::Fn(param_tys, Box::new(return_ty));
                 TypedExpr {
@@ -6277,6 +6336,21 @@ impl<'s> TypeChecker<'s> {
 
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
         self.check_call_effect(call, env);
+        if let Expr::Ident(name, _) = call.callee.as_ref() {
+            let is_spawn_target = self
+                .spawn_target_span
+                .as_ref()
+                .is_some_and(|span| span == &call.span);
+            if self.async_functions.contains(name) && !is_spawn_target {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "async shift `{name}` must be called with `spawn` inside `task_group`"
+                    ))
+                    .with_span(call.span.clone(), "direct async call")
+                    .with_code("E0215"),
+                );
+            }
+        }
         if let Some(constructor) = self.infer_enum_constructor_call(call, env) {
             return constructor;
         }

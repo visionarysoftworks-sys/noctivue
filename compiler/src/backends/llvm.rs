@@ -2967,7 +2967,8 @@ fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
         | Ty::FixedArray(_, _)
         | Ty::Tuple(_)
         | Ty::Option(_)
-        | Ty::Result(_, _) => Ok("i64"),
+        | Ty::Result(_, _)
+        | Ty::TaskHandle(_) => Ok("i64"),
         Ty::Pointer(_, _) | Ty::Reference(_, _) => Ok("ptr"),
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)

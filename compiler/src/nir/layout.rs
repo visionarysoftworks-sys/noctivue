@@ -17,7 +17,7 @@ pub fn type_layout(
             Ty::Bool | Ty::Unit | Ty::Int8 | Ty::UInt8 => Some((1, 1)),
             Ty::Int16 | Ty::UInt16 => Some((2, 2)),
             Ty::Int32 | Ty::UInt32 | Ty::Float32 | Ty::Char => Some((4, 4)),
-            Ty::Int | Ty::UInt | Ty::Float | Ty::String => Some((8, 8)),
+            Ty::Int | Ty::UInt | Ty::Float | Ty::String | Ty::TaskHandle(_) => Some((8, 8)),
             Ty::Pointer(_, _) | Ty::Reference(_, _) | Ty::Fn(_, _) => {
                 Some((pointer_size, pointer_size))
             }
