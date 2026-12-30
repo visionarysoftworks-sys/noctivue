@@ -173,6 +173,78 @@ surface View:
 }
 
 #[test]
+fn ui_icon_and_asset_strings_coerce_to_validated_hir_values() {
+    let source = r#"import @ui
+model Assets:
+    logo_path: String <- "assets/logo.png"
+surface View(assets: Assets):
+    icon(name: "search")
+    image(source: assets.logo_path, alt: "Brand mark")
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+        "unexpected icon or asset validation error: {:?}",
+        sink.diagnostics()
+    );
+    let hir::items::UiNode::Component {
+        properties: icon_properties,
+        ..
+    } = &module.ui_surfaces[0].body[0]
+    else {
+        panic!("expected icon component");
+    };
+    assert_eq!(icon_properties[0].ty, Ty::Named("IconName".into(), Vec::new()));
+    assert_eq!(
+        icon_properties[0].coercion,
+        Some(hir::items::UiValueCoercion::IconName)
+    );
+    let hir::items::UiNode::Component {
+        properties: image_properties,
+        ..
+    } = &module.ui_surfaces[0].body[1]
+    else {
+        panic!("expected image component");
+    };
+    assert_eq!(image_properties[0].ty, Ty::Named("AssetRef".into(), Vec::new()));
+    assert_eq!(
+        image_properties[0].coercion,
+        Some(hir::items::UiValueCoercion::AssetRef)
+    );
+
+    let invalid = typecheck_source(
+        r#"import @ui
+surface Invalid:
+    icon(name: "Uppercase")
+    image(source: "../private/logo.png", alt: "Logo")
+"#,
+    );
+    assert!(
+        invalid
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("icon name is invalid")),
+        "expected invalid icon name diagnostic: {:?}",
+        invalid.diagnostics()
+    );
+    assert!(
+        invalid
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("must be relative")),
+        "expected invalid asset path diagnostic: {:?}",
+        invalid.diagnostics()
+    );
+}
+
+#[test]
 fn ui_select_requires_unique_choice_ids() {
     let sink = typecheck_source(
         r#"import @ui
@@ -270,9 +342,13 @@ surface View(catalog: Catalog):
         on change [&mut catalog](change):
             catalog.query: change.value
 bind View(Catalog):
-    window(title: "Catalog")
+    window(title: "Catalog", width: 800.0, height: 600.0)
 "#;
-    let sink = typecheck_source(source);
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
     assert!(
         sink.diagnostics()
             .iter()
@@ -280,6 +356,115 @@ bind View(Catalog):
         "expected the valid reference UI tree to pass semantic checks: {:?}",
         sink.diagnostics()
     );
+
+    assert_eq!(module.ui_models.len(), 1);
+    assert_eq!(module.ui_models[0].name, "Catalog");
+    assert_eq!(module.ui_models[0].fields.len(), 3);
+    assert_eq!(module.ui_surfaces.len(), 1);
+    assert_eq!(module.ui_surfaces[0].name, "View");
+    assert_eq!(module.ui_surfaces[0].body.len(), 2);
+    let hir::items::UiNode::Component { name, children, .. } = &module.ui_surfaces[0].body[0]
+    else {
+        panic!("expected lazy_column component in typed surface");
+    };
+    assert_eq!(name, "lazy_column");
+    let hir::items::UiNode::For {
+        binding,
+        item_ty,
+        key,
+        body,
+        ..
+    } = &children[0]
+    else {
+        panic!("expected keyed row in lazy_column");
+    };
+    assert_eq!(binding, "entry");
+    assert_eq!(item_ty, &Ty::Named("Entry".into(), Vec::new()));
+    assert_eq!(key.ty, Ty::Int);
+    assert_eq!(body.len(), 1);
+    let hir::items::UiNode::Component {
+        children: row_children,
+        ..
+    } = &body[0]
+    else {
+        panic!("expected row component");
+    };
+    let hir::items::UiNode::Component {
+        events: button_events,
+        ..
+    } = &row_children[1]
+    else {
+        panic!("expected button in row");
+    };
+    assert_eq!(button_events.len(), 1);
+    assert_eq!(button_events[0].name, "tap");
+    assert_eq!(button_events[0].captures.len(), 2);
+    assert_eq!(button_events[0].captures[1].name, "id");
+    assert_eq!(button_events[0].captures[1].ty, Ty::Int);
+
+    let hir::items::UiNode::Component {
+        events: field_events,
+        ..
+    } = &module.ui_surfaces[0].body[1]
+    else {
+        panic!("expected text_field component");
+    };
+    assert_eq!(field_events.len(), 1);
+    assert_eq!(field_events[0].name, "change");
+    assert_eq!(
+        field_events[0].parameter.as_ref().map(|(_, ty)| ty),
+        Some(&Ty::Named("ChangeEvent".into(), vec![Ty::String]))
+    );
+
+    assert_eq!(module.ui_binds.len(), 1);
+    let bind = &module.ui_binds[0];
+    assert_eq!(bind.model.as_deref(), Some("Catalog"));
+    assert!(
+        bind.theme.is_none(),
+        "omitting `theme` selects Theme.Noctivue"
+    );
+    assert!(matches!(
+        bind.title.as_ref().map(|title| &title.ty),
+        Some(Ty::String)
+    ));
+    assert!(matches!(
+        bind.width.as_ref().map(|width| &width.ty),
+        Some(Ty::Float)
+    ));
+    assert!(matches!(
+        bind.height.as_ref().map(|height| &height.ty),
+        Some(Ty::Float)
+    ));
+}
+
+#[test]
+fn ui_bind_can_select_a_registered_theme() {
+    let source = r#"import @ui
+model Counter:
+    value: Int <- 0
+surface CounterView(counter: Counter):
+    text(value: "Counter")
+bind CounterView(Counter, theme: Theme.Native):
+    window("Counter")
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+        "unexpected theme selection error: {:?}",
+        sink.diagnostics()
+    );
+    assert!(matches!(
+        module.ui_binds[0].theme.as_ref().map(|theme| &theme.kind),
+        Some(hir::items::TypedExprKind::UiToken { family, name })
+            if family == "Theme" && name == "Native"
+    ));
 }
 
 #[test]
@@ -328,6 +513,23 @@ fn ui_theme_tokens_require_the_ui_provider_import() {
             .iter()
             .any(|diagnostic| diagnostic.message.contains("unknown identifier `Space`")),
         "expected missing-provider diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn ui_theme_token_members_are_validated() {
+    let sink = typecheck_source(
+        r#"import @ui
+fn spacing() -> Space:
+    Space.Huge
+"#,
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("has no UI token `Huge`")),
+        "expected unknown token diagnostic: {:?}",
         sink.diagnostics()
     );
 }

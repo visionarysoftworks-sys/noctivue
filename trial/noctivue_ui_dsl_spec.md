@@ -44,6 +44,22 @@ arbitrary source text or access the filesystem or network.
   lifecycle, and explicit native/custom/web projection.
 - Make screens simpler without regressing runtime responsiveness or resource
   use; validate performance independently from source-code reduction.
+- Provide shared UI value types through `import @ui`; spacing, color,
+  typography, shape, elevation, tone, and theme members are symbolic typed
+  references resolved by the active theme at runtime.
+- Define `IconName` as a typed wrapper over the existing validated icon ID and
+  catalog-resolution path. Define `AssetRef` as a provider-validated,
+  project-relative asset reference; absolute paths and parent traversal are
+  invalid.
+- Require `import @ui` in every file that declares UI roles or uses UI
+  components. This import exposes the standard UI vocabulary; ordinary module
+  imports and other UI libraries remain available alongside it.
+- Keep built-in UI usage concise. Icon and asset string literals are
+  contextually wrapped and validated; dynamic values are validated by the
+  provider before a tree is committed. Accessibility-critical labels remain
+  explicit.
+- Select the root theme with an optional named `theme:` argument on `bind`;
+  omission selects `Theme.Noctivue`.
 
 ## 2. Surface composition
 
@@ -156,6 +172,13 @@ wrongly typed properties are diagnostics. `Choice` has `id: String` and
 `for item in items key key_expression:`. The expression must produce a stable
 `Int` or `String` key, unique within that list. A key preserves row identity,
 focus, and scroll position across reorder; rows have no local state.
+
+The `icon` and `image` properties accept validated `IconName` and `AssetRef`
+values. A string literal is accepted as concise shorthand (`icon(name:
+"search")`, `image(source: "assets/logo.png", alt: "Logo")`) and is validated
+at compile time. Dynamic strings use the same provider wrappers and are
+validated during tree construction before commit. Absolute paths, drive-qualified
+paths, and any path containing a `..` segment are invalid.
 
 ### Properties and layout values
 
@@ -272,17 +295,35 @@ effects.
 
 ### Theme and styling
 
-The default is `Theme.Noctivue`, a branded theme that follows system light/dark
-preference. A root `bind` may select another registered theme, including
-`Theme.Native` for platform-native control styling. The proposed typed token
-families are `Space`, `Color`, `Typography`, `Shape`, and `Elevation`;
-local overrides are typed and do not replace the inherited theme context.
-Component variants are not properties in the v1 component table.
+`Theme.Noctivue` is the default and follows the operating system's light/dark
+preference. A root may select another registered theme with
+`bind Surface(Model, theme: Theme.Native):`; omitting `theme` selects
+`Theme.Noctivue`. `Theme.Native` requests host-native styling only where a
+registered target/component adapter supports it; unsupported requests are
+errors, not silent custom-renderer fallbacks.
 
-The token names, numeric scales, palette, contrast rules, dark/high-contrast
-behavior, and the exact way a `bind` selects a theme remain to be specified.
-Accessibility preferences such as text scaling and reduced motion must be
-honored by the UI runtime regardless of theme.
+The v1 token names and values reuse the existing GUI theme foundations:
+
+| Family | Members and values |
+|---|---|
+| `Space` | `XSmall=4`, `Small=8`, `Medium=12`, `Large=20`, `XLarge=32`, `XXLarge=48` logical pixels |
+| `Color` | `Background`, `Surface`, `Foreground`, `Muted`, `Accent`, `Border`, `Danger`, `Success`, `Warning`, `Focus`; light/dark palettes use the corresponding `gui_theme_engine` values |
+| `Typography` | `Caption`, `Body`, `Subtitle`, `Title`, `Display`; system UI font, respectively size/line-height/weight `12/16/400`, `14/20/400`, `16/24/500`, `22/28/600`, `32/40/700` |
+| `Shape` | `Small=3`, `Medium=6`, `Large=12` logical-pixel corner radii |
+| `Elevation` | `Flat=0`, `Low=2`, `High=8` |
+| `Tone` | `Default` uses foreground; `Muted`, `Primary`, `Danger`, `Success`, and `Warning` use the matching semantic color |
+
+Light and dark color palettes use the ten semantic colors in
+`libs/gui/theme-engine/lib/palette.nv`. Local overrides are typed and do not
+replace inherited theme context. Component variants are not properties in the
+v1 component table.
+
+Built-in themes target WCAG AA contrast: at least 4.5:1 for normal text and
+3:1 for large text and non-text controls/indicators. Authored custom colors
+are not silently rewritten; themes that fail these thresholds produce
+diagnostics. When the operating system requests high contrast, the runtime uses
+its high-contrast system colors and honors text scaling and reduced-motion
+preferences.
 
 ### Accessibility semantics
 
@@ -295,13 +336,13 @@ tested alongside visual output and interactions.
 
 ### Platform projection
 
-One typed component tree is projected to native controls and/or a custom scene
-on native targets, and to semantic DOM in the web target. A component may
-request native-control or custom-scene mode when it needs a specific
-projection. The registered component contract declares its supported
-capabilities; unsupported explicit requests are actionable errors. Default
-projection is component- and target-specific, is declared by the UI package,
-and must not silently fall back to another renderer or a WebView.
+One typed component tree is projected according to the UI package's registered
+per-component/per-target capability. In v1, native `Auto` uses the existing
+retained custom-scene renderer; web `Auto` maps semantic components to DOM.
+Custom-scene web projection is available only where a canvas adapter is
+registered. A component may explicitly request `Native` or `Custom`; an
+unsupported request is an actionable error and never silently falls back to
+another renderer or a WebView.
 
 The proposed component property is
 `projection: Projection.Auto | Projection.Native | Projection.Custom`.
@@ -462,9 +503,10 @@ change the approved semantics:
    contracts; `secret` and `error` text-input properties remain deferred.
 2. Verify callback error/async semantics and mutable captures can be
    implemented safely as transaction-local model writes.
-3. Validate the initial themes, token types, scales, variants, and
+3. Implement and test the approved theme/token tables, theme selection, and
    accessibility contrast behavior.
-4. Validate the proposed projection property and default mappings.
+4. Implement and test the approved projection property and per-target
+   capability errors.
 5. Add tests for dynamic-child construction and key identity behavior.
 6. Define provider metadata for formatter density, completion, hover,
    diagnostics, source mapping, and expansion traces.

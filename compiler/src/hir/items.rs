@@ -19,6 +19,9 @@ pub struct Module {
     pub constants: Vec<Const>,
     pub statics: Vec<Static>,
     pub functions: Vec<Function>,
+    pub ui_models: Vec<UiModel>,
+    pub ui_surfaces: Vec<UiSurface>,
+    pub ui_binds: Vec<UiBind>,
     /// Native libraries requested by `#[link(name = "...")]` attributes.
     pub native_link_libraries: Vec<String>,
 }
@@ -32,6 +35,9 @@ impl Module {
             constants: Vec::new(),
             statics: Vec::new(),
             functions: Vec::new(),
+            ui_models: Vec::new(),
+            ui_surfaces: Vec::new(),
+            ui_binds: Vec::new(),
             native_link_libraries: Vec::new(),
         }
     }
@@ -96,6 +102,98 @@ pub struct Function {
     pub is_extern: bool,
     /// True for source-level exports that are visible as C ABI symbols.
     pub is_exported: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiModel {
+    pub name: String,
+    pub fields: Vec<UiModelField>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiModelField {
+    pub name: String,
+    pub ty: Ty,
+    pub initial_value: TypedExpr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiSurface {
+    pub name: String,
+    pub params: Vec<(String, Ty)>,
+    pub body: Vec<UiNode>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum UiNode {
+    Component {
+        name: String,
+        properties: Vec<UiProperty>,
+        children: Vec<UiNode>,
+        events: Vec<UiEvent>,
+        span: Span,
+    },
+    Surface {
+        name: String,
+        properties: Vec<UiProperty>,
+        span: Span,
+    },
+    For {
+        binding: String,
+        item_ty: Ty,
+        iterable: TypedExpr,
+        key: TypedExpr,
+        body: Vec<UiNode>,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct UiProperty {
+    pub name: String,
+    pub ty: Ty,
+    pub value: TypedExpr,
+    pub coercion: Option<UiValueCoercion>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiValueCoercion {
+    IconName,
+    AssetRef,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiEvent {
+    pub name: String,
+    pub parameter: Option<(String, Ty)>,
+    pub captures: Vec<UiCapture>,
+    pub body: Vec<TypedStmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiCapture {
+    pub name: String,
+    pub mode: CaptureMode,
+    pub ty: Ty,
+    pub value: Option<TypedExpr>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiBind {
+    pub surface: String,
+    pub model: Option<String>,
+    pub arguments: Vec<UiProperty>,
+    /// `None` means the provider's default theme (`Theme.Noctivue`).
+    pub theme: Option<TypedExpr>,
+    pub title: Option<TypedExpr>,
+    pub width: Option<TypedExpr>,
+    pub height: Option<TypedExpr>,
+    pub span: Span,
 }
 
 // ── Statements ────────────────────────────────────────────────────────────────

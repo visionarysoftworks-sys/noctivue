@@ -1619,7 +1619,7 @@ impl<'s> TypeChecker<'s> {
             };
             self.sink.emit(
                 Diagnostic::error(format!(
-                    "UI `{role}` declarations are parsed but not yet lowered to executable UI nodes"
+                    "UI `{role}` declarations are typed but not yet lowered to executable UI nodes"
                 ))
                 .with_span(span.clone(), "requires UI provider lowering")
                 .with_code("E0210"),
@@ -1658,6 +1658,7 @@ impl<'s> TypeChecker<'s> {
         let mut constant_dependencies = Vec::new();
         let mut constant_spans = Vec::new();
         let mut statics: Vec<Static> = Vec::new();
+        let mut ui_models = Vec::new();
 
         for item in &program.items {
             if let Item::Const(c) = unwrap_export_ref(item) {
@@ -1853,9 +1854,10 @@ impl<'s> TypeChecker<'s> {
             };
             let mut env = LocalEnv::new(&[], &Ty::Unit);
             let mut fields = Vec::new();
+            let mut typed_fields = Vec::new();
             let mut field_names = HashSet::new();
             for stmt in &model.body.stmts {
-                let (name, ty, span) = match stmt {
+                let (name, ty, span, initial_value) = match stmt {
                     Stmt::UiField(field) => {
                         let expected = self.lower_ty(&field.ty);
                         let mut value = self.infer_expr(&field.value, &mut env);
@@ -1868,11 +1870,21 @@ impl<'s> TypeChecker<'s> {
                                 "UI model field initializer",
                             );
                         }
-                        (field.name.clone(), expected, field.span.clone())
+                        (
+                            field.name.clone(),
+                            expected,
+                            field.span.clone(),
+                            value,
+                        )
                     }
                     Stmt::Decl(field) => {
                         let value = self.infer_expr(&field.value, &mut env);
-                        (field.name.clone(), value.ty, field.span.clone())
+                        (
+                            field.name.clone(),
+                            value.ty.clone(),
+                            field.span.clone(),
+                            value,
+                        )
                     }
                     _ => {
                         self.sink.emit(
@@ -1895,11 +1907,22 @@ impl<'s> TypeChecker<'s> {
                     continue;
                 }
                 env.bind(name.clone(), ty.clone());
-                fields.push((name, ty));
+                fields.push((name.clone(), ty.clone()));
+                typed_fields.push(hir::items::UiModelField {
+                    name,
+                    ty,
+                    initial_value,
+                    span,
+                });
             }
             self.type_defs
                 .insert(model.name.clone(), TypeDef::Struct(fields));
             self.ui_model_names.insert(model.name.clone());
+            ui_models.push(hir::items::UiModel {
+                name: model.name.clone(),
+                fields: typed_fields,
+                span: model.span.clone(),
+            });
         }
 
         loop {
@@ -2026,7 +2049,7 @@ impl<'s> TypeChecker<'s> {
                 _ => {}
             }
         }
-        self.check_ui_surfaces(&program.items);
+        let (ui_surfaces, ui_binds) = self.check_ui_surfaces(&program.items);
 
         let mut methods_for_inference = Vec::new();
         for item in &program.items {
@@ -2233,6 +2256,9 @@ impl<'s> TypeChecker<'s> {
             constants,
             statics,
             functions,
+            ui_models,
+            ui_surfaces,
+            ui_binds,
             native_link_libraries,
         }
     }
@@ -2774,10 +2800,14 @@ impl<'s> TypeChecker<'s> {
 
     // ── Block / statement checking ────────────────────────────────────────────
 
-    fn check_ui_surfaces(&mut self, items: &[Item]) {
+    fn check_ui_surfaces(
+        &mut self,
+        items: &[Item],
+    ) -> (Vec<hir::items::UiSurface>, Vec<hir::items::UiBind>) {
         if !self.ui_provider_enabled {
-            return;
+            return (Vec::new(), Vec::new());
         }
+        let mut surfaces = Vec::new();
         for item in items {
             let Item::UiSurface(surface) = unwrap_export_ref(item) else {
                 continue;
@@ -2787,40 +2817,58 @@ impl<'s> TypeChecker<'s> {
             };
             let params = signature.params.clone();
             let mut env = LocalEnv::new(&params, &Ty::Unit);
-            for stmt in &surface.body.stmts {
-                self.check_ui_stmt(stmt, &mut env, None);
-            }
+            let body = surface
+                .body
+                .stmts
+                .iter()
+                .filter_map(|stmt| self.check_ui_stmt(stmt, &mut env, None))
+                .collect();
+            surfaces.push(hir::items::UiSurface {
+                name: surface.name.clone(),
+                params,
+                body,
+                span: surface.span.clone(),
+            });
         }
+        let mut binds = Vec::new();
         for item in items {
             let Item::UiBind(binding) = unwrap_export_ref(item) else {
                 continue;
             };
-            self.check_ui_bind(binding);
+            if let Some(bind) = self.check_ui_bind(binding) {
+                binds.push(bind);
+            }
         }
+        (surfaces, binds)
     }
 
-    fn check_ui_bind(&mut self, binding: &ast::UiBindDecl) {
+    fn check_ui_bind(&mut self, binding: &ast::UiBindDecl) -> Option<hir::items::UiBind> {
         let Expr::Call(call) = &binding.target else {
             self.emit_ui_error(
                 &binding.target.span(),
                 "a UI bind target must call a declared surface",
             );
-            return;
+            return None;
         };
         let Expr::Ident(surface_name, _) = call.callee.as_ref() else {
             self.emit_ui_error(&call.span, "a UI bind target must name a surface");
-            return;
+            return None;
         };
         let Some(signature) = self.ui_surfaces.get(surface_name) else {
             self.emit_ui_error(
                 &call.span,
                 &format!("UI bind target `{surface_name}` is not a declared surface"),
             );
-            return;
+            return None;
         };
         let params = signature.params.clone();
         let mut supplied = HashSet::new();
         let mut env = LocalEnv::new(&[], &Ty::Unit);
+        let mut bound_models = 0;
+        let mut model_name = None;
+        let mut arguments = Vec::new();
+        let mut theme = None;
+        let mut theme_supplied = false;
         for (index, arg) in call.args.iter().enumerate() {
             let label = arg
                 .label
@@ -2831,6 +2879,19 @@ impl<'s> TypeChecker<'s> {
                 self.infer_expr(&arg.value, &mut env);
                 continue;
             };
+            if label == "theme" {
+                if theme_supplied {
+                    self.emit_ui_error(&arg.span, "UI bind receives `theme` more than once");
+                }
+                theme_supplied = true;
+                let expected = Ty::Named("Theme".into(), Vec::new());
+                let value = self.infer_expr(&arg.value, &mut env);
+                if !value.ty.compatible_with(&expected) {
+                    self.emit_mismatch(&expected, &value.ty, &arg.span, "UI bind theme");
+                }
+                theme = Some(value);
+                continue;
+            }
             let Some((_, expected)) = params.iter().find(|(param, _)| param == label) else {
                 self.emit_ui_error(
                     &arg.span,
@@ -2846,11 +2907,19 @@ impl<'s> TypeChecker<'s> {
                 );
                 continue;
             }
+            let is_model_argument = matches!(
+                &arg.value,
+                Expr::Ident(model, _)
+                    if self.ui_model_names.contains(model)
+                        && matches!(expected, Ty::Named(expected_model, _) if expected_model == model)
+            );
             let actual = match &arg.value {
                 Expr::Ident(model, span)
                     if self.ui_model_names.contains(model)
                         && matches!(expected, Ty::Named(expected_model, _) if expected_model == model) =>
                 {
+                    bound_models += 1;
+                    model_name = Some(model.clone());
                     TypedExpr {
                         ty: expected.clone(),
                         kind: TypedExprKind::Ident(model.clone()),
@@ -2859,8 +2928,17 @@ impl<'s> TypeChecker<'s> {
                 }
                 _ => self.infer_expr(&arg.value, &mut env),
             };
-            if !actual.ty.compatible_with(expected) {
+            let coercion = self.ui_property_coercion(expected, &actual, &arg.span);
+            if coercion.is_none() && !actual.ty.compatible_with(expected) {
                 self.emit_mismatch(expected, &actual.ty, &arg.span, "UI bind model argument");
+            }
+            if !is_model_argument {
+                arguments.push(hir::items::UiProperty {
+                    name: label.to_string(),
+                    ty: expected.clone(),
+                    value: actual,
+                    coercion,
+                });
             }
         }
         for (param, _) in &params {
@@ -2871,12 +2949,21 @@ impl<'s> TypeChecker<'s> {
                 );
             }
         }
+        if bound_models != 1 {
+            self.emit_ui_error(
+                &call.span,
+                "a v1 `bind` must create exactly one UI model instance",
+            );
+        }
         if binding.body.stmts.len() != 1 {
             self.emit_ui_error(
                 &binding.body.span,
                 "a UI bind must contain exactly one window host",
             );
         }
+        let mut title = None;
+        let mut width = None;
+        let mut height = None;
         for stmt in &binding.body.stmts {
             let Stmt::Expr(Expr::Call(host)) = stmt else {
                 self.emit_ui_error(
@@ -2892,35 +2979,81 @@ impl<'s> TypeChecker<'s> {
                 }
                 continue;
             }
-            let named_title = host.args.len() == 1
-                && host.args.first().and_then(|arg| arg.label.as_deref()) == Some("title");
-            let positional_title = host.args.len() == 1
-                && host.args.first().is_some_and(|arg| arg.label.is_none());
-            if !named_title && !positional_title {
-                self.emit_ui_error(
-                    &host.span,
-                    "a v1 `window` host requires one String title",
-                );
+            let mut supplied = HashSet::new();
+            for (index, arg) in host.args.iter().enumerate() {
+                let label = arg.label.as_deref().or_else(|| {
+                    if index == 0 {
+                        Some("title")
+                    } else {
+                        None
+                    }
+                });
+                let Some(label) = label else {
+                    self.emit_ui_error(
+                        &arg.span,
+                        "only the `window` title may be positional",
+                    );
+                    self.infer_expr(&arg.value, &mut env);
+                    continue;
+                };
+                let expected = match label {
+                    "title" => Ty::String,
+                    "width" | "height" => Ty::Float,
+                    _ => {
+                        self.emit_ui_error(
+                            &arg.span,
+                            &format!("a v1 `window` host has no property `{label}`"),
+                        );
+                        self.infer_expr(&arg.value, &mut env);
+                        continue;
+                    }
+                };
+                if !supplied.insert(label.to_string()) {
+                    self.emit_ui_error(
+                        &arg.span,
+                        &format!("window property `{label}` is supplied more than once"),
+                    );
+                }
+                let mut value = self.infer_expr(&arg.value, &mut env);
+                coerce_numeric_literal(&mut value, &expected);
+                if !value.ty.compatible_with(&expected) {
+                    self.emit_mismatch(&expected, &value.ty, &arg.span, "window property");
+                }
+                match label {
+                    "title" => title = Some(value),
+                    "width" => width = Some(value),
+                    "height" => height = Some(value),
+                    _ => {}
+                }
             }
-            for arg in &host.args {
-                if arg.label.as_deref().is_some_and(|label| label != "title") {
-                    self.emit_ui_error(&arg.span, "a v1 `window` host accepts only `title`");
-                }
-                let value = self.infer_expr(&arg.value, &mut env);
-                if !value.ty.compatible_with(&Ty::String) {
-                    self.emit_mismatch(&Ty::String, &value.ty, &arg.span, "window title");
-                }
+            if !supplied.contains("title") {
+                self.emit_ui_error(&host.span, "a v1 `window` host requires a String title");
             }
         }
+        Some(hir::items::UiBind {
+            surface: surface_name.clone(),
+            model: model_name,
+            arguments,
+            theme,
+            title,
+            width,
+            height,
+            span: binding.span.clone(),
+        })
     }
 
-    fn check_ui_stmt(&mut self, stmt: &Stmt, env: &mut LocalEnv, parent: Option<&str>) {
+    fn check_ui_stmt(
+        &mut self,
+        stmt: &Stmt,
+        env: &mut LocalEnv,
+        parent: Option<&str>,
+    ) -> Option<hir::items::UiNode> {
         match stmt {
             Stmt::Expr(Expr::Call(call)) => self.check_ui_call(call, env, parent),
             Stmt::UiFor(builder) if parent == Some("lazy_column") => {
                 let iterable = self.infer_expr(&builder.iterable, env);
-                let item_ty = match iterable.ty {
-                    Ty::List(inner) => *inner,
+                let item_ty = match &iterable.ty {
+                    Ty::List(inner) => (**inner).clone(),
                     Ty::Unknown | Ty::Error => Ty::Unknown,
                     other => {
                         self.sink.emit(
@@ -2934,7 +3067,7 @@ impl<'s> TypeChecker<'s> {
                     }
                 };
                 let mut row_env = env.child();
-                row_env.bind(builder.binding.clone(), item_ty);
+                row_env.bind(builder.binding.clone(), item_ty.clone());
                 let key = self.infer_expr(&builder.key, &mut row_env);
                 if !matches!(key.ty, Ty::Int | Ty::String | Ty::Unknown | Ty::Error) {
                     self.sink.emit(
@@ -2946,28 +3079,52 @@ impl<'s> TypeChecker<'s> {
                         .with_code("E0200"),
                     );
                 }
-                for child in &builder.body.stmts {
-                    self.check_ui_stmt(child, &mut row_env, Some("row_builder"));
-                }
+                let body = builder
+                    .body
+                    .stmts
+                    .iter()
+                    .filter_map(|child| {
+                        self.check_ui_stmt(child, &mut row_env, Some("row_builder"))
+                    })
+                    .collect();
+                Some(hir::items::UiNode::For {
+                    binding: builder.binding.clone(),
+                    item_ty,
+                    iterable,
+                    key,
+                    body,
+                    span: builder.span.clone(),
+                })
             }
-            Stmt::UiFor(builder) => self.emit_ui_error(
-                &builder.span,
-                "keyed `for` rows are only valid as direct children of `lazy_column`",
-            ),
-            _ => self.emit_ui_error(
-                &ui_stmt_span(stmt),
-                "UI surfaces may contain component calls and typed event blocks only",
-            ),
+            Stmt::UiFor(builder) => {
+                self.emit_ui_error(
+                    &builder.span,
+                    "keyed `for` rows are only valid as direct children of `lazy_column`",
+                );
+                None
+            }
+            _ => {
+                self.emit_ui_error(
+                    &ui_stmt_span(stmt),
+                    "UI surfaces may contain component calls and typed event blocks only",
+                );
+                None
+            }
         }
     }
 
-    fn check_ui_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv, parent: Option<&str>) {
+    fn check_ui_call(
+        &mut self,
+        call: &ast::CallExpr,
+        env: &mut LocalEnv,
+        parent: Option<&str>,
+    ) -> Option<hir::items::UiNode> {
         let Expr::Ident(name, _) = call.callee.as_ref() else {
             self.emit_ui_error(&call.span, "UI component calls must use a component name");
             for arg in &call.args {
                 self.infer_expr(&arg.value, env);
             }
-            return;
+            return None;
         };
         if let Some(spec) = ui_component_spec(name) {
             if name == "positioned" && parent != Some("stack") {
@@ -2976,20 +3133,30 @@ impl<'s> TypeChecker<'s> {
                     "`positioned` is only valid as a direct child of `stack`",
                 );
             }
-            self.check_ui_component_args(call, name, &spec, env);
-            self.check_ui_component_children(call, name, &spec, env);
-            return;
+            let properties = self.check_ui_component_args(call, name, &spec, env);
+            let (children, events) = self.check_ui_component_children(call, name, &spec, env);
+            return Some(hir::items::UiNode::Component {
+                name: name.clone(),
+                properties,
+                children,
+                events,
+                span: call.span.clone(),
+            });
         }
         if let Some(signature) = self.ui_surfaces.get(name) {
             let params = signature.params.clone();
-            self.check_ui_surface_args(call, name, &params, env);
+            let properties = self.check_ui_surface_args(call, name, &params, env);
             if call.trailing_block.is_some() {
                 self.emit_ui_error(
                     &call.span,
                     "a surface call uses its declared tree and cannot take an inline child block",
                 );
             }
-            return;
+            return Some(hir::items::UiNode::Surface {
+                name: name.clone(),
+                properties,
+                span: call.span.clone(),
+            });
         }
         self.emit_ui_error(&call.span, &format!("unknown UI component or surface `{name}`"));
         for arg in &call.args {
@@ -3000,6 +3167,7 @@ impl<'s> TypeChecker<'s> {
                 self.check_ui_stmt(stmt, env, Some(name));
             }
         }
+        None
     }
 
     fn check_ui_component_args(
@@ -3008,8 +3176,9 @@ impl<'s> TypeChecker<'s> {
         name: &str,
         spec: &UiComponentSpec,
         env: &mut LocalEnv,
-    ) {
+    ) -> Vec<hir::items::UiProperty> {
         let mut supplied = HashSet::new();
+        let mut properties = Vec::new();
         for arg in &call.args {
             let Some(label) = arg.label.as_deref() else {
                 self.sink.emit(
@@ -3046,12 +3215,19 @@ impl<'s> TypeChecker<'s> {
             let expected = self.ui_property_type(property.ty);
             let mut value = self.infer_expr(&arg.value, env);
             coerce_numeric_literal(&mut value, &expected);
-            if !value.ty.compatible_with(&expected) {
+            let coercion = self.ui_property_coercion(&expected, &value, &arg.span);
+            if coercion.is_none() && !value.ty.compatible_with(&expected) {
                 self.emit_mismatch(&expected, &value.ty, &arg.span, "UI component property");
             }
             if label == "options" {
                 self.check_static_choice_ids(&arg.value);
             }
+            properties.push(hir::items::UiProperty {
+                name: label.to_string(),
+                ty: expected,
+                value,
+                coercion,
+            });
         }
         for property in &spec.properties {
             if !property.optional && !supplied.contains(property.name) {
@@ -3065,6 +3241,7 @@ impl<'s> TypeChecker<'s> {
                 );
             }
         }
+        properties
     }
 
     fn check_static_choice_ids(&mut self, expression: &Expr) {
@@ -3105,14 +3282,51 @@ impl<'s> TypeChecker<'s> {
         }
     }
 
+    fn ui_property_coercion(
+        &mut self,
+        expected: &Ty,
+        value: &TypedExpr,
+        span: &Span,
+    ) -> Option<hir::items::UiValueCoercion> {
+        let coercion = match expected {
+            Ty::Named(name, _) if name == "IconName" && value.ty == Ty::String => {
+                Some(hir::items::UiValueCoercion::IconName)
+            }
+            Ty::Named(name, _) if name == "AssetRef" && value.ty == Ty::String => {
+                Some(hir::items::UiValueCoercion::AssetRef)
+            }
+            _ => None,
+        }?;
+
+        if let TypedExprKind::StringLit(value) = &value.kind {
+            let valid = match coercion {
+                hir::items::UiValueCoercion::IconName => valid_ui_icon_name(value),
+                hir::items::UiValueCoercion::AssetRef => valid_ui_asset_ref(value),
+            };
+            if !valid {
+                let message = match coercion {
+                    hir::items::UiValueCoercion::IconName => {
+                        "icon name is invalid under the registered icon ID rules"
+                    }
+                    hir::items::UiValueCoercion::AssetRef => {
+                        "asset path must be relative and must not contain parent traversal"
+                    }
+                };
+                self.emit_ui_error(span, message);
+            }
+        }
+        Some(coercion)
+    }
+
     fn check_ui_surface_args(
         &mut self,
         call: &ast::CallExpr,
         name: &str,
         params: &[(String, Ty)],
         env: &mut LocalEnv,
-    ) {
+    ) -> Vec<hir::items::UiProperty> {
         let mut supplied = HashSet::new();
+        let mut properties = Vec::new();
         for arg in &call.args {
             let Some(label) = arg.label.as_deref() else {
                 self.sink.emit(
@@ -3145,9 +3359,16 @@ impl<'s> TypeChecker<'s> {
             }
             let mut value = self.infer_expr(&arg.value, env);
             coerce_numeric_literal(&mut value, expected);
-            if !value.ty.compatible_with(expected) {
+            let coercion = self.ui_property_coercion(expected, &value, &arg.span);
+            if coercion.is_none() && !value.ty.compatible_with(expected) {
                 self.emit_mismatch(expected, &value.ty, &arg.span, "UI surface argument");
             }
+            properties.push(hir::items::UiProperty {
+                name: label.to_string(),
+                ty: expected.clone(),
+                value,
+                coercion,
+            });
         }
         for (param, _) in params {
             if !supplied.contains(param) {
@@ -3160,6 +3381,7 @@ impl<'s> TypeChecker<'s> {
                 );
             }
         }
+        properties
     }
 
     fn check_ui_component_children(
@@ -3168,16 +3390,17 @@ impl<'s> TypeChecker<'s> {
         name: &str,
         spec: &UiComponentSpec,
         env: &mut LocalEnv,
-    ) {
+    ) -> (Vec<hir::items::UiNode>, Vec<hir::items::UiEvent>) {
         let Some(block) = &call.trailing_block else {
             if matches!(spec.children, UiChildren::One | UiChildren::KeyedRows) {
                 self.emit_ui_error(&call.span, &format!("`{name}` requires a child block"));
             }
-            return;
+            return (Vec::new(), Vec::new());
         };
         let mut events = HashSet::new();
         let mut children = Vec::new();
         let mut rows = Vec::new();
+        let mut typed_events = Vec::new();
         for stmt in &block.stmts {
             match stmt {
                 Stmt::UiEvent(handler) => {
@@ -3193,7 +3416,9 @@ impl<'s> TypeChecker<'s> {
                             &format!("`{name}` has more than one `{}` handler", handler.event),
                         );
                     }
-                    self.check_ui_event(name, handler, env);
+                    if let Some(event) = self.check_ui_event(name, handler, env) {
+                        typed_events.push(event);
+                    }
                 }
                 Stmt::UiFor(builder) => rows.push(builder),
                 Stmt::Expr(Expr::Call(child)) => children.push(child),
@@ -3222,19 +3447,34 @@ impl<'s> TypeChecker<'s> {
             ),
             _ => {}
         }
+        let mut typed_children = Vec::new();
         for child in children {
-            self.check_ui_call(child, env, Some(name));
-        }
-        for row in rows {
-            if spec.children == UiChildren::KeyedRows {
-                self.check_ui_stmt(&Stmt::UiFor((*row).clone()), env, Some("lazy_column"));
+            if let Some(child) = self.check_ui_call(child, env, Some(name)) {
+                typed_children.push(child);
             }
         }
+        let mut typed_rows = Vec::new();
+        for row in rows {
+            if spec.children == UiChildren::KeyedRows {
+                if let Some(row) =
+                    self.check_ui_stmt(&Stmt::UiFor((*row).clone()), env, Some("lazy_column"))
+                {
+                    typed_rows.push(row);
+                }
+            }
+        }
+        typed_children.extend(typed_rows);
+        (typed_children, typed_events)
     }
 
-    fn check_ui_event(&mut self, component: &str, handler: &ast::UiEventHandler, env: &LocalEnv) {
+    fn check_ui_event(
+        &mut self,
+        component: &str,
+        handler: &ast::UiEventHandler,
+        env: &LocalEnv,
+    ) -> Option<hir::items::UiEvent> {
         let Some(payload_ty) = self.ui_event_type(component, &handler.event) else {
-            return;
+            return None;
         };
         if handler.params.len() != 1 {
             self.emit_ui_error(
@@ -3247,6 +3487,7 @@ impl<'s> TypeChecker<'s> {
         }
         let mut event_env = env.child();
         let mut names = HashSet::new();
+        let mut typed_captures = Vec::new();
         for capture in &handler.captures {
             if !names.insert(capture.name.as_str()) {
                 self.emit_ui_error(&capture.span, "event capture is listed more than once");
@@ -3271,6 +3512,13 @@ impl<'s> TypeChecker<'s> {
                         capture.name.clone(),
                         Ty::Reference(Box::new(binding.ty.clone()), true),
                     );
+                    typed_captures.push(hir::items::UiCapture {
+                        name: capture.name.clone(),
+                        mode: capture.mode.clone(),
+                        ty: binding.ty.clone(),
+                        value: None,
+                        span: capture.span.clone(),
+                    });
                 }
                 ast::CaptureMode::Shared => {
                     self.emit_ui_error(
@@ -3278,6 +3526,13 @@ impl<'s> TypeChecker<'s> {
                         "shared-reference event captures are not supported; use `&mut model` or `copy`",
                     );
                     event_env.bind(capture.name.clone(), binding.ty.clone());
+                    typed_captures.push(hir::items::UiCapture {
+                        name: capture.name.clone(),
+                        mode: capture.mode.clone(),
+                        ty: binding.ty.clone(),
+                        value: None,
+                        span: capture.span.clone(),
+                    });
                 }
                 ast::CaptureMode::Value => {
                     if !self.ui_type_is_copy(&binding.ty) {
@@ -3287,6 +3542,17 @@ impl<'s> TypeChecker<'s> {
                         );
                     }
                     event_env.bind(capture.name.clone(), binding.ty.clone());
+                    typed_captures.push(hir::items::UiCapture {
+                        name: capture.name.clone(),
+                        mode: capture.mode.clone(),
+                        ty: binding.ty.clone(),
+                        value: Some(TypedExpr {
+                            ty: binding.ty.clone(),
+                            kind: TypedExprKind::Ident(capture.name.clone()),
+                            span: capture.span.clone(),
+                        }),
+                        span: capture.span.clone(),
+                    });
                 }
             }
         }
@@ -3303,8 +3569,16 @@ impl<'s> TypeChecker<'s> {
                     "`copy` event captures require a `Copy` value",
                 );
             }
-            event_env.bind(capture.name.clone(), value.ty);
+            event_env.bind(capture.name.clone(), value.ty.clone());
+            typed_captures.push(hir::items::UiCapture {
+                name: capture.name.clone(),
+                mode: ast::CaptureMode::Value,
+                ty: value.ty.clone(),
+                value: Some(value),
+                span: capture.span.clone(),
+            });
         }
+        let mut parameter = None;
         if let Some(param) = handler.params.first() {
             if let Some(annotation) = &param.ty {
                 let annotated_ty = self.lower_ty(annotation);
@@ -3320,7 +3594,8 @@ impl<'s> TypeChecker<'s> {
             if !names.insert(param.name.as_str()) {
                 self.emit_ui_error(&param.span, "event parameter conflicts with a capture");
             }
-            event_env.bind(param.name.clone(), payload_ty);
+            event_env.bind(param.name.clone(), payload_ty.clone());
+            parameter = Some((param.name.clone(), payload_ty));
         }
         if ui_block_has_await(&handler.body) {
             self.emit_ui_error(
@@ -3332,9 +3607,16 @@ impl<'s> TypeChecker<'s> {
         let previous_loop_depth = self.loop_depth;
         self.current_effect = ast::FunctionEffect::Effectful;
         self.loop_depth = 0;
-        self.check_block(&handler.body, &mut event_env);
+        let body = self.check_block(&handler.body, &mut event_env);
         self.current_effect = previous_effect;
         self.loop_depth = previous_loop_depth;
+        Some(hir::items::UiEvent {
+            name: handler.event.clone(),
+            parameter,
+            captures: typed_captures,
+            body,
+            span: handler.span.clone(),
+        })
     }
 
     fn ui_event_type(&self, component: &str, event: &str) -> Option<Ty> {
@@ -4592,6 +4874,12 @@ impl<'s> TypeChecker<'s> {
             Expr::Member(me) => {
                 if let Expr::Ident(owner, _) = me.object.as_ref() {
                     if self.ui_provider_enabled && is_ui_token_family(owner) {
+                        if !ui_token_member_exists(owner, &me.field) {
+                            self.emit_ui_error(
+                                &me.span,
+                                &format!("`{owner}` has no UI token `{}`", me.field),
+                            );
+                        }
                         return TypedExpr {
                             ty: Ty::Named(owner.clone(), Vec::new()),
                             kind: TypedExprKind::UiToken {
@@ -6446,8 +6734,71 @@ fn is_one_edit_apart(left: &str, right: &str) -> bool {
 fn is_ui_token_family(name: &str) -> bool {
     matches!(
         name,
-        "Space" | "Color" | "Typography" | "Shape" | "Elevation" | "Tone"
+        "Space" | "Color" | "Typography" | "Shape" | "Elevation" | "Tone" | "Theme"
     )
+}
+
+fn ui_token_member_exists(family: &str, member: &str) -> bool {
+    match family {
+        "Space" => matches!(
+            member,
+            "XSmall" | "Small" | "Medium" | "Large" | "XLarge" | "XXLarge"
+        ),
+        "Color" => matches!(
+            member,
+            "Background"
+                | "Surface"
+                | "Foreground"
+                | "Muted"
+                | "Accent"
+                | "Border"
+                | "Danger"
+                | "Success"
+                | "Warning"
+                | "Focus"
+        ),
+        "Typography" => matches!(member, "Caption" | "Body" | "Subtitle" | "Title" | "Display"),
+        "Shape" => matches!(member, "Small" | "Medium" | "Large"),
+        "Elevation" => matches!(member, "Flat" | "Low" | "High"),
+        "Tone" => matches!(
+            member,
+            "Default" | "Muted" | "Primary" | "Danger" | "Success" | "Warning"
+        ),
+        "Theme" => matches!(member, "Noctivue" | "Native"),
+        _ => false,
+    }
+}
+
+fn valid_ui_icon_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+
+    let mut previous_separator = false;
+    for (index, byte) in bytes.iter().enumerate() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() {
+            previous_separator = false;
+        } else if matches!(*byte, b'.' | b'-' | b'_')
+            && !previous_separator
+            && index + 1 < bytes.len()
+        {
+            previous_separator = true;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_ui_asset_ref(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.starts_with('\\')
+        && !path.contains(':')
+        && !path
+            .split(|character| character == '/' || character == '\\')
+            .any(|part| part == "..")
 }
 
 fn ui_stmt_span(stmt: &Stmt) -> Span {
