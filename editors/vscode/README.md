@@ -17,12 +17,33 @@ manifests, lockfiles and workspace files (`nestpkg.nvpm`, `*.nvpm`,
   theme: every scope uses a standard TextMate prefix.
 - **Language configuration** - comments, brackets, smart indentation for
   colon blocks, and a word pattern that keeps `@package-names` whole.
-- **Snippets** - `fn`, `struct`, `enum`, `main`, `task`, `trait`, `impl`,
-  `match`, `derive`, `import @std`.
+- **Snippets** - `derive`, `shift`, `async shift`, `task_group`, `archetype`,
+  `state`, `contract`, `extend`, `alias`, `const`, `private derive`, `route`,
+  and `import`.
 - **Language server integration** (when the server is available):
   diagnostics, hover, go-to-definition/type/implementation, completion,
   signature help, references, rename, document/workspace symbols, formatting,
   semantic tokens, folding and code actions.
+
+## Language style
+
+Noctivue uses role-specific declarations and colon-led blocks. `derive` is for
+pure functions; `shift` is for effect-capable functions. `archetype` and
+`state` declare data, `<-` separates typed initializers, and declarations are
+public to importing modules unless marked `private`.
+
+```nv
+archetype Point:
+    x: Int
+    y: Int
+
+derive squared_length(point: Point) -> Int:
+    point.x * point.x + point.y * point.y
+
+shift main():
+    let point: Point <- Point { x: 3, y: 4 }
+    println(squared_length(point))
+```
 
 ## Install
 

@@ -66,6 +66,29 @@ noct run
 `main` is the entry point and runs automatically; do not call it yourself.
 `print` writes without a newline, `println` adds one.
 
+## Language style
+
+Declarations name their role: `derive` defines a pure function, `shift` may
+perform effects, `archetype` defines product data, and `state` defines a closed
+set of variants. Typed initializers use `<-`; top-level declarations are
+available to importers by default, while `private` hides module internals.
+
+```nv
+archetype Point:
+    x: Int
+    y: Int
+
+derive squared_length(point: Point) -> Int:
+    point.x * point.x + point.y * point.y
+
+shift main():
+    let point: Point <- Point { x: 3, y: 4 }
+    println(squared_length(point))
+```
+
+See the [syntax reference](https://noctivue-docs.netlify.app/docs/reference/syntax)
+for the complete language style and current implementation status.
+
 ## Repository layout
 
 | Path | Contents |
