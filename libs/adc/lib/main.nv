@@ -1,5 +1,13 @@
-//! `adc` public surface. Import this barrel, not `api` directly.
+//! ADC - declared package identity.
+//!
+//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
+//! implemented; this module is the stable entry point until then.
 
-import api
+derive package_name() -> String:
+    "adc"
 
-export *
+derive package_domain() -> String:
+    "Embedded, Hardware & Edge Computing"
+
+derive package_priority() -> String:
+    "P2"

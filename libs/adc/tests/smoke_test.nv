@@ -1,8 +1,8 @@
 //! Scaffold contract: package identity is declared.
 
-import api
+import main
 
 shift main():
-    assert(api::package_name() == "adc", "package name")
-    assert(api::package_domain() != "", "domain is declared")
-    assert(api::package_priority() != "", "priority is declared")
+    assert(main::package_name() == "adc", "package name")
+    assert(main::package_domain() != "", "domain is declared")
+    assert(main::package_priority() != "", "priority is declared")
