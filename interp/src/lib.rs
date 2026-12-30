@@ -1354,7 +1354,16 @@ impl Interpreter {
         }
 
         // ── 3. Call main ──────────────────────────────────────────────────
-        let code = match self.eval_function("main", &[], sink) {
+        let main_result = if self
+            .functions
+            .get("main")
+            .is_some_and(|function| function.is_async)
+        {
+            self.eval_async_entry("main", &[], sink)
+        } else {
+            self.eval_function("main", &[], sink)
+        };
+        let code = match main_result {
             Ok(_) => 0,
             Err(RuntimeError::EarlyReturn(_)) => 0, // `return` at top level is fine
             Err(RuntimeError::UncaughtError(v)) => {
@@ -1595,6 +1604,34 @@ impl Interpreter {
         }
 
         Err(RuntimeError::Undefined(name.to_string()))
+    }
+
+    fn eval_async_entry(
+        &self,
+        name: &str,
+        args: &[Value],
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<Value, RuntimeError> {
+        let func = self
+            .functions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| RuntimeError::Undefined(name.to_string()))?;
+        if !func.is_async || func.is_extern {
+            return Err(RuntimeError::Panic(format!(
+                "async entry `{name}` must be an implemented async shift"
+            )));
+        }
+        let mut param_map = self.root_scope.clone();
+        for ((param_name, _ty), value) in func.params.iter().zip(args.iter()) {
+            param_map.insert(param_name.clone(), value.clone());
+        }
+        let mut scope = ScopeStack::new(param_map);
+        match self.eval_body(&func.body, &mut scope, sink) {
+            Ok(value) | Err(RuntimeError::EarlyReturn(value)) => Ok(value),
+            Err(RuntimeError::UncaughtError(value)) => Ok(value),
+            Err(error) => Err(error),
+        }
     }
 
     fn eval_spawn(
@@ -5729,6 +5766,31 @@ mod tests {
 
         assert!(matches!(result, Ok(Value::Unit)));
         assert_eq!(outstanding, 0);
+    }
+
+    #[test]
+    fn interpreter_runs_async_main_while_compiler_gate_remains_explicit() {
+        let (exit, sink) = run_source(
+            "async shift child() -> Int: 42\n\
+             async shift main():\n\
+                 task_group:\n\
+                     let child_handle: spawn child()\n\
+                     await child_handle\n",
+        );
+
+        assert_eq!(
+            exit,
+            0,
+            "async entry failed at runtime: {:#?}",
+            sink.diagnostics()
+        );
+        assert!(
+            sink.diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code.as_deref() == Some("E0212")),
+            "compiler execution gate must remain visible until backend lowering: {:#?}",
+            sink.diagnostics()
+        );
     }
 
     #[test]
