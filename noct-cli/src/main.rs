@@ -23,6 +23,7 @@
 //! | `noct fetch`          | 4+6a  | resolve manifest closure + fetch into the store |
 //! | `noct clean`          | 4+6a  | reclaim workspace artifacts; global caches are opt-in |
 //! | `noct cxx-shim`       | 7     | generate a C ABI shim from JSON bindings |
+//! | `noct convert`        | 4     | report-only source conversion preflight |
 //! | `noct outdated`       | 4     | index comparison, informational |
 //! | `noct completions`    | 4     | shell stub (commands + files) |
 
@@ -39,6 +40,7 @@ mod cmd_build;
 mod cmd_check;
 mod cmd_clean;
 mod cmd_completions;
+mod cmd_convert;
 mod cmd_create;
 mod cmd_cxx_shim;
 mod cmd_diagnostics;
@@ -146,6 +148,7 @@ fn main() {
             }
         }
         Some("check") => cmd_check::run(&args[2..]),
+        Some("convert") => cmd_convert::run(&args[2..]),
         Some("cxx-shim") => cmd_cxx_shim::run(&args[2..]),
         Some("create") => cmd_create::run(&args[2..]),
         Some("fmt") => cmd_fmt::run(&args[2..]),
@@ -202,6 +205,7 @@ COMMANDS:
     diagnostics  [Phase 1] Dump compiler diagnostics as JSON
     build        [Phase 3] Compile to a native binary (--emit-nir: write the .nvir IR dump)
     check        [Phase 6] Validate manifest and lockfile metadata without fetching
+    convert      [Phase 4] Report-only source conversion preflight (--report)
     cxx-shim     [Phase 7] Generate a C-ABI wrapper from a C++ binding JSON file
     create       [Phase 4] Scaffold a new project
     fmt          [Phase 4] Run the official formatter

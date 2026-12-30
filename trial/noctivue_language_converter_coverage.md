@@ -1,9 +1,10 @@
 # Noctivue Language Converter: Source Inventory and Coverage Plan
 
-Status: **pre-implementation inventory; no converter has run**. This report is
-not a migration result. It records the committed source baseline and the
-coverage evidence the future converter must produce before the old grammar is
-removed.
+Status: **report-only preflight prototype**. `noct convert --report <file.nv>`
+parses explicitly selected files, reports top-level AST item counts and parser
+diagnostics, and never modifies source. It does not yet convert syntax and is
+not a migration result. The inventory and coverage evidence below remain the
+requirements for the eventual converter before the old grammar is removed.
 
 ## Baseline
 
