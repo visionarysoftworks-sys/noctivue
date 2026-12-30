@@ -121,6 +121,10 @@ bind CounterView(Counter):
         "build should report the explicit UI lowering diagnostic:\n{stderr}"
     );
     assert!(
+        !stderr.contains("E0201"),
+        "the valid UI fixture must not hide an unrelated name-resolution error:\n{stderr}"
+    );
+    assert!(
         !artifact_exists,
         "failed UI DSL build must not leave a native artifact"
     );
