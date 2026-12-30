@@ -3,7 +3,7 @@
 use compiler::ast::{
     BinOp, Expr, FunctionBody, FunctionDecl, FunctionEffect, Item, Stmt, TypeExpr, UnaryOp,
 };
-use compiler::diagnostics::DiagnosticSink;
+use compiler::diagnostics::{DiagnosticSink, Span};
 use compiler::lexer::{Spanned, Token};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -29,6 +29,7 @@ struct ReviewItem {
 #[derive(Clone, Copy)]
 enum Visibility {
     Public,
+    LegacyExport,
     Private,
     LegacyDefault,
 }
@@ -229,10 +230,10 @@ pub fn run(args: &[String]) -> i32 {
             "parse_error_manual_rewrite"
         } else if applying && output_written && reviews.is_empty() {
             parsed += 1;
-            "converted"
+            "converted_supported_subset"
         } else if applying && output_written {
             parsed += 1;
-            "converted_with_manual_review"
+            "converted_supported_subset_with_manual_review"
         } else if applying {
             parsed += 1;
             "manual_review_required"
@@ -316,9 +317,22 @@ fn collect_conversions(
     reviews: &mut Vec<ReviewItem>,
 ) {
     match item {
-        Item::Export(inner) | Item::Public(inner) => collect_conversions(
+        Item::Export(inner) => collect_conversions(
             inner,
-            Visibility::Public,
+            Visibility::LegacyExport,
+            file_exports_all,
+            tokens,
+            source,
+            edits,
+            reviews,
+        ),
+        Item::Public(inner) => collect_conversions(
+            inner,
+            if matches!(visibility, Visibility::LegacyExport) {
+                Visibility::LegacyExport
+            } else {
+                Visibility::Public
+            },
             file_exports_all,
             tokens,
             source,
@@ -345,8 +359,95 @@ fn collect_conversions(
                 reviews,
             );
         }
+        Item::BareDecl(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "bare declaration role must be resolved before automatic migration",
+            reviews,
+        ),
+        Item::Struct(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "legacy struct declarations require manual migration",
+            reviews,
+        ),
+        Item::Enum(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "legacy enum declarations require manual migration",
+            reviews,
+        ),
+        Item::Trait(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "legacy trait declarations require manual migration",
+            reviews,
+        ),
+        Item::Impl(declaration) => add_manual_review(
+            "impl",
+            &declaration.span,
+            "legacy impl blocks require manual migration",
+            reviews,
+        ),
+        Item::ReExport(import) => add_manual_review(
+            &import.path.join("::"),
+            &import.span,
+            "legacy re-exports require manual migration",
+            reviews,
+        ),
+        Item::ExportAll(declaration) => add_manual_review(
+            "export *",
+            &declaration.span,
+            "file-wide exports require manual migration",
+            reviews,
+        ),
+        Item::ExportAllExcept(declaration) => add_manual_review(
+            "export * except",
+            &declaration.span,
+            "file-wide exports require manual migration",
+            reviews,
+        ),
+        item if matches!(visibility, Visibility::LegacyExport) => add_manual_review(
+            "exported declaration",
+            &item_span(item),
+            "legacy `export` on this declaration is not automatically converted",
+            reviews,
+        ),
         _ => {}
     }
+}
+
+fn item_span(item: &Item) -> Span {
+    match item {
+        Item::BareDecl(declaration) => declaration.span.clone(),
+        Item::UiModel(declaration) => declaration.span.clone(),
+        Item::UiPulse(declaration) | Item::Function(declaration) => declaration.span.clone(),
+        Item::UiSurface(declaration) => declaration.span.clone(),
+        Item::UiBind(declaration) => declaration.span.clone(),
+        Item::Task(declaration) => declaration.span.clone(),
+        Item::Struct(declaration) => declaration.span.clone(),
+        Item::Enum(declaration) => declaration.span.clone(),
+        Item::Trait(declaration) => declaration.span.clone(),
+        Item::Impl(declaration) => declaration.span.clone(),
+        Item::Alias(declaration) => declaration.span.clone(),
+        Item::Derive(declaration) => declaration.span.clone(),
+        Item::Const(declaration) => declaration.span.clone(),
+        Item::Static(declaration) => declaration.span.clone(),
+        Item::Mod(declaration) => declaration.span.clone(),
+        Item::ReExport(declaration) => declaration.span.clone(),
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => item_span(inner),
+        Item::ExportAll(declaration) => declaration.span.clone(),
+        Item::ExportAllExcept(declaration) => declaration.span.clone(),
+    }
+}
+
+fn add_manual_review(name: &str, span: &Span, reason: &str, reviews: &mut Vec<ReviewItem>) {
+    reviews.push(ReviewItem {
+        name: name.to_string(),
+        start: span.start,
+        end: span.end,
+        reason: reason.to_string(),
+    });
 }
 
 fn convert_function(
@@ -444,20 +545,27 @@ fn convert_function(
     let function_token = &tokens[function_token_index];
 
     let (start, replacement) = match visibility {
-        Visibility::Public => {
-            if let Some(export_span) = previous_export_span(tokens, function_token_index) {
-                let gap = &source[export_span.end..function_token.span.start];
-                if !gap.chars().all(char::is_whitespace) {
-                    reject(
-                        "comments or modifiers between `export` and `fn` require review",
-                        reviews,
-                    );
-                    return;
-                }
-                (export_span.start, "derive".to_string())
-            } else {
-                (function_token.span.start, "derive".to_string())
+        Visibility::Public => (function_token.span.start, "derive".to_string()),
+        Visibility::LegacyExport => {
+            let Some(export_span) = previous_export_span(tokens, function_token_index) else {
+                reject(
+                    "export wrapper could not be matched to a source token",
+                    reviews,
+                );
+                return;
+            };
+            let Some(gap) = source.get(export_span.end..function_token.span.start) else {
+                reject("export source span is invalid", reviews);
+                return;
+            };
+            if !gap.chars().all(char::is_whitespace) {
+                reject(
+                    "comments or modifiers between `export` and `fn` require review",
+                    reviews,
+                );
+                return;
             }
+            (export_span.start, "derive".to_string())
         }
         Visibility::Private => (function_token.span.start, "derive".to_string()),
         Visibility::LegacyDefault => (function_token.span.start, "private derive".to_string()),

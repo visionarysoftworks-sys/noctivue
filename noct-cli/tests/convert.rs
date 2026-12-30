@@ -23,8 +23,7 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 fn report_is_non_mutating_and_lists_safe_conversion_candidates() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");
-    let source =
-        "export fn double(n: Int) -> Int:\n    n * 2\n\nmain():\n    println(\"{double(21)}\")\n";
+    let source = "export fn double(n: Int) -> Int:\n    n * 2\n\nshift main():\n    println(\"{double(21)}\")\n";
     std::fs::write(&source_path, source).expect("write source");
 
     let output = run(
@@ -61,7 +60,7 @@ fn report_is_non_mutating_and_lists_safe_conversion_candidates() {
         report["files"][0]["top_level_item_counts"]["export_wrapper"],
         1
     );
-    assert_eq!(report["files"][0]["top_level_item_counts"]["function"], 1);
+    assert_eq!(report["files"][0]["top_level_item_counts"]["function"], 2);
     assert_eq!(
         std::fs::read_to_string(&source_path).expect("read source"),
         source
@@ -75,8 +74,7 @@ fn apply_writes_a_reparsed_copy_and_preserves_input_visibility() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");
     let output_path = dir.join("redesigned.nv");
-    let source =
-        "export fn double(n: Int) -> Int:\n    n * 2\n\nmain():\n    println(\"{double(21)}\")\n";
+    let source = "export fn double(n: Int) -> Int:\n    n * 2\n\nshift main():\n    println(\"{double(21)}\")\n";
     std::fs::write(&source_path, source).expect("write source");
 
     let output = run(
@@ -99,14 +97,14 @@ fn apply_writes_a_reparsed_copy_and_preserves_input_visibility() {
         serde_json::from_slice(&output.stdout).expect("valid JSON report");
     assert_eq!(report["conversion_applied"], true);
     assert_eq!(report["summary"]["automatic_conversions"], 1);
-    assert_eq!(report["files"][0]["status"], "converted");
+    assert_eq!(report["files"][0]["status"], "converted_supported_subset");
     assert_eq!(
         std::fs::read_to_string(&source_path).expect("read source"),
         source
     );
     assert_eq!(
         std::fs::read_to_string(&output_path).expect("read converted source"),
-        "derive double(n: Int) -> Int:\n    n * 2\n\nmain():\n    println(\"{double(21)}\")\n"
+        "derive double(n: Int) -> Int:\n    n * 2\n\nshift main():\n    println(\"{double(21)}\")\n"
     );
     let execution = run(&dir, &["run", output_path.to_str().expect("path is UTF-8")]);
     assert_eq!(
@@ -157,8 +155,7 @@ fn apply_converts_pure_single_return_function() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");
     let output_path = dir.join("redesigned.nv");
-    let source =
-        "export fn triple(n: Int) -> Int:\n    return n * 3\n\nmain():\n    println(\"{triple(4)}\")\n";
+    let source = "export fn triple(n: Int) -> Int:\n    return n * 3\n\nshift main():\n    println(\"{triple(4)}\")\n";
     std::fs::write(&source_path, source).expect("write source");
 
     let output = run(
@@ -272,11 +269,17 @@ fn report_rejects_non_primitive_operator_overloads() {
     let report: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("valid JSON report");
     assert_eq!(report["summary"]["automatic_conversion_candidates"], 0);
-    assert_eq!(report["summary"]["manual_review_items"], 1);
-    assert!(report["files"][0]["manual_review_items"][0]["reason"]
-        .as_str()
+    assert_eq!(report["summary"]["manual_review_items"], 2);
+    assert!(report["files"][0]["manual_review_items"]
+        .as_array()
         .unwrap()
-        .contains("non-primitive"));
+        .iter()
+        .any(|item| item["name"] == "Box"));
+    assert!(report["files"][0]["manual_review_items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["reason"].as_str().unwrap().contains("non-primitive")));
 
     std::fs::remove_dir_all(dir).expect("remove test directory");
 }
@@ -305,12 +308,85 @@ fn apply_reports_partial_conversion_as_incomplete() {
     assert_eq!(output.status.code(), Some(1));
     let report: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("valid JSON report");
-    assert_eq!(report["files"][0]["status"], "converted_with_manual_review");
+    assert_eq!(
+        report["files"][0]["status"],
+        "converted_supported_subset_with_manual_review"
+    );
     assert_eq!(report["summary"]["automatic_conversions"], 1);
     assert_eq!(report["summary"]["manual_review_items"], 1);
     let converted = std::fs::read_to_string(&output_path).expect("read partial output");
     assert!(converted.contains("derive double"));
     assert!(converted.contains("export fn announce"));
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn apply_does_not_claim_completion_when_legacy_struct_remains() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("partial.nv");
+    std::fs::write(
+        &source_path,
+        "struct Legacy:\n    value: Int\n\nexport fn double(n: Int) -> Int:\n    n * 2\n",
+    )
+    .expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert_eq!(
+        report["files"][0]["status"],
+        "converted_supported_subset_with_manual_review"
+    );
+    assert_eq!(report["summary"]["automatic_conversions"], 1);
+    assert_eq!(report["summary"]["manual_review_items"], 1);
+    let converted = std::fs::read_to_string(&output_path).expect("read partial output");
+    assert!(converted.contains("struct Legacy"));
+    assert!(converted.contains("derive double"));
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn apply_does_not_claim_completion_for_legacy_exported_constants() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("partial.nv");
+    let source = "export const SCALE: Int = 12\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert_eq!(report["summary"]["automatic_conversions"], 0);
+    assert_eq!(report["summary"]["manual_review_items"], 1);
+    assert_eq!(report["files"][0]["status"], "manual_review_required");
+    assert!(!output_path.exists());
+    assert_eq!(
+        std::fs::read_to_string(&source_path).expect("read source"),
+        source
+    );
 
     std::fs::remove_dir_all(dir).expect("remove test directory");
 }
