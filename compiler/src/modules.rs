@@ -1498,18 +1498,22 @@ fn rename_item(item: Item, name: &str) -> Option<Item> {
 }
 
 fn renameable_export(item: &Item) -> bool {
-    matches!(
-        unwrap_export_ref(item),
+    match unwrap_export_ref(item) {
+        // These names are linker symbols, not module-local exports.
+        Item::Function(function) if function.extern_abi.is_some() || function.is_c_abi_export => {
+            false
+        }
         Item::Function(_)
-            | Item::UiPulse(_)
-            | Item::Task(_)
-            | Item::Struct(_)
-            | Item::UiModel(_)
-            | Item::UiSurface(_)
-            | Item::Alias(_)
-            | Item::Const(_)
-            | Item::BareDecl(_)
-    )
+        | Item::UiPulse(_)
+        | Item::Task(_)
+        | Item::Struct(_)
+        | Item::UiModel(_)
+        | Item::UiSurface(_)
+        | Item::Alias(_)
+        | Item::Const(_)
+        | Item::BareDecl(_) => true,
+        _ => false,
+    }
 }
 
 /// Whether an item can be duplicated under an import alias by
