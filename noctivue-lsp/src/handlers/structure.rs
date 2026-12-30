@@ -126,6 +126,13 @@ fn fold_item(text: &str, index: &LineIndex, item: &Item, out: &mut Vec<FoldingRa
     push_span_fold(out, text, index, &item_span(item), FoldingRangeKind::Region);
     match item {
         Item::BareDecl(decl) => fold_block(text, index, &decl.body, out),
+        Item::UiModel(decl) => fold_block(text, index, &decl.body, out),
+        Item::UiPulse(decl) => fold_function_body(text, index, &decl.body, out),
+        Item::UiSurface(decl) => fold_block(text, index, &decl.body, out),
+        Item::UiBind(decl) => {
+            fold_expr(text, index, &decl.target, out);
+            fold_block(text, index, &decl.body, out);
+        }
         Item::Function(decl) => fold_function_body(text, index, &decl.body, out),
         Item::Task(decl) => fold_block(text, index, &decl.body, out),
         Item::Struct(decl) => {
@@ -207,6 +214,7 @@ fn fold_stmt(text: &str, index: &LineIndex, stmt: &Stmt, out: &mut Vec<FoldingRa
         Stmt::Unsafe(block) => fold_block(text, index, block, out),
         Stmt::Function(decl) => fold_function_body(text, index, &decl.body, out),
         Stmt::Task(decl) => fold_block(text, index, &decl.body, out),
+        Stmt::UiEvent(handler) => fold_block(text, index, &handler.body, out),
         Stmt::Struct(decl) => {
             for field in &decl.fields {
                 push_span_fold(out, text, index, &field.span, FoldingRangeKind::Region);
@@ -429,6 +437,22 @@ fn collect_item_spans(item: &Item, out: &mut Vec<Span>) {
             }
             collect_block_spans(&decl.body, out);
         }
+        Item::UiModel(decl) => collect_block_spans(&decl.body, out),
+        Item::UiPulse(decl) => {
+            collect_params(&decl.params, out);
+            if let Some(ty) = &decl.return_ty {
+                collect_type_spans(ty, out);
+            }
+            collect_function_body_spans(&decl.body, out);
+        }
+        Item::UiSurface(decl) => {
+            collect_params(&decl.params, out);
+            collect_block_spans(&decl.body, out);
+        }
+        Item::UiBind(decl) => {
+            collect_expr_spans(&decl.target, out);
+            collect_block_spans(&decl.body, out);
+        }
         Item::Function(decl) => {
             collect_params(&decl.params, out);
             if let Some(ty) = &decl.return_ty {
@@ -577,6 +601,18 @@ fn collect_stmt_spans(stmt: &Stmt, out: &mut Vec<Span>) {
         Stmt::Task(decl) => {
             collect_params(&decl.params, out);
             collect_block_spans(&decl.body, out);
+        }
+        Stmt::UiEvent(handler) => {
+            for capture in &handler.captures {
+                out.push(capture.span.clone());
+            }
+            for param in &handler.params {
+                out.push(param.span.clone());
+                if let Some(ty) = &param.ty {
+                    collect_type_spans(ty, out);
+                }
+            }
+            collect_block_spans(&handler.body, out);
         }
         Stmt::Struct(decl) => {
             for field in &decl.fields {
@@ -731,6 +767,10 @@ fn collect_pattern_spans(pattern: &AstPattern, out: &mut Vec<Span>) {
 fn item_span(item: &Item) -> Span {
     match item {
         Item::BareDecl(decl) => decl.span.clone(),
+        Item::UiModel(decl) => decl.span.clone(),
+        Item::UiPulse(decl) => decl.span.clone(),
+        Item::UiSurface(decl) => decl.span.clone(),
+        Item::UiBind(decl) => decl.span.clone(),
         Item::Function(decl) => decl.span.clone(),
         Item::Task(decl) => decl.span.clone(),
         Item::Derive(decl) => decl.span.clone(),
@@ -768,6 +808,7 @@ fn stmt_span(stmt: &Stmt) -> Span {
         Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(decl) => decl.span.clone(),
         Stmt::Task(decl) => decl.span.clone(),
+        Stmt::UiEvent(handler) => handler.span.clone(),
         Stmt::Struct(decl) => decl.span.clone(),
         Stmt::BareField(field) => field.span.clone(),
         Stmt::Decl(decl) => decl.span.clone(),

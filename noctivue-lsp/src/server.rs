@@ -734,6 +734,7 @@ fn server_capabilities() -> ServerCapabilities {
                         "method".into(),
                         "property".into(),
                         "modifier".into(),
+                        "declaration".into(),
                     ],
                     token_modifiers: vec!["documentation".into()],
                 },

@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 pub enum SymbolKind {
     /// A function (`fn`, or an unclassified bare declaration that looks like one).
     Function,
+    /// A typed component surface.
+    Component,
     /// A concurrent task (`task`).
     Task,
     /// A struct type.
@@ -60,6 +62,7 @@ impl SymbolKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             SymbolKind::Function => "function",
+            SymbolKind::Component => "component",
             SymbolKind::Task => "task",
             SymbolKind::Struct => "struct",
             SymbolKind::Field => "field",
@@ -176,6 +179,40 @@ fn walk_items(
                 exported,
                 source,
             ),
+            Item::UiModel(model) => push(
+                out,
+                path,
+                &model.name,
+                SymbolKind::Struct,
+                model.span.clone(),
+                container,
+                format!("model {}", model.name),
+                exported,
+                source,
+            ),
+            Item::UiPulse(decl) => push(
+                out,
+                path,
+                &decl.name,
+                SymbolKind::Function,
+                decl.span.clone(),
+                container,
+                function_signature("pulse", &decl.name, &decl.params, decl.return_ty.as_ref()),
+                exported,
+                source,
+            ),
+            Item::UiSurface(decl) => push(
+                out,
+                path,
+                &decl.name,
+                SymbolKind::Component,
+                decl.span.clone(),
+                container,
+                function_signature("surface", &decl.name, &decl.params, None),
+                exported,
+                source,
+            ),
+            Item::UiBind(_) => {}
             Item::Struct(decl) => push_struct(out, path, source, decl, container, exported),
             Item::Enum(decl) => {
                 push(

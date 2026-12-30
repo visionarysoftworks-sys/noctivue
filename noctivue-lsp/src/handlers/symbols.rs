@@ -172,6 +172,34 @@ fn append_item_symbols(
                 None,
                 Vec::new(),
             )),
+            Item::UiModel(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::STRUCT,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                None,
+                Vec::new(),
+            )),
+            Item::UiPulse(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::FUNCTION,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                Some(function_detail(&decl.params, decl.return_ty.as_ref())),
+                Vec::new(),
+            )),
+            Item::UiSurface(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::CLASS,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                Some(function_detail(&decl.params, None)),
+                Vec::new(),
+            )),
+            Item::UiBind(_) => {}
             Item::Function(decl) => symbols.push(ast_symbol(
                 text,
                 &decl.name,
@@ -393,6 +421,7 @@ fn index_symbol_kind(kind: noct_index::SymbolKind) -> SymbolKind {
     use noct_index::SymbolKind as IndexKind;
     match kind {
         IndexKind::Function => SymbolKind::FUNCTION,
+        IndexKind::Component => SymbolKind::CLASS,
         IndexKind::Task => SymbolKind::EVENT,
         IndexKind::Struct => SymbolKind::STRUCT,
         IndexKind::Field => SymbolKind::FIELD,

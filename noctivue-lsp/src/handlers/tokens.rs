@@ -187,6 +187,7 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Mod
             | Token::Null
             | Token::Return
+            | Token::Spawn
             | Token::Use
             | Token::Var
             | Token::While => 4,
@@ -194,8 +195,7 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Borrow
             | Token::Managed
             | Token::Weak
-            | Token::Unowned
-            | Token::Task => 10,
+            | Token::Unowned => 10,
             Token::Derive
             | Token::Enum
             | Token::Fn
@@ -212,42 +212,60 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Operator
             | Token::Protocol
             | Token::Reflect
-            | Token::Spawn
             | Token::Static
+            | Token::Task
             | Token::Where
             | Token::Yield
             | Token::True
             | Token::False
             | Token::BoolLit(_) => continue,
             Token::Ident(name) => {
-                let is_type = name.chars().next().is_some_and(|c| c.is_uppercase());
-                // Function when the identifier is applied: the next non-blank
-                // character on the same line is `(`. Covers both definitions
-                // (`fn add(`) and calls (`println(`/ `obj.method(`).
-                let is_call = !is_type
-                    && text
-                        .get(st.span.end.min(text.len())..)
-                        .and_then(|rest| rest.chars().find(|c| !matches!(c, ' ' | '\t')))
-                        == Some('(');
-                let previous = text.as_bytes()[..st.span.start.min(text.len())]
+                let contextual_type = compiler::lexer::meta::contextual_forms()
                     .iter()
-                    .rev()
-                    .copied()
-                    .find(|byte| !byte.is_ascii_whitespace());
-                if previous == Some(b'@') {
-                    0 // namespace: the package name after `@`
-                } else if is_type {
-                    1
-                } else if previous == Some(b'.') {
-                    if is_call {
-                        8 // method call after a receiver
-                    } else {
-                        9 // property / field access
-                    }
-                } else if is_call {
-                    2
+                    .find_map(|form| {
+                        if form.text != name {
+                            return None;
+                        }
+                        match form.textmate_scope {
+                            "keyword.declaration.noctivue" => Some(11),
+                            "keyword.control.noctivue" => Some(4),
+                            _ => None,
+                        }
+                    });
+                if let Some(token_type) = contextual_type {
+                    token_type
                 } else {
-                    3
+                    let is_type = name.chars().next().is_some_and(|c| c.is_uppercase());
+                    // Function when the identifier is applied: the next non-blank
+                    // character on the same line is `(`. Covers both definitions
+                    // (`fn add(`) and calls (`println(`/ `obj.method(`).
+                    let is_call = !is_type
+                        && text
+                            .get(st.span.end.min(text.len())..)
+                            .and_then(|rest| {
+                                rest.chars().find(|c| !matches!(c, ' ' | '\t'))
+                            })
+                            == Some('(');
+                    let previous = text.as_bytes()[..st.span.start.min(text.len())]
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|byte| !byte.is_ascii_whitespace());
+                    if previous == Some(b'@') {
+                        0 // namespace: the package name after `@`
+                    } else if is_type {
+                        1
+                    } else if previous == Some(b'.') {
+                        if is_call {
+                            8 // method call after a receiver
+                        } else {
+                            9 // property / field access
+                        }
+                    } else if is_call {
+                        2
+                    } else {
+                        3
+                    }
                 }
             }
             Token::IntLit(_) | Token::FloatLit(_) => 6,
@@ -515,5 +533,31 @@ mod utf16_tests {
             vec![(7, 1), (7, 1), (7, 0)],
             "doc comments carry the documentation modifier"
         );
+    }
+
+    #[test]
+    fn semantic_tokens_highlight_redesigned_contextual_forms() {
+        let text = "archetype Widget:\ncontract Render:\nasync shift render():\n    task_group:\n        let job: spawn work()\n        await job\n    route true:\n        true: 1\n        otherwise: 0\n";
+        let absolute = absolute_tokens(text);
+        let token_at = |line: usize, needle: &str| -> Option<u32> {
+            let line_text = text.lines().nth(line).expect("line");
+            let byte = line_text.find(needle).expect("needle on line");
+            let start = crate::text::utf16_len(&line_text[..byte]) as u32;
+            let length = crate::text::utf16_len(needle) as u32;
+            absolute
+                .iter()
+                .find(|token| {
+                    token.line == line as u32 && token.start == start && token.length == length
+                })
+                .map(|token| token.token_type)
+        };
+
+        assert_eq!(token_at(0, "archetype"), Some(11));
+        assert_eq!(token_at(1, "contract"), Some(11));
+        assert_eq!(token_at(2, "shift"), Some(11));
+        assert_eq!(token_at(3, "task_group"), Some(4));
+        assert_eq!(token_at(4, "spawn"), Some(4));
+        assert_eq!(token_at(6, "route"), Some(4));
+        assert_eq!(token_at(8, "otherwise"), Some(4));
     }
 }

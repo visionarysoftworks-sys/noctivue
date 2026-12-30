@@ -31,6 +31,16 @@ fn visit_item(item: &Item, visitor: &mut impl AstVisitor) {
             }
             visit_block(&decl.body, visitor);
         }
+        Item::UiModel(decl) => visit_block(&decl.body, visitor),
+        Item::UiPulse(decl) => visit_function(decl, visitor),
+        Item::UiSurface(decl) => {
+            visit_param_defaults(&decl.params, visitor);
+            visit_block(&decl.body, visitor);
+        }
+        Item::UiBind(decl) => {
+            visit_expr(&decl.target, visitor);
+            visit_block(&decl.body, visitor);
+        }
         Item::Function(decl) => visit_function(decl, visitor),
         Item::Task(decl) => visit_block(&decl.body, visitor),
         Item::Trait(_) | Item::Struct(_) | Item::Enum(_) | Item::Alias(_) | Item::Derive(_) => {}
@@ -133,6 +143,7 @@ fn visit_stmt(stmt: &Stmt, visitor: &mut impl AstVisitor) {
         Stmt::Unsafe(block) => visit_block(block, visitor),
         Stmt::Function(function) => visit_function(function, visitor),
         Stmt::Task(task) => visit_block(&task.body, visitor),
+        Stmt::UiEvent(handler) => visit_block(&handler.body, visitor),
         Stmt::Struct(_) | Stmt::BareField(_) => {}
         Stmt::Decl(decl) => visit_expr(&decl.value, visitor),
     }

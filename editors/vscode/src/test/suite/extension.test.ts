@@ -74,9 +74,20 @@ suite('Noctivue extension', () => {
       'route',
       'shift',
       'state',
+      'task_group',
     ]) {
       assert.ok(matches.some((match) => match?.includes(`\\b${word}\\b`)), `${word} is not highlighted`);
     }
+
+    const themePath = path.join(
+      extension.extensionPath,
+      'themes',
+      'noctivue-dark-color-theme.json'
+    );
+    const theme = JSON.parse(fs.readFileSync(themePath, 'utf8')) as {
+      semanticTokenColors: Record<string, string>;
+    };
+    assert.strictEqual(theme.semanticTokenColors.declaration, '#f472b6');
 
     const snippetsPath = path.join(
       extension.extensionPath,
@@ -84,7 +95,13 @@ suite('Noctivue extension', () => {
       'noctivue.code-snippets'
     );
     const snippets = JSON.parse(fs.readFileSync(snippetsPath, 'utf8')) as Record<string, unknown>;
-    for (const name of ['Noctivue contract', 'Noctivue extend', 'Noctivue route']) {
+    for (const name of [
+      'Noctivue async shift',
+      'Noctivue contract',
+      'Noctivue extend',
+      'Noctivue route',
+      'Noctivue task group',
+    ]) {
       assert.ok(name in snippets, `${name} snippet is missing`);
     }
     assert.ok(!('Noctivue trait' in snippets), 'obsolete trait snippet remains');

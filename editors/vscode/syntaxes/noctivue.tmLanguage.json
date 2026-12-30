@@ -142,6 +142,10 @@
     },
     {
       "name": "keyword.control.noctivue",
+      "match": "\\bspawn\\b"
+    },
+    {
+      "name": "keyword.control.noctivue",
       "match": "\\buse\\b"
     },
     {
@@ -205,10 +209,6 @@
       "match": "\\bunowned\\b"
     },
     {
-      "name": "keyword.other.memory.noctivue",
-      "match": "\\btask\\b"
-    },
-    {
       "name": "keyword.other.reserved.noctivue",
       "match": "\\bactor\\b"
     },
@@ -242,11 +242,11 @@
     },
     {
       "name": "keyword.other.reserved.noctivue",
-      "match": "\\bspawn\\b"
+      "match": "\\bstatic\\b"
     },
     {
       "name": "keyword.other.reserved.noctivue",
-      "match": "\\bstatic\\b"
+      "match": "\\btask\\b"
     },
     {
       "name": "keyword.other.reserved.noctivue",
@@ -307,6 +307,10 @@
     {
       "name": "keyword.declaration.noctivue",
       "match": "\\bstate\\b"
+    },
+    {
+      "name": "keyword.control.noctivue",
+      "match": "\\btask_group\\b"
     },
     {
       "name": "entity.name.namespace.noctivue",

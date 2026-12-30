@@ -9,6 +9,16 @@
     "body": ["shift ${1:name}(${2:param}: ${3:Type}) -> ${4:ReturnType}:", "    ${0}"],
     "description": "Effect-capable function declaration"
   },
+  "Noctivue async shift": {
+    "prefix": "async shift",
+    "body": ["async shift ${1:name}():", "    task_group:", "        ${0}"],
+    "description": "Async effect-capable function with a structured task group"
+  },
+  "Noctivue task group": {
+    "prefix": "task_group",
+    "body": ["task_group:", "    ${0}"],
+    "description": "Structured child-task scope inside an async shift"
+  },
   "Noctivue archetype": {
     "prefix": "archetype",
     "body": ["archetype ${1:Name}:", "    ${2:field}: ${3:Type}"],

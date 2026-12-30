@@ -68,6 +68,7 @@ const CONTEXTUAL_FORMS: &[ContextualForm] = &[
     ContextualForm { text: "route", textmate_scope: "keyword.control.noctivue" },
     ContextualForm { text: "shift", textmate_scope: "keyword.declaration.noctivue" },
     ContextualForm { text: "state", textmate_scope: "keyword.declaration.noctivue" },
+    ContextualForm { text: "task_group", textmate_scope: "keyword.control.noctivue" },
 ];
 
 /// Contextual language forms; unlike [`keywords`], these are not lexer
@@ -97,6 +98,7 @@ const KEYWORD_TABLE: &[Keyword] = &[
     Keyword { text: "mod", group: KeywordGroup::Core },
     Keyword { text: "null", group: KeywordGroup::Core },
     Keyword { text: "return", group: KeywordGroup::Core },
+    Keyword { text: "spawn", group: KeywordGroup::Core },
     Keyword { text: "use", group: KeywordGroup::Core },
     Keyword { text: "var", group: KeywordGroup::Core },
     Keyword { text: "while", group: KeywordGroup::Core },
@@ -115,7 +117,6 @@ const KEYWORD_TABLE: &[Keyword] = &[
     Keyword { text: "managed", group: KeywordGroup::Memory },
     Keyword { text: "weak", group: KeywordGroup::Memory },
     Keyword { text: "unowned", group: KeywordGroup::Memory },
-    Keyword { text: "task", group: KeywordGroup::Memory },
     // 7.4 Reserved-for-future-use keywords.
     Keyword { text: "actor", group: KeywordGroup::Reserved },
     Keyword { text: "defer", group: KeywordGroup::Reserved },
@@ -125,8 +126,8 @@ const KEYWORD_TABLE: &[Keyword] = &[
     Keyword { text: "operator", group: KeywordGroup::Reserved },
     Keyword { text: "protocol", group: KeywordGroup::Reserved },
     Keyword { text: "reflect", group: KeywordGroup::Reserved },
-    Keyword { text: "spawn", group: KeywordGroup::Reserved },
     Keyword { text: "static", group: KeywordGroup::Reserved },
+    Keyword { text: "task", group: KeywordGroup::Reserved },
     Keyword { text: "where", group: KeywordGroup::Reserved },
     Keyword { text: "yield", group: KeywordGroup::Reserved },
     // Boolean literal words (lexed as BoolLit).
