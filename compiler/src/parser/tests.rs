@@ -115,6 +115,72 @@ fn redesign_shift_is_marked_effectful() {
 }
 
 #[test]
+fn ui_provider_forms_parse_as_distinct_roles_and_nested_events() {
+    let source = r#"import @ui
+model Counter:
+    value: 0
+pulse doubled(counter: Counter) -> Int:
+    counter.value * 2
+surface CounterView(counter: Counter):
+    button(label: "Add"):
+        on tap [&mut counter](_event):
+            counter.value += 1
+bind CounterView(Counter):
+    window("Counter")
+"#;
+    let (program, sink) = parse_with_errors(source);
+    assert!(
+        !sink.has_errors(),
+        "parse errors: {:?}\npartial AST: {:#?}",
+        sink.diagnostics(),
+        program
+    );
+    assert_eq!(program.items.len(), 4);
+    assert!(matches!(
+        visibility_inner(&program.items[0]),
+        Item::UiModel(model) if model.name == "Counter" && model.body.stmts.len() == 1
+    ));
+    assert!(matches!(
+        visibility_inner(&program.items[1]),
+        Item::UiPulse(pulse) if pulse.name == "doubled" && pulse.effect == FunctionEffect::Pure
+    ));
+    let surface = match visibility_inner(&program.items[2]) {
+        Item::UiSurface(surface) => surface,
+        other => panic!("expected UI surface, got {other:?}"),
+    };
+    let Stmt::Expr(Expr::Call(button)) = &surface.body.stmts[0] else {
+        panic!("expected button call");
+    };
+    let button_body = button.trailing_block.as_ref().expect("button children");
+    assert!(matches!(
+        button_body.stmts.first(),
+        Some(Stmt::UiEvent(handler))
+            if handler.event == "tap"
+                && handler.captures.len() == 1
+                && handler.captures[0].mode == CaptureMode::Mutable
+                && handler.params[0].name == "_event"
+    ));
+    assert!(matches!(
+        visibility_inner(&program.items[3]),
+        Item::UiBind(binding) if matches!(&binding.target, Expr::Call(_))
+    ));
+}
+
+#[test]
+fn ui_provider_event_names_are_checked() {
+    let (_, sink) = parse_with_errors(
+        "import @ui\nsurface View:\n    button():\n        on hover []():\n            1\n",
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("unsupported UI event `hover`")),
+        "expected unsupported event diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn aliases_preserve_target_and_generic_parameters() {
     let prog = parse_clean(
         "alias UserId: Int\nalias Batch[T: Copy]: List[T]\nderive first(value: Int <- 0) -> Int: value\n",

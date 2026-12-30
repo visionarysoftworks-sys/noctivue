@@ -30,6 +30,7 @@ pub struct Parser<'a> {
     /// whose terminating `:` belongs to the statement/expression body.
     suppress_colon_call: usize,
     private_decl: bool,
+    ui_provider_enabled: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -46,6 +47,7 @@ impl<'a> Parser<'a> {
             pending_gt_count: 0,
             suppress_colon_call: 0,
             private_decl: false,
+            ui_provider_enabled: false,
         }
     }
 
@@ -263,6 +265,8 @@ impl<'a> Parser<'a> {
         // Collect import declarations first.
         while *self.peek() == Token::Import {
             if let Some(imp) = self.parse_import() {
+                self.ui_provider_enabled |=
+                    imp.path.len() == 1 && imp.path[0] == "@ui";
                 imports.push(imp);
             }
             self.skip_trivia();
@@ -279,6 +283,8 @@ impl<'a> Parser<'a> {
             // module files are linked into one source-backed diagnostic unit.
             if *self.peek() == Token::Import {
                 if let Some(imp) = self.parse_import() {
+                    self.ui_provider_enabled |=
+                        imp.path.len() == 1 && imp.path[0] == "@ui";
                     imports.push(imp);
                 }
                 self.skip_trivia();
@@ -554,6 +560,22 @@ impl<'a> Parser<'a> {
                             let item = Item::BareDecl(self.parse_ffi_as_bare_decl()?);
                             Some(self.default_public(item))
                         }
+                        "model" if self.ui_provider_enabled => {
+                            let item = Item::UiModel(self.parse_ui_model_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "pulse" if self.ui_provider_enabled => {
+                            let item = Item::UiPulse(self.parse_ui_pulse_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "surface" if self.ui_provider_enabled => {
+                            let item = Item::UiSurface(self.parse_ui_surface_decl()?);
+                            Some(self.default_public(item))
+                        }
+                        "bind" if self.ui_provider_enabled => {
+                            let item = Item::UiBind(self.parse_ui_bind_decl()?);
+                            Some(self.default_public(item))
+                        }
                         _ => self.parse_bare_decl_or_expr_item(),
                     }
                 } else {
@@ -787,6 +809,71 @@ impl<'a> Parser<'a> {
             link_name: None,
             is_c_abi_export: false,
             is_managed: false,
+        })
+    }
+
+    fn parse_ui_model_decl(&mut self) -> Option<UiModelDecl> {
+        let start = self.current_span().start;
+        self.advance();
+        let name = self.parse_ident()?;
+        let body = self.parse_colon_block()?;
+        Some(UiModelDecl {
+            name,
+            span: Span {
+                start,
+                end: body.span.end,
+            },
+            body,
+        })
+    }
+
+    fn parse_ui_pulse_decl(&mut self) -> Option<FunctionDecl> {
+        let start = self.current_span().start;
+        self.advance();
+        self.parse_redesign_function_parts(start, FunctionEffect::Pure)
+    }
+
+    fn parse_ui_surface_decl(&mut self) -> Option<UiSurfaceDecl> {
+        let start = self.current_span().start;
+        self.advance();
+        let name = self.parse_ident()?;
+        let params = if *self.peek() == Token::LParen {
+            self.parse_param_list()?
+        } else {
+            Vec::new()
+        };
+        let body = self.parse_colon_block()?;
+        Some(UiSurfaceDecl {
+            name,
+            params,
+            span: Span {
+                start,
+                end: body.span.end,
+            },
+            body,
+        })
+    }
+
+    fn parse_ui_bind_decl(&mut self) -> Option<UiBindDecl> {
+        let start = self.current_span().start;
+        self.advance();
+        let target = self.parse_header_expr()?;
+        if *self.peek() != Token::Colon {
+            self.sink.emit(
+                Diagnostic::error("expected `:` after UI bind target")
+                    .with_span(self.current_span(), "expected bind body")
+                    .with_code("E0102"),
+            );
+            return None;
+        }
+        let body = self.parse_colon_block()?;
+        Some(UiBindDecl {
+            target,
+            span: Span {
+                start,
+                end: body.span.end,
+            },
+            body,
         })
     }
 
@@ -1878,6 +1965,9 @@ impl<'a> Parser<'a> {
                 self.parse_stmt()
             }
             Token::Ident(s) if s == "state" => self.parse_state_stmt().map(Stmt::State),
+            Token::Ident(s) if s == "on" && self.ui_provider_enabled => {
+                self.parse_ui_event_handler().map(Stmt::UiEvent)
+            }
             Token::Ident(s) if s == "route" => self
                 .parse_expr_or_assign_stmt(),
             Token::Ident(_) => {
@@ -1899,8 +1989,100 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_ui_event_handler(&mut self) -> Option<UiEventHandler> {
+        let start = self.current_span().start;
+        self.advance();
+        let event = self.parse_ident()?;
+        if !matches!(
+            event.as_str(),
+            "tap" | "change" | "submit" | "focus_change" | "pointer_move"
+        ) {
+            self.sink.emit(
+                Diagnostic::error(format!("unsupported UI event `{event}`"))
+                    .with_span(
+                        Span {
+                            start,
+                            end: self.current_span().start,
+                        },
+                        "not registered by the UI provider",
+                    )
+                    .with_code("E0101"),
+            );
+            return None;
+        }
+        self.expect(&Token::LBracket)?;
+        let mut captures = Vec::new();
+        while *self.peek() != Token::RBracket && *self.peek() != Token::Eof {
+            if self.eat(&Token::Comma) {
+                continue;
+            }
+            let capture_start = self.current_span().start;
+            let mode = if self.eat(&Token::Amp) {
+                if matches!(self.peek(), Token::Ident(word) if word == "mut") {
+                    self.advance();
+                    CaptureMode::Mutable
+                } else {
+                    CaptureMode::Shared
+                }
+            } else {
+                CaptureMode::Value
+            };
+            let name = self.parse_ident()?;
+            captures.push(Capture {
+                name,
+                mode,
+                span: Span {
+                    start: capture_start,
+                    end: self.current_span().start,
+                },
+            });
+            if !self.eat(&Token::Comma) {
+                break;
+            }
+        }
+        self.expect(&Token::RBracket)?;
+        self.expect(&Token::LParen)?;
+        let mut params = Vec::new();
+        while *self.peek() != Token::RParen && *self.peek() != Token::Eof {
+            let param_start = self.current_span().start;
+            let name = self.parse_ident()?;
+            let ty = if self.eat(&Token::Colon) {
+                Some(self.parse_type_expr()?)
+            } else {
+                None
+            };
+            params.push(UiEventParam {
+                name,
+                ty,
+                span: Span {
+                    start: param_start,
+                    end: self.current_span().start,
+                },
+            });
+            if !self.eat(&Token::Comma) {
+                break;
+            }
+        }
+        self.expect(&Token::RParen)?;
+        let body = self.parse_colon_block()?;
+        Some(UiEventHandler {
+            event,
+            captures,
+            params,
+            span: Span {
+                start,
+                end: body.span.end,
+            },
+            body,
+        })
+    }
+
     fn parse_ident_paren_stmt(&mut self) -> Option<Stmt> {
         let start = self.current_span().start;
+        let is_ui_component = matches!(
+            self.peek(),
+            Token::Ident(name) if self.ui_provider_enabled && Self::is_ui_component_form(name)
+        );
 
         // Scan forward past balanced parens to see what follows.
         let mut j = self.pos + 1;
@@ -1930,7 +2112,7 @@ impl<'a> Parser<'a> {
             j += 1;
         }
 
-        if empty_parens || looks_like_params {
+        if (empty_parens || looks_like_params) && !is_ui_component {
             let name = self.parse_ident()?;
             let generic_params = Vec::new();
             let params = if *self.peek() == Token::LParen {
@@ -1963,6 +2145,38 @@ impl<'a> Parser<'a> {
         }
 
         self.parse_expr_or_assign_stmt()
+    }
+
+    fn is_ui_component_form(name: &str) -> bool {
+        matches!(
+            name,
+            "column"
+                | "row"
+                | "grid"
+                | "stack"
+                | "scroll"
+                | "lazy_column"
+                | "card"
+                | "spacer"
+                | "positioned"
+                | "canvas"
+                | "text"
+                | "heading"
+                | "paragraph"
+                | "icon"
+                | "image"
+                | "divider"
+                | "progress"
+                | "button"
+                | "text_field"
+                | "text_area"
+                | "check_box"
+                | "radio_button"
+                | "switch"
+                | "slider"
+                | "select"
+                | "dialog"
+        )
     }
 
     /// Returns true if the next tokens look like `Ident : TypeStart`

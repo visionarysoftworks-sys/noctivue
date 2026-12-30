@@ -101,6 +101,30 @@ fn item_to_json(item: &Item) -> String {
                 json_string(&d.name)
             )
         }
+        Item::UiModel(model) => format!(
+            "    {{\"kind\": \"UiModel\", \"name\": {}, \"body_stmt_count\": {}}}",
+            json_string(&model.name),
+            model.body.stmts.len()
+        ),
+        Item::UiPulse(pulse) => format!(
+            "    {{\"kind\": \"UiPulse\", \"name\": {}, \"params\": {}, \"body_stmt_count\": {}}}",
+            json_string(&pulse.name),
+            pulse.params.len(),
+            match &pulse.body {
+                FunctionBody::Block(block) => block.stmts.len(),
+                FunctionBody::Expr(_) => 1,
+            }
+        ),
+        Item::UiSurface(surface) => format!(
+            "    {{\"kind\": \"UiSurface\", \"name\": {}, \"params\": {}, \"body_stmt_count\": {}}}",
+            json_string(&surface.name),
+            surface.params.len(),
+            surface.body.stmts.len()
+        ),
+        Item::UiBind(binding) => format!(
+            "    {{\"kind\": \"UiBind\", \"body_stmt_count\": {}}}",
+            binding.body.stmts.len()
+        ),
         Item::Function(f) => {
             let params: Vec<String> = f
                 .params

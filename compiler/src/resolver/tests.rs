@@ -60,6 +60,10 @@ fn item_name(item: &Item) -> &str {
     match item {
         Item::Struct(s) => &s.name,
         Item::Function(f) => &f.name,
+        Item::UiModel(model) => &model.name,
+        Item::UiPulse(pulse) => &pulse.name,
+        Item::UiSurface(surface) => &surface.name,
+        Item::UiBind(_) => "<ui-bind>",
         Item::Task(t) => &t.name,
         Item::Derive(d) => &d.target,
         Item::BareDecl(b) => &b.name,

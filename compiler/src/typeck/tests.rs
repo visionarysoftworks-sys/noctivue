@@ -56,6 +56,35 @@ fn typecheck_source(source: &str) -> DiagnosticSink {
 }
 
 #[test]
+fn ui_provider_declarations_fail_explicitly_until_lowering_exists() {
+    let source = r#"import @ui
+model Counter:
+    value: 0
+pulse doubled(counter: Counter) -> Int:
+    counter.value * 2
+surface CounterView(counter: Counter):
+    button(label: "Add"):
+        on tap [&mut counter](_event):
+            counter.value += 1
+bind CounterView(Counter):
+    window("Counter")
+"#;
+    let sink = typecheck_source(source);
+    let ui_errors: Vec<_> = sink
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0210"))
+        .collect();
+    assert_eq!(ui_errors.len(), 4, "diagnostics: {:?}", sink.diagnostics());
+    assert!(
+        ui_errors
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("not yet lowered")),
+        "expected explicit UI lowering diagnostic"
+    );
+}
+
+#[test]
 fn typeck_string_index_is_char() {
     let source = r#"
 fn first_char(value: String) -> Char:

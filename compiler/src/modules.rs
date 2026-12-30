@@ -1392,6 +1392,10 @@ fn pointer_tree_candidates(root: &Path, package: &str, module: &str) -> Vec<Path
 fn item_span(item: &Item) -> Span {
     match item {
         Item::BareDecl(x) => x.span.clone(),
+        Item::UiModel(x) => x.span.clone(),
+        Item::UiPulse(x) => x.span.clone(),
+        Item::UiSurface(x) => x.span.clone(),
+        Item::UiBind(x) => x.span.clone(),
         Item::Function(x) => x.span.clone(),
         Item::Task(x) => x.span.clone(),
         Item::Derive(x) => x.span.clone(),
@@ -1430,6 +1434,10 @@ fn item_name_of(item: &Item) -> Option<String> {
     match item {
         Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => item_name_of(inner),
         Item::BareDecl(x) => Some(x.name.clone()),
+        Item::UiModel(x) => Some(x.name.clone()),
+        Item::UiPulse(x) => Some(x.name.clone()),
+        Item::UiSurface(x) => Some(x.name.clone()),
+        Item::UiBind(_) => None,
         Item::Function(x) => Some(x.name.clone()),
         Item::Task(x) => Some(x.name.clone()),
         Item::Derive(x) => Some(x.target.clone()),
@@ -1449,6 +1457,18 @@ fn item_name_of(item: &Item) -> Option<String> {
 
 fn rename_item(item: Item, name: &str) -> Option<Item> {
     Some(match item {
+        Item::UiModel(mut x) => {
+            x.name = name.to_string();
+            Item::UiModel(x)
+        }
+        Item::UiPulse(mut x) => {
+            x.name = name.to_string();
+            Item::UiPulse(x)
+        }
+        Item::UiSurface(mut x) => {
+            x.name = name.to_string();
+            Item::UiSurface(x)
+        }
         Item::Function(mut x) => {
             x.name = name.to_string();
             Item::Function(x)
@@ -1485,8 +1505,11 @@ fn renameable_export(item: &Item) -> bool {
     matches!(
         unwrap_export_ref(item),
         Item::Function(_)
+            | Item::UiPulse(_)
             | Item::Task(_)
             | Item::Struct(_)
+            | Item::UiModel(_)
+            | Item::UiSurface(_)
             | Item::Alias(_)
             | Item::Const(_)
             | Item::BareDecl(_)
@@ -1501,8 +1524,11 @@ fn aliasable_item(item: &Item) -> bool {
     matches!(
         unwrap_export_ref(item),
         Item::Function(_)
+            | Item::UiPulse(_)
             | Item::Task(_)
             | Item::Struct(_)
+            | Item::UiModel(_)
+            | Item::UiSurface(_)
             | Item::Enum(_)
             | Item::Alias(_)
             | Item::Const(_)
@@ -1522,6 +1548,10 @@ fn unwrap_export_ref<'a>(item: &'a Item) -> &'a Item {
 fn item_kind_name(item: &Item) -> &'static str {
     match unwrap_export_ref(item) {
         Item::BareDecl(_) => "declaration",
+        Item::UiModel(_) => "UI model",
+        Item::UiPulse(_) => "UI pulse",
+        Item::UiSurface(_) => "UI surface",
+        Item::UiBind(_) => "UI bind",
         Item::Function(_) => "function",
         Item::Task(_) => "task",
         Item::Derive(_) => "derive",
@@ -1751,6 +1781,21 @@ fn collect_used_item(item: &Item, used: &mut HashMap<String, Span>) {
                 FunctionBody::Expr(e) => collect_used_expr(e, used),
             }
         }
+        Item::UiModel(model) => collect_used_block(&model.body, used),
+        Item::UiPulse(pulse) => collect_used_item(&Item::Function(pulse.clone()), used),
+        Item::UiSurface(surface) => {
+            for param in &surface.params {
+                collect_used_type(&param.ty, used);
+                if let Some(value) = &param.default {
+                    collect_used_expr(value, used);
+                }
+            }
+            collect_used_block(&surface.body, used);
+        }
+        Item::UiBind(binding) => {
+            collect_used_expr(&binding.target, used);
+            collect_used_block(&binding.body, used);
+        }
         Item::BareDecl(d) => {
             if let Some(params) = &d.params {
                 for p in params {
@@ -1908,6 +1953,14 @@ fn collect_used_stmt(stmt: &Stmt, used: &mut HashMap<String, Span>) {
         Stmt::Task(t) => collect_used_item(&Item::Task(t.clone()), used),
         Stmt::Struct(s) => collect_used_item(&Item::Struct(s.clone()), used),
         Stmt::BareField(f) => collect_used_type(&f.ty, used),
+        Stmt::UiEvent(handler) => {
+            for param in &handler.params {
+                if let Some(ty) = &param.ty {
+                    collect_used_type(ty, used);
+                }
+            }
+            collect_used_block(&handler.body, used);
+        }
         _ => {}
     }
 }
@@ -2180,6 +2233,18 @@ fn strip_alias_prefix(name: &mut String, aliases: &ModuleAliases) {
 
 fn rewrite_item(item: &mut Item, aliases: &ModuleAliases) {
     match item {
+        Item::UiModel(model) => rewrite_block(&mut model.body, aliases),
+        Item::UiPulse(pulse) => rewrite_function_decl(pulse, aliases),
+        Item::UiSurface(surface) => {
+            for param in &mut surface.params {
+                rewrite_param(param, aliases);
+            }
+            rewrite_block(&mut surface.body, aliases);
+        }
+        Item::UiBind(binding) => {
+            rewrite_expr(&mut binding.target, aliases);
+            rewrite_block(&mut binding.body, aliases);
+        }
         Item::Function(f) => rewrite_function_decl(f, aliases),
         Item::BareDecl(d) => {
             for p in &mut d.params.iter_mut().flatten() {
@@ -2385,6 +2450,14 @@ fn rewrite_stmt(stmt: &mut Stmt, aliases: &ModuleAliases) {
             }
         }
         Stmt::BareField(f) => rewrite_type(&mut f.ty, aliases),
+        Stmt::UiEvent(handler) => {
+            for param in &mut handler.params {
+                if let Some(ty) = &mut param.ty {
+                    rewrite_type(ty, aliases);
+                }
+            }
+            rewrite_block(&mut handler.body, aliases);
+        }
         _ => {}
     }
 }

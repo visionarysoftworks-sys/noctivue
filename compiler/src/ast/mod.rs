@@ -69,6 +69,13 @@ pub enum Item {
     /// the resolver. See COMPILER_ARCHITECTURE.md §4.
     BareDecl(BareDecl),
 
+    /// UI provider declaration roles. These remain distinct until the UI
+    /// provider has performed typed expansion.
+    UiModel(UiModelDecl),
+    UiPulse(FunctionDecl),
+    UiSurface(UiSurfaceDecl),
+    UiBind(UiBindDecl),
+
     /// Explicitly-keyworded function declaration (`fn …`).
     Function(FunctionDecl),
     /// Concurrent task declaration (`task …` — Phase 5/M4). Like a
@@ -136,6 +143,28 @@ pub struct BareDecl {
     /// True if this declaration was prefixed with `managed` keyword
     /// (UI-S0: managed mode / ARC runtime)
     pub is_managed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiModelDecl {
+    pub name: String,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiSurfaceDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiBindDecl {
+    pub target: Expr,
+    pub body: Block,
+    pub span: Span,
 }
 
 // ── Declarations ─────────────────────────────────────────────────────────────
@@ -348,6 +377,8 @@ pub enum Stmt {
     BareField(FieldDecl),
     /// A bare declaration `name: expr` without a type annotation.
     Decl(DeclStmt),
+    /// A typed UI-provider event block nested under a component call.
+    UiEvent(UiEventHandler),
 }
 
 #[derive(Debug, Clone)]
@@ -370,6 +401,22 @@ pub struct VarStmt {
 pub struct StateStmt {
     pub name: String,
     pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiEventHandler {
+    pub event: String,
+    pub captures: Vec<Capture>,
+    pub params: Vec<UiEventParam>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiEventParam {
+    pub name: String,
+    pub ty: Option<TypeExpr>,
     pub span: Span,
 }
 

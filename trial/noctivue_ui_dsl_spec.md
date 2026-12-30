@@ -47,9 +47,10 @@ leaf calls accept typed properties. The compiler checks the expanded tree,
 and diagnostics refer to the written component call and include its provider
 expansion trace.
 
-Illustrative syntax only: the component catalog and property names are
-proposals, not accepted API spellings. This UI-provider pseudocode is not
-compiler-valid evidence.
+The four declaration roles, initial component forms, and common event names in
+the provider catalog are approved. Property names, signatures, and this
+illustrative body remain proposals; this pseudocode is not compiler-valid
+evidence.
 
 ```nv
 model Counter:
@@ -83,8 +84,9 @@ the component tree or meaning.
 
 ## 3. Proposed provider vocabulary
 
-These are component/API families, not globally reserved words. Exact names,
-signatures, and the initial release subset require review. The existing
+These are component/API families, not globally reserved words. The initial
+form and event names below are approved; signatures and typed properties still
+require implementation and validation. The existing
 `stdlib/gui` and `libs/gui` already contain many corresponding runtime and
 library concepts. The provider should adapt those stable concepts where they
 fit rather than reimplementing controls, themes, semantics, or platform
@@ -92,11 +94,11 @@ behavior as syntax-only logic.
 
 | Family | Candidate forms and responsibilities |
 |---|---|
-| Layout and composition | `column`, `row`, `grid`, `stack`, `scroll`, `lazy_column`, `card`, `spacer`; an explicit `positioned`/`canvas` escape hatch |
+| Layout and composition | `column`, `row`, `grid`, `stack`, `scroll`, `lazy_column`, `card`, `spacer`; explicit `positioned` and `canvas` escape hatches |
 | Content | `text`, `heading`, `paragraph`, `icon`, `image`, `divider`, `progress` |
 | Common controls | `button`, `text_field`, `text_area`, `check_box`, `radio_button`, `switch`, `slider`, `select`, `dialog` |
 | Advanced library components | menus, tables, trees, charts, date/time/file/color pickers, and other reusable package surfaces |
-| Interaction | typed event forms such as `on tap`, `on change`, `on submit`, `on focus_change`, `on pointer_move`, and accessibility actions |
+| Interaction | nested `on` blocks for `tap`, `change`, `submit`, `focus_change`, and `pointer_move`; accessibility actions remain component-typed |
 | Identity and lifecycle | stable string `key` properties for retained identity; mount/dispose ownership follows the bound surface |
 | Appearance | a root theme selection, typed spacing/color/typography/shape tokens, component variants, and local typed overrides |
 | Accessibility | semantic roles, labels, values, actions, grouping, and focus behavior on the same component tree |

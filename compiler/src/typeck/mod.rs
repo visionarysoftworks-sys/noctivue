@@ -18,6 +18,7 @@
 //! | E0203 | `?` applied to non-`Result`/`Option` type    |
 //! | E0204 | Unknown struct field                         |
 //! | E0205 | `break`/`continue` outside a loop              |
+//! | E0210 | UI syntax parsed but not lowered              |
 
 use std::collections::{HashMap, HashSet};
 
@@ -560,6 +561,7 @@ fn stmt_may_effect(
         ast::Stmt::Return(value) => value.value.as_ref().is_some_and(expr),
         ast::Stmt::Break(value) => value.value.as_ref().is_some_and(expr),
         ast::Stmt::Continue(_) | ast::Stmt::BareField(_) => false,
+        ast::Stmt::UiEvent(_) => true,
         ast::Stmt::Defer(value) => expr(&value.value),
         ast::Stmt::If(value) => {
             expr(&value.condition)
@@ -1353,6 +1355,22 @@ impl<'s> TypeChecker<'s> {
 
     fn check_program(&mut self, program: Program) -> Module {
         let mut native_link_libraries = Vec::new();
+        for item in &program.items {
+            let (role, span) = match unwrap_export_ref(item) {
+                Item::UiModel(model) => ("model", &model.span),
+                Item::UiPulse(pulse) => ("pulse", &pulse.span),
+                Item::UiSurface(surface) => ("surface", &surface.span),
+                Item::UiBind(binding) => ("bind", &binding.span),
+                _ => continue,
+            };
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "UI `{role}` declarations are parsed but not yet lowered to executable UI nodes"
+                ))
+                .with_span(span.clone(), "requires UI provider lowering")
+                .with_code("E0210"),
+            );
+        }
         for item in &program.items {
             if let Item::Alias(alias) = unwrap_export_ref(item) {
                 if self.type_aliases.contains_key(&alias.name) {
@@ -2928,6 +2946,15 @@ impl<'s> TypeChecker<'s> {
 
             // ── bare field (only valid inside BareDecl body; skip in fn) ─────
             Stmt::BareField(_) => None,
+
+            Stmt::UiEvent(handler) => {
+                self.sink.emit(
+                    Diagnostic::error("UI event blocks are parsed but not yet lowered")
+                        .with_span(handler.span.clone(), "here")
+                        .with_code("E0210"),
+                );
+                None
+            }
         }
     }
 

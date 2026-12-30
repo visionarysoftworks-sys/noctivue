@@ -225,6 +225,10 @@ fn check_program(
 fn check_item(item: &Item, variants: &HashSet<String>, source: &str, out: &mut Vec<Warning>) {
     match item {
         Item::Function(f) => check_function(f, variants, source, out),
+        Item::UiPulse(f) => check_function(f, variants, source, out),
+        Item::UiModel(model) => check_block(&model.body, variants, source, out),
+        Item::UiSurface(surface) => check_block(&surface.body, variants, source, out),
+        Item::UiBind(binding) => check_block(&binding.body, variants, source, out),
         Item::Task(t) => check_block(&t.body, variants, source, out),
         Item::BareDecl(b) => check_block(&b.body, variants, source, out),
         Item::Impl(ib) => {
@@ -442,6 +446,23 @@ fn collect_item_refs(item: &Item, refs: &mut HashSet<String>) {
         // collect (expansion happens in the resolver, past lint).
         Item::Derive(_) => {}
         Item::BareDecl(b) => collect_block_refs(&b.body, refs),
+        Item::UiModel(model) => collect_block_refs(&model.body, refs),
+        Item::UiPulse(pulse) => {
+            collect_item_refs(&Item::Function(pulse.clone()), refs);
+        }
+        Item::UiSurface(surface) => {
+            for param in &surface.params {
+                collect_type_refs(&param.ty, refs);
+                if let Some(value) = &param.default {
+                    collect_expr_refs(value, refs);
+                }
+            }
+            collect_block_refs(&surface.body, refs);
+        }
+        Item::UiBind(binding) => {
+            collect_expr_refs(&binding.target, refs);
+            collect_block_refs(&binding.body, refs);
+        }
         Item::Struct(s) => {
             for _ in &s.generic_params {}
             for f in &s.fields {
@@ -575,6 +596,14 @@ fn collect_stmt_refs(stmt: &Stmt, refs: &mut HashSet<String>) {
         Stmt::Struct(s) => collect_item_refs(&Item::Struct(s.clone()), refs),
         Stmt::BareField(f) => collect_type_refs(&f.ty, refs),
         Stmt::Decl(d) => collect_expr_refs(&d.value, refs),
+        Stmt::UiEvent(handler) => {
+            for param in &handler.params {
+                if let Some(ty) = &param.ty {
+                    collect_type_refs(ty, refs);
+                }
+            }
+            collect_block_refs(&handler.body, refs);
+        }
     }
 }
 
@@ -824,6 +853,11 @@ fn check_error_convention(program: &Program, source: &str, out: &mut Vec<Warning
 fn check_item_error_convention(item: &Item, source: &str, out: &mut Vec<Warning>) {
     match item {
         Item::Function(f) => {
+            if let Some(ret) = &f.return_ty {
+                check_type_for_adhoc_error(ret, source, out, f.span.start);
+            }
+        }
+        Item::UiPulse(f) => {
             if let Some(ret) = &f.return_ty {
                 check_type_for_adhoc_error(ret, source, out, f.span.start);
             }

@@ -384,6 +384,25 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
                 span: d.span.clone(),
                 detail: format!("component {}", d.name),
             }),
+            Item::UiModel(model) => defs.push(Definition {
+                name: model.name.clone(),
+                kind: DefinitionKind::Struct,
+                span: model.span.clone(),
+                detail: format!("UI model {}", model.name),
+            }),
+            Item::UiPulse(pulse) => defs.push(Definition {
+                name: pulse.name.clone(),
+                kind: DefinitionKind::Function,
+                span: pulse.span.clone(),
+                detail: format!("UI pulse {}", pulse.name),
+            }),
+            Item::UiSurface(surface) => defs.push(Definition {
+                name: surface.name.clone(),
+                kind: DefinitionKind::Component,
+                span: surface.span.clone(),
+                detail: format!("UI surface {}", surface.name),
+            }),
+            Item::UiBind(_) => {}
             Item::Mod(m) => defs.push(Definition {
                 name: m.name.clone(),
                 kind: DefinitionKind::Module,
@@ -1844,6 +1863,7 @@ fn stmt_span_of(stmt: &crate::ast::Stmt) -> Span {
         Stmt::BareField(f) => f.span.clone(),
         Stmt::Decl(s) => s.span.clone(),
         Stmt::Defer(s) => s.span.clone(),
+        Stmt::UiEvent(s) => s.span.clone(),
     }
 }
 

@@ -536,6 +536,30 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v.extend(print_block(&b.body, level + 1, cx));
             v
         }
+        Item::UiModel(model) => {
+            let mut v = vec![indent_lines(&format!("model {}:", model.name), level)];
+            v.extend(print_block(&model.body, level + 1, cx));
+            v
+        }
+        Item::UiPulse(pulse) => {
+            print_redesign_function_decl(pulse, level, cx, suffix, "pulse")
+        }
+        Item::UiSurface(surface) => {
+            let head = format!(
+                "surface {}({}):",
+                surface.name,
+                print_params(&surface.params, cx)
+            );
+            let mut v = vec![indent_lines(&head, level)];
+            v.extend(print_block(&surface.body, level + 1, cx));
+            v
+        }
+        Item::UiBind(binding) => {
+            let head = format!("bind {}:", print_expr(&binding.target, cx));
+            let mut v = vec![indent_lines(&head, level)];
+            v.extend(print_block(&binding.body, level + 1, cx));
+            v
+        }
         Item::Function(f) => {
             if f.extern_abi.is_none() && !f.is_c_abi_export {
                 match f.effect {
@@ -782,6 +806,10 @@ fn prefix_first_code_line(lines: &mut [String], prefix: &str) {
 fn item_span(item: &Item) -> compiler::diagnostics::Span {
     match item {
         Item::BareDecl(b) => b.span.clone(),
+        Item::UiModel(model) => model.span.clone(),
+        Item::UiPulse(pulse) => pulse.span.clone(),
+        Item::UiSurface(surface) => surface.span.clone(),
+        Item::UiBind(binding) => binding.span.clone(),
         Item::Function(f) => f.span.clone(),
         Item::Task(t) => t.span.clone(),
         Item::Derive(d) => d.span.clone(),
@@ -1249,6 +1277,39 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         Stmt::Decl(d) => {
             lines.push(format!("{pad}{}: {}", d.name, print_expr(&d.value, cx)))
         }
+        Stmt::UiEvent(handler) => {
+            joinable = false;
+            let captures = handler
+                .captures
+                .iter()
+                .map(|capture| {
+                    let prefix = match capture.mode {
+                        CaptureMode::Value => "",
+                        CaptureMode::Shared => "&",
+                        CaptureMode::Mutable => "&mut ",
+                    };
+                    format!("{prefix}{}", capture.name)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let params = handler
+                .params
+                .iter()
+                .map(|param| {
+                    param
+                        .ty
+                        .as_ref()
+                        .map(|ty| format!("{}: {}", param.name, print_type(ty)))
+                        .unwrap_or_else(|| param.name.clone())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!(
+                "{pad}on {} [{}]({}):",
+                handler.event, captures, params
+            ));
+            lines.extend(print_block(&handler.body, level + 1, cx));
+        }
     }
     // Same-line trailing comment (precomputed across siblings so
     // `;`-shared lines attach to their last starter): lands on the
@@ -1284,6 +1345,7 @@ fn stmt_span(stmt: &Stmt) -> compiler::diagnostics::Span {
         Stmt::Struct(s) => s.span.clone(),
         Stmt::BareField(f) => f.span.clone(),
         Stmt::Decl(d) => d.span.clone(),
+        Stmt::UiEvent(handler) => handler.span.clone(),
     }
 }
 
@@ -1904,6 +1966,18 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
                 && ast_eq_type_opt(&x.return_ty, &y.return_ty)
                 && ast_eq_block(&x.body, &y.body)
         }
+        (Item::UiModel(x), Item::UiModel(y)) => {
+            x.name == y.name && ast_eq_block(&x.body, &y.body)
+        }
+        (Item::UiPulse(x), Item::UiPulse(y)) => ast_eq_function(x, y),
+        (Item::UiSurface(x), Item::UiSurface(y)) => {
+            x.name == y.name
+                && ast_eq_params(&x.params, &y.params)
+                && ast_eq_block(&x.body, &y.body)
+        }
+        (Item::UiBind(x), Item::UiBind(y)) => {
+            ast_eq_expr(&x.target, &y.target) && ast_eq_block(&x.body, &y.body)
+        }
         (Item::Function(x), Item::Function(y)) => ast_eq_function(x, y),
         (Item::Task(x), Item::Task(y)) => {
             x.name == y.name
@@ -2097,6 +2171,20 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
         }
         (Stmt::BareField(x), Stmt::BareField(y)) => x.name == y.name && ast_eq_type(&x.ty, &y.ty),
         (Stmt::Decl(x), Stmt::Decl(y)) => x.name == y.name && ast_eq_expr(&x.value, &y.value),
+        (Stmt::UiEvent(x), Stmt::UiEvent(y)) => {
+            x.event == y.event
+                && x.captures.len() == y.captures.len()
+                && x.captures
+                    .iter()
+                    .zip(&y.captures)
+                    .all(|(a, b)| a.name == b.name && a.mode == b.mode)
+                && x.params.len() == y.params.len()
+                && x.params
+                    .iter()
+                    .zip(&y.params)
+                    .all(|(a, b)| a.name == b.name && ast_eq_type_opt(&a.ty, &b.ty))
+                && ast_eq_block(&x.body, &y.body)
+        }
         _ => false,
     }
 }
@@ -2310,6 +2398,31 @@ mod tests {
         assert!(out.contains("archetype Point:"), "{out}");
         assert!(out.contains("derive twice(value: Int) -> Int:"), "{out}");
         assert!(out.contains("route value:"), "{out}");
+    }
+
+    #[test]
+    fn ui_provider_roles_and_event_blocks_round_trip() {
+        let source = r#"import @ui
+model Counter:
+    value: 0
+
+pulse doubled(counter: Counter) -> Int:
+    counter.value * 2
+
+surface CounterView(counter: Counter):
+    column(gap: Space.Large):
+        text(value: "Value: {counter.value}")
+        button(label: "Add"):
+            on tap [&mut counter](_event):
+                counter.value += 1
+
+bind CounterView(Counter):
+    window("Counter")
+"#;
+        let output = format_v2(source).expect("format UI provider forms");
+        let output_again = format_v2(&output).expect("reformat UI provider forms");
+        assert_eq!(output, output_again);
+        assert!(output.contains("on tap [&mut counter](_event):"));
     }
 
     #[test]

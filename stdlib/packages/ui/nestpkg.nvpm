@@ -4,3 +4,43 @@ package:
     description: Friendly facade over the Noctivue GUI standard library
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
+syntax:
+    provider: ui
+    forms:
+        - model
+        - pulse
+        - surface
+        - bind
+        - column
+        - row
+        - grid
+        - stack
+        - scroll
+        - lazy_column
+        - card
+        - spacer
+        - positioned
+        - canvas
+        - text
+        - heading
+        - paragraph
+        - icon
+        - image
+        - divider
+        - progress
+        - button
+        - text_field
+        - text_area
+        - check_box
+        - radio_button
+        - switch
+        - slider
+        - select
+        - dialog
+        - on
+    events:
+        - tap
+        - change
+        - submit
+        - focus_change
+        - pointer_move

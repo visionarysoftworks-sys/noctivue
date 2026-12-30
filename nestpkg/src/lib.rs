@@ -31,6 +31,7 @@ pub struct Manifest {
 pub struct SyntaxProvider {
     pub provider: String,
     pub forms: Vec<String>,
+    pub events: Vec<String>,
 }
 
 /// A parsed `nestpkg.workspace` manifest.
@@ -1737,7 +1738,7 @@ fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, Manif
     let mut dependencies = Vec::new();
     let syntax = match take_map(tree, "syntax", false, "manifest")? {
         Some((syntax_map, syntax_line)) => {
-            reject_unknown(syntax_map, &["provider", "forms"], "syntax:")?;
+            reject_unknown(syntax_map, &["provider", "forms", "events"], "syntax:")?;
             let (provider, provider_line) = take_scalar(syntax_map, "provider", true, "syntax:")?
                 .ok_or(ManifestError {
                     line: syntax_line,
@@ -1777,9 +1778,30 @@ fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, Manif
                 }
                 registered_forms.push(form.clone());
             }
+            let events = take_seq(syntax_map, "events", false, "syntax:")?;
+            let mut seen_events = HashSet::new();
+            let mut registered_events = Vec::with_capacity(events.map_or(0, Vec::len));
+            if let Some(events) = events {
+                for (event, event_line) in events {
+                    if !valid_package_name(event) {
+                        return Err(ManifestError {
+                            line: *event_line,
+                            message: format!("bad syntax event `{event}` (lowercase snake_case)"),
+                        });
+                    }
+                    if !seen_events.insert(event.as_str()) {
+                        return Err(ManifestError {
+                            line: *event_line,
+                            message: format!("duplicate syntax event `{event}`"),
+                        });
+                    }
+                    registered_events.push(event.clone());
+                }
+            }
             Some(SyntaxProvider {
                 provider,
                 forms: registered_forms,
+                events: registered_events,
             })
         }
         None => None,
@@ -2265,6 +2287,12 @@ pub fn serialize_manifest(manifest: &Manifest) -> String {
         out.push_str("    forms:\n");
         for form in &syntax.forms {
             out.push_str(&format!("        - {form}\n"));
+        }
+        if !syntax.events.is_empty() {
+            out.push_str("    events:\n");
+            for event in &syntax.events {
+                out.push_str(&format!("        - {event}\n"));
+            }
         }
     }
     write_dep_table(&mut out, "dependencies", &manifest.dependencies);
@@ -2839,19 +2867,78 @@ x-notes:
 
     #[test]
     fn syntax_provider_manifest_round_trips_registered_forms() {
-        let text = "package:\n    name: ui\n    version: 0.1.0\nsyntax:\n    provider: ui\n    forms:\n        - surface\n        - button\n";
+        let text = "package:\n    name: ui\n    version: 0.1.0\nsyntax:\n    provider: ui\n    forms:\n        - surface\n        - button\n    events:\n        - tap\n        - change\n";
         let manifest = parse_manifest(text).expect("syntax provider manifest");
         assert_eq!(
             manifest.syntax,
             Some(SyntaxProvider {
                 provider: "ui".to_string(),
                 forms: vec!["surface".to_string(), "button".to_string()],
+                events: vec!["tap".to_string(), "change".to_string()],
             })
         );
         assert_eq!(serialize_manifest(&manifest), text);
         assert_eq!(
             parse_manifest(&serialize_manifest(&manifest)).expect("canonical manifest"),
             manifest
+        );
+    }
+
+    #[test]
+    fn stdlib_ui_manifest_registers_the_approved_provider_catalog() {
+        let manifest = parse_manifest(include_str!("../../stdlib/packages/ui/nestpkg.nvpm"))
+            .expect("stdlib UI manifest");
+        assert_eq!(
+            manifest.syntax,
+            Some(SyntaxProvider {
+                provider: "ui".to_string(),
+                forms: [
+                    "model",
+                    "pulse",
+                    "surface",
+                    "bind",
+                    "column",
+                    "row",
+                    "grid",
+                    "stack",
+                    "scroll",
+                    "lazy_column",
+                    "card",
+                    "spacer",
+                    "positioned",
+                    "canvas",
+                    "text",
+                    "heading",
+                    "paragraph",
+                    "icon",
+                    "image",
+                    "divider",
+                    "progress",
+                    "button",
+                    "text_field",
+                    "text_area",
+                    "check_box",
+                    "radio_button",
+                    "switch",
+                    "slider",
+                    "select",
+                    "dialog",
+                    "on",
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+                events: [
+                    "tap",
+                    "change",
+                    "submit",
+                    "focus_change",
+                    "pointer_move",
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            })
         );
     }
 
@@ -2865,6 +2952,12 @@ x-notes:
             .expect_err("duplicate forms must fail")
             .to_string()
             .contains("duplicate syntax form"));
+
+        let duplicate_event = "package:\n    name: ui\n    version: 0.1.0\nsyntax:\n    provider: ui\n    forms:\n        - on\n    events:\n        - tap\n        - tap\n";
+        assert!(parse_manifest(duplicate_event)
+            .expect_err("duplicate events must fail")
+            .to_string()
+            .contains("duplicate syntax event"));
     }
 
     #[test]
