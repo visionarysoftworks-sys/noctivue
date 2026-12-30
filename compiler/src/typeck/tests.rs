@@ -140,6 +140,32 @@ pulse doubled(counter: Counter) -> Int:
 }
 
 #[test]
+fn ui_models_are_registered_as_runtime_structs() {
+    let source = r#"import @ui
+model Counter:
+    value: Int <- 1
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+    let nir = crate::nir::lowering::lower(module);
+
+    assert_eq!(
+        nir.struct_fields.get("Counter"),
+        Some(&vec![("value".to_string(), Ty::Int)])
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+        "unexpected model lowering diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn ui_model_field_initializers_are_checked_and_fields_must_be_unique() {
     let sink = typecheck_source(
         r#"import @ui

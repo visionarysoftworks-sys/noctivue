@@ -1929,6 +1929,11 @@ impl<'s> TypeChecker<'s> {
                     span,
                 });
             }
+            structs.push(Struct {
+                name: model.name.clone(),
+                fields: fields.clone(),
+                repr_c: false,
+            });
             self.type_defs
                 .insert(model.name.clone(), TypeDef::Struct(fields));
             self.ui_model_names.insert(model.name.clone());
