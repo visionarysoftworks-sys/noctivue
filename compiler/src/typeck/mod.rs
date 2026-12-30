@@ -1925,7 +1925,7 @@ impl<'s> TypeChecker<'s> {
                 );
                 continue;
             }
-            if matches!(role, "model" | "pulse") {
+            if role != "bind" {
                 continue;
             }
             self.sink.emit(

@@ -61,7 +61,7 @@ fn typecheck_source_module(source: &str) -> (hir::Module, DiagnosticSink) {
 }
 
 #[test]
-fn ui_surfaces_and_binds_fail_explicitly_until_runtime_lowering_exists() {
+fn ui_binds_fail_explicitly_until_runtime_lowering_exists() {
     let source = r#"import @ui
 model Counter:
     value: 0
@@ -80,7 +80,7 @@ bind CounterView(Counter):
         .iter()
         .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0210"))
         .collect();
-    assert_eq!(ui_errors.len(), 2, "diagnostics: {:?}", sink.diagnostics());
+    assert_eq!(ui_errors.len(), 1, "diagnostics: {:?}", sink.diagnostics());
     assert!(
         sink.diagnostics()
             .iter()
@@ -94,6 +94,23 @@ bind CounterView(Counter):
             .any(|diagnostic| diagnostic.message.contains("not yet lowered")),
         "expected explicit UI lowering diagnostic"
     );
+}
+
+#[test]
+fn unbound_ui_surface_is_typechecked_without_a_runtime_lowering_error() {
+    let (module, sink) = typecheck_source_module(
+        r#"import @ui
+surface Status:
+    text(value: "Ready")
+"#,
+    );
+    assert!(
+        sink.diagnostics().is_empty(),
+        "an unbound declarative surface should typecheck without requiring runtime lowering: {:?}",
+        sink.diagnostics()
+    );
+    assert_eq!(module.ui_surfaces.len(), 1);
+    assert_eq!(module.ui_surfaces[0].name, "Status");
 }
 
 #[test]
@@ -122,8 +139,8 @@ bind CounterView(Counter):
     );
     assert_eq!(
         codes.iter().filter(|code| **code == "E0210").count(),
-        2,
-        "surface and bind must remain blocked until executable lowering exists: {:?}",
+        1,
+        "the bind must remain blocked until executable lowering exists: {:?}",
         sink.diagnostics()
     );
 }
