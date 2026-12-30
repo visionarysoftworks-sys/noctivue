@@ -1,4 +1,4 @@
-// @skip-test (module-graph negative fixture: evaluated via ModuleGraph W0101, covered by modules::tests)
+// @skip-test (module-graph negative fixture: evaluated via ModuleGraph E0102, covered by modules::tests)
 import support::partly as p
 
 main():

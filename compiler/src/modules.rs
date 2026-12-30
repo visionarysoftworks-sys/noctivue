@@ -197,22 +197,17 @@ impl ModuleGraph {
         self.resolve_import(importer, import)
     }
 
-    /// Hint pass (warning W0101): a use of an item that a
-    /// module-only import target defines *privately* — in flat form
-    /// (`name(...)`) or qualified (`alias.name(...)`). Without this,
-    /// the import parses cleanly and the use fails later with a bare
-    /// `unknown identifier` (flat) or one that blames the alias
-    /// (qualified), hiding the one-word fix (`export`). Warning-level
-    /// by design: it only fires for names no file in the graph
-    /// exports and no visible binding defines, so it can never break a
-    /// passing program.
+    /// Rejects uses of an item that a module-only import target defines
+    /// privately — in flat form (`name(...)`) or qualified
+    /// (`alias.name(...)`). Without this, flattening could make a private
+    /// dependency item visible to the importing module.
     fn check_flat_uses_of_private_items(&mut self) {
         let graph_exports: HashSet<String> = self
             .files
             .iter()
             .flat_map(|f| f.program.items.iter().filter_map(|i| exported_name(i)))
             .collect();
-        let mut hints: Vec<(PathBuf, Diagnostic)> = Vec::new();
+        let mut diagnostics: Vec<(PathBuf, Diagnostic)> = Vec::new();
         for importer in &self.files {
             let defined: HashSet<String> = importer
                 .program
@@ -254,14 +249,14 @@ impl ModuleGraph {
                         continue;
                     }
                     if private.contains(name) {
-                        hints.push((
+                        diagnostics.push((
                             importer.path.clone(),
-                            Diagnostic::warning(format!(
-                                "`{name}` is private in imported module `{}`; add `export` to use it here",
+                            Diagnostic::error(format!(
+                                "`{name}` is private in imported module `{}`; use a public API instead",
                                 import.path.join("::")
                             ))
                             .with_span(span.clone(), "used here")
-                            .with_code("W0101"),
+                            .with_code("E0102"),
                         ));
                     }
                 }
@@ -278,14 +273,14 @@ impl ModuleGraph {
                 if !key.is_empty() {
                     for (qualifier, field, span) in &qualified {
                         if qualifier == &key && private.contains(field) {
-                            hints.push((
+                            diagnostics.push((
                                 importer.path.clone(),
-                                Diagnostic::warning(format!(
-                                    "`{field}` is private in imported module `{}`; add `export` to use it as `{key}.{field}`",
+                                Diagnostic::error(format!(
+                                    "`{field}` is private in imported module `{}`; `{key}.{field}` cannot be accessed here",
                                     import.path.join("::")
                                 ))
                                 .with_span(span.clone(), "used here")
-                                .with_code("W0101"),
+                                .with_code("E0102"),
                             ));
                         }
                     }
@@ -294,7 +289,7 @@ impl ModuleGraph {
         }
         // One hint per (file, name): repeated uses share the cause.
         let mut seen = HashSet::new();
-        for (path, diag) in hints {
+        for (path, diag) in diagnostics {
             if seen.insert((path.clone(), diag.message.clone())) {
                 self.diagnostics.push((path, diag));
             }
@@ -1425,8 +1420,9 @@ fn unwrap_export(item: Item) -> Item {
 
 fn exported_name(item: &Item) -> Option<String> {
     match item {
+        Item::Private(_) => None,
         Item::Export(inner) | Item::Public(inner) => item_name_of(inner),
-        _ => None,
+        _ => item_name_of(item),
     }
 }
 
@@ -2939,7 +2935,7 @@ mod tests {
     }
 
     #[test]
-    fn binds_direct_exported_item_alias() {
+    fn binds_direct_public_item_alias_without_export() {
         let graph = ModuleGraph::load(&[fixture("direct.nv")]).unwrap();
         let (source, _) = graph.joined_source();
         let mut sink = DiagnosticSink::new();
@@ -3002,15 +2998,14 @@ mod tests {
     }
 
     #[test]
-    fn warns_on_flat_use_of_private_item() {
-        // `secret()` matches a private item of the imported module:
-        // W0101 names the one-word fix instead of leaving a bare
-        // E0201 at the use site.
+    fn rejects_flat_use_of_private_item() {
+        // A private dependency item must not become visible through the
+        // linker's flattened program.
         let graph = ModuleGraph::load(&[fixture("private_use.nv")]).unwrap();
         assert!(graph
             .diagnostics
             .iter()
-            .any(|(_, d)| d.code.as_deref() == Some("W0101")));
+            .any(|(_, d)| d.code.as_deref() == Some("E0102")));
     }
 
     #[test]
@@ -3132,22 +3127,19 @@ mod tests {
     }
 
     #[test]
-    fn warns_on_qualified_use_of_private_item() {
-        // `p.private_one()` is refused (only exports are rewritten), and
-        // without the hint the E0201 blames the ALIAS `p`. The hint
-        // must name the private item and the one-word fix.
+    fn rejects_qualified_use_of_private_item() {
+        // `p.private_one()` must identify the inaccessible member instead
+        // of allowing flattening to expose the dependency implementation.
         let graph = ModuleGraph::load(&[fixture("private_qualified.nv")]).unwrap();
         let hint = graph
             .diagnostics
             .iter()
-            .find(|(_, d)| d.code.as_deref() == Some("W0101"))
-            .unwrap_or_else(|| panic!("no W0101 hint: {:?}", graph.diagnostics));
+            .find(|(_, d)| d.code.as_deref() == Some("E0102"))
+            .unwrap_or_else(|| panic!("no E0102 diagnostic: {:?}", graph.diagnostics));
         let (_, diag) = hint;
         assert!(
-            diag.message.contains("private_one")
-                && diag.message.contains("export")
-                && diag.message.contains("p.private_one"),
-            "hint must name the item, the fix, and the qualified use: {}",
+            diag.message.contains("private_one") && diag.message.contains("p.private_one"),
+            "diagnostic must name the private item and qualified use: {}",
             diag.message
         );
     }

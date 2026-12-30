@@ -1,5 +1,5 @@
-export fn public_one() -> String:
+derive public_one() -> String:
     "public"
 
-fn private_one() -> String:
+private derive private_one() -> String:
     "private"
