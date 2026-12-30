@@ -586,6 +586,7 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
     FunctionDecl {
         name: format!("to_json_{tname}"),
         effect: FunctionEffect::Unspecified,
+        is_async: false,
         generic_params: Vec::new(),
         params: vec![Param {
             name: "v".to_string(),
@@ -973,6 +974,7 @@ fn build_from_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> 
     FunctionDecl {
         name: format!("from_json_{tname}"),
         effect: FunctionEffect::Unspecified,
+        is_async: false,
         generic_params: Vec::new(),
         params: vec![Param {
             name: "doc".to_string(),

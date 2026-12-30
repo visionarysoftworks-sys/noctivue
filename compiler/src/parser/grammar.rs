@@ -380,6 +380,23 @@ impl<'a> Parser<'a> {
     // Top-level declaration dispatch
     // ─────────────────────────────────────────────────────────────────────────
 
+    fn mark_async_shift(item: &mut Item) -> bool {
+        match item {
+            Item::Function(function)
+                if function.effect == FunctionEffect::Effectful
+                    && function.extern_abi.is_none()
+                    && !function.is_c_abi_export =>
+            {
+                function.is_async = true;
+                true
+            }
+            Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+                Self::mark_async_shift(inner)
+            }
+            _ => false,
+        }
+    }
+
     fn parse_top_decl(&mut self) -> Option<Item> {
         match self.peek() {
             Token::Hash => {
@@ -538,11 +555,19 @@ impl<'a> Parser<'a> {
                 self.advance();
                 self.parse_top_decl()
             }
-            // Async function shorthand: `async fn` or `async name(...)`
+            // `async` is a modifier on an effectful `shift` declaration.
             Token::Async => {
-                // Skip `async` for now — treated as a modifier, parse what follows.
+                let span = self.current_span();
                 self.advance();
-                self.parse_top_decl()
+                let mut item = self.parse_top_decl()?;
+                if !Self::mark_async_shift(&mut item) {
+                    self.sink.emit(
+                        Diagnostic::error("`async` may only prefix a `shift` declaration")
+                            .with_span(span, "invalid async declaration")
+                            .with_code("E0100"),
+                    );
+                }
+                Some(item)
             }
             Token::Managed => {
                 // `managed` prefix for managed-mode declarations (UI-S0).
@@ -872,6 +897,7 @@ impl<'a> Parser<'a> {
         Some(FunctionDecl {
             name,
             effect,
+            is_async: false,
             generic_params,
             params,
             return_ty,
@@ -1200,6 +1226,7 @@ impl<'a> Parser<'a> {
         Some(Stmt::Function(FunctionDecl {
             name,
             effect: FunctionEffect::Effectful,
+            is_async: false,
             generic_params: Vec::new(),
             params,
             return_ty,
@@ -1242,6 +1269,7 @@ impl<'a> Parser<'a> {
         Some(FunctionDecl {
             name,
             effect: FunctionEffect::Unspecified,
+            is_async: false,
             generic_params,
             params,
             return_ty,
@@ -1333,6 +1361,7 @@ impl<'a> Parser<'a> {
         Some(FunctionDecl {
             name,
             effect: FunctionEffect::Effectful,
+            is_async: false,
             generic_params,
             params,
             return_ty,
@@ -2380,6 +2409,7 @@ impl<'a> Parser<'a> {
             let func = FunctionDecl {
                 name,
                 effect: FunctionEffect::Unspecified,
+                is_async: false,
                 generic_params,
                 params,
                 return_ty,
@@ -2526,6 +2556,7 @@ impl<'a> Parser<'a> {
         let func = FunctionDecl {
             name,
             effect: FunctionEffect::Unspecified,
+            is_async: false,
             generic_params,
             params,
             return_ty,

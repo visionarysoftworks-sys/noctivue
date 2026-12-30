@@ -124,6 +124,29 @@ bind CounterView(Counter):
 }
 
 #[test]
+fn async_shift_and_await_fail_closed_until_task_groups_are_lowered() {
+    let async_source = typecheck_source("async shift synchronize():\n    1\n");
+    assert!(
+        async_source
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0212")),
+        "async shifts must not silently compile synchronously: {:?}",
+        async_source.diagnostics()
+    );
+
+    let sync_await = typecheck_source("shift synchronize():\n    await 1\n");
+    assert!(
+        sync_await
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0213")),
+        "await outside async execution must be rejected: {:?}",
+        sync_await.diagnostics()
+    );
+}
+
+#[test]
 fn ui_declarations_require_an_explicit_provider_import() {
     let sink = typecheck_source(
         r#"model Counter:

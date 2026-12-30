@@ -161,6 +161,28 @@ fn redesign_shift_is_marked_effectful() {
 }
 
 #[test]
+fn async_modifier_is_preserved_only_for_shift_declarations() {
+    let program = parse_clean("async shift synchronize():\n    1\n");
+    assert!(matches!(
+        visibility_inner(&program.items[0]),
+        Item::Function(function) if function.effect == FunctionEffect::Effectful && function.is_async
+    ));
+
+    let (program, sink) = parse_with_errors("async derive calculate() -> Int: 1\n");
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0100")),
+        "async derive must be rejected: {:?}",
+        sink.diagnostics()
+    );
+    assert!(matches!(
+        visibility_inner(&program.items[0]),
+        Item::Function(function) if !function.is_async
+    ));
+}
+
+#[test]
 fn ui_provider_forms_parse_as_distinct_roles_and_nested_events() {
     let source = r#"import @ui
 model Counter:

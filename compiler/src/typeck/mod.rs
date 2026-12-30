@@ -20,6 +20,8 @@
 //! | E0205 | `break`/`continue` outside a loop              |
 //! | E0210 | UI surfaces/binds are not yet executable       |
 //! | E0211 | UI declarations require `import @ui`           |
+//! | E0212 | Async shifts are not yet executable             |
+//! | E0213 | `await` outside async execution                 |
 
 use std::collections::{HashMap, HashSet};
 
@@ -69,6 +71,7 @@ struct TypeChecker<'s> {
     /// Compile-time effect category for callable declarations.
     fn_effects: HashMap<String, ast::FunctionEffect>,
     current_effect: ast::FunctionEffect,
+    await_allowed: bool,
     /// Maps top-level constants to their resolved types.
     const_types: HashMap<String, Ty>,
     /// Maps top-level statics to their declared types and mutability.
@@ -1440,6 +1443,7 @@ impl<'s> TypeChecker<'s> {
             fn_sigs: HashMap::new(),
             fn_effects: HashMap::new(),
             current_effect: ast::FunctionEffect::Unspecified,
+            await_allowed: false,
             const_types: HashMap::new(),
             static_types: HashMap::new(),
             mutable_statics: HashSet::new(),
@@ -2510,6 +2514,7 @@ impl<'s> TypeChecker<'s> {
                 let f = FunctionDecl {
                     name: t.name.clone(),
                     effect: ast::FunctionEffect::Effectful,
+                    is_async: false,
                     generic_params: Vec::new(),
                     params: t.params.clone(),
                     return_ty: None,
@@ -2548,6 +2553,7 @@ impl<'s> TypeChecker<'s> {
                     let f = FunctionDecl {
                         name: decl.name.clone(),
                         effect: ast::FunctionEffect::Unspecified,
+                        is_async: false,
                         generic_params: Vec::new(),
                         params: decl.params.clone().unwrap_or_default(),
                         return_ty: decl.return_ty.clone(),
@@ -2942,7 +2948,18 @@ impl<'s> TypeChecker<'s> {
 
     fn check_function(&mut self, f: FunctionDecl, is_task: bool, mode: Mode) -> Option<Function> {
         let previous_effect = self.current_effect;
+        let previous_await_allowed = self.await_allowed;
         self.current_effect = f.effect;
+        self.await_allowed = f.is_async || f.effect == ast::FunctionEffect::Unspecified;
+        if f.is_async {
+            self.sink.emit(
+                Diagnostic::error(
+                    "async shifts require structured task-group lowering, which is not yet available",
+                )
+                .with_span(f.span.clone(), "async execution is unavailable")
+                .with_code("E0212"),
+            );
+        }
         // Validate: every parameter must have a type annotation (always true
         // for our AST since `Param.ty: TypeExpr` is not optional).
         // Validate: return type must be annotated (E0202 if missing and body
@@ -3061,6 +3078,7 @@ impl<'s> TypeChecker<'s> {
         };
 
         self.current_effect = previous_effect;
+        self.await_allowed = previous_await_allowed;
         Some(Function {
             name: f.name.clone(),
             params,
@@ -4446,6 +4464,7 @@ impl<'s> TypeChecker<'s> {
                 let f = FunctionDecl {
                     name: t.name.clone(),
                     effect: ast::FunctionEffect::Effectful,
+                    is_async: false,
                     generic_params: Vec::new(),
                     params: t.params.clone(),
                     return_ty: None,
@@ -5403,13 +5422,16 @@ impl<'s> TypeChecker<'s> {
                             }
                         }
                     }
-                    // Phase 5/M4: `await` unwraps ONLY opaque task handles.
-                    // The handle type is `Int`, but so are plain integers —
-                    // distinguishing them needs a marker the v1 `Ty` has no
-                    // room for. awaiting a non-handle degrades to `Unknown`
-                    // instead of inventing a type; misuse still fails loudly
-                    // at runtime ("await of non-task value").
-                    UnaryOp::Await => Ty::Unknown,
+                    UnaryOp::Await => {
+                        if !self.await_allowed {
+                            self.sink.emit(
+                                Diagnostic::error("`await` is only valid in async execution")
+                                    .with_span(uo.span.clone(), "not inside an async shift")
+                                    .with_code("E0213"),
+                            );
+                        }
+                        Ty::Unknown
+                    }
                 };
                 TypedExpr {
                     ty: result_ty,

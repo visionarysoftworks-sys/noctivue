@@ -233,6 +233,7 @@ fn bare_to_function(decl: &BareDecl) -> FunctionDecl {
     FunctionDecl {
         name: decl.name.clone(),
         effect: FunctionEffect::Unspecified,
+        is_async: false,
         generic_params: Vec::new(),
         params: decl.params.clone().unwrap_or_default(),
         return_ty: decl.return_ty.clone(),

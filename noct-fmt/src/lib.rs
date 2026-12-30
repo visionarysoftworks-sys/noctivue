@@ -950,6 +950,11 @@ fn print_redesign_function_decl(
     suffix: &str,
     role: &str,
 ) -> Vec<String> {
+    let role = if f.is_async {
+        format!("async {role}")
+    } else {
+        role.to_string()
+    };
     let mut head = format!(
         "{role} {}{}({})",
         f.name,
@@ -2105,6 +2110,7 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
 fn ast_eq_function(a: &FunctionDecl, b: &FunctionDecl) -> bool {
     a.name == b.name
         && a.effect == b.effect
+        && a.is_async == b.is_async
         && ast_eq_generics(&a.generic_params, &b.generic_params)
         && ast_eq_params(&a.params, &b.params)
         && ast_eq_type_opt(&a.return_ty, &b.return_ty)
@@ -2462,6 +2468,14 @@ mod tests {
         assert!(out.contains("archetype Point:"), "{out}");
         assert!(out.contains("derive twice(value: Int) -> Int:"), "{out}");
         assert!(out.contains("route value:"), "{out}");
+    }
+
+    #[test]
+    fn async_shift_modifier_round_trips() {
+        let source = "async shift synchronize():\n    1\n";
+        let output = format_v2(source).expect("format async shift");
+        assert!(output.contains("async shift synchronize():"), "{output}");
+        assert_eq!(format_v2(&output).expect("reformat async shift"), output);
     }
 
     #[test]

@@ -173,6 +173,8 @@ pub struct UiBindDecl {
 pub struct FunctionDecl {
     pub name: String,
     pub effect: FunctionEffect,
+    /// True for the structured-concurrency `async shift` form.
+    pub is_async: bool,
     pub generic_params: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub return_ty: Option<TypeExpr>,
