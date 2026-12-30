@@ -3078,6 +3078,16 @@ impl LoweringContext {
                 });
                 dst
             }
+            TypedExprKind::UiToken { name, .. } => {
+                let dst = ValueId(self.next_local_index);
+                self.next_local_index += 1;
+                nir_block.add_instr(Instr::Const {
+                    dst,
+                    value: ConstValue::String(name.clone()),
+                    ty: NirTy::new(expr.ty.clone(), self.mode),
+                });
+                dst
+            }
             TypedExprKind::EnumConstruct {
                 enum_name,
                 variant,

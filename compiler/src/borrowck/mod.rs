@@ -912,6 +912,7 @@ fn collect_last_uses_expr(
             | TypedExprKind::BoolLit(_)
             | TypedExprKind::CharLit(_)
             | TypedExprKind::StringLit(_)
+            | TypedExprKind::UiToken { .. }
             | TypedExprKind::None
             | TypedExprKind::Null
             | TypedExprKind::EnumVariant { .. }
@@ -1074,6 +1075,7 @@ fn check_expr(
         | TypedExprKind::BoolLit(_)
         | TypedExprKind::CharLit(_)
         | TypedExprKind::StringLit(_)
+        | TypedExprKind::UiToken { .. }
         | TypedExprKind::None
         | TypedExprKind::Null
         | TypedExprKind::EnumVariant { .. }

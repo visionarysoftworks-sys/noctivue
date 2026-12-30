@@ -85,6 +85,56 @@ bind CounterView(Counter):
 }
 
 #[test]
+fn ui_theme_tokens_are_typed_provider_references() {
+    let source = r#"import @ui
+fn spacing() -> Space:
+    Space.Large
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
+    let spacing = module
+        .functions
+        .iter()
+        .find(|function| function.name == "spacing")
+        .expect("spacing function");
+    assert_eq!(spacing.return_ty, Ty::Named("Space".into(), Vec::new()));
+    assert!(matches!(
+        &spacing.body[0].kind,
+        hir::items::TypedStmtKind::Expr(expression)
+            if matches!(
+                &expression.kind,
+                hir::items::TypedExprKind::UiToken { family, name }
+                    if family == "Space" && name == "Large"
+            )
+    ));
+}
+
+#[test]
+fn ui_theme_tokens_require_the_ui_provider_import() {
+    let sink = typecheck_source(
+        r#"fn spacing() -> Space:
+    Space.Large
+"#,
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("unknown identifier `Space`")),
+        "expected missing-provider diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn typeck_string_index_is_char() {
     let source = r#"
 fn first_char(value: String) -> Char:

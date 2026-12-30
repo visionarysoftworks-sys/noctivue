@@ -88,6 +88,7 @@ struct TypeChecker<'s> {
     /// every function entry (a `break` inside a nested `fn` does not see
     /// the outer loop); match arms do not touch it (transparent).
     loop_depth: usize,
+    ui_provider_enabled: bool,
 }
 
 /// A collected type definition used for field resolution.
@@ -931,6 +932,7 @@ impl<'s> TypeChecker<'s> {
             unsafe_depth: 0,
             lvalue_depth: 0,
             loop_depth: 0,
+            ui_provider_enabled: false,
         };
         // Register built-in functions so calls to them type-check.
         tc.fn_sigs
@@ -1356,6 +1358,9 @@ impl<'s> TypeChecker<'s> {
     // ── Program ───────────────────────────────────────────────────────────────
 
     fn check_program(&mut self, program: Program) -> Module {
+        self.ui_provider_enabled = program.imports.iter().any(|import| {
+            import.path.len() == 1 && import.path[0] == "@ui"
+        });
         let mut native_link_libraries = Vec::new();
         for item in &program.items {
             let (role, span) = match unwrap_export_ref(item) {
@@ -3625,6 +3630,16 @@ impl<'s> TypeChecker<'s> {
             // ── Member access ─────────────────────────────────────────────────
             Expr::Member(me) => {
                 if let Expr::Ident(owner, _) = me.object.as_ref() {
+                    if self.ui_provider_enabled && is_ui_token_family(owner) {
+                        return TypedExpr {
+                            ty: Ty::Named(owner.clone(), Vec::new()),
+                            kind: TypedExprKind::UiToken {
+                                family: owner.clone(),
+                                name: me.field.clone(),
+                            },
+                            span: me.span.clone(),
+                        };
+                    }
                     if owner == "Option" && me.field == "None" {
                         return TypedExpr {
                             ty: Ty::Option(Box::new(Ty::Unknown)),
@@ -5462,6 +5477,13 @@ fn is_one_edit_apart(left: &str, right: &str) -> bool {
         }
     }
     true
+}
+
+fn is_ui_token_family(name: &str) -> bool {
+    matches!(
+        name,
+        "Space" | "Color" | "Typography" | "Shape" | "Elevation" | "Tone"
+    )
 }
 
 // ── Local environment ─────────────────────────────────────────────────────────

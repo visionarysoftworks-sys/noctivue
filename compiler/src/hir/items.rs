@@ -322,6 +322,12 @@ pub enum TypedExprKind {
         enum_name: String,
         variant: String,
     },
+    /// Provider-owned token reference whose member is resolved by the active
+    /// UI theme at runtime.
+    UiToken {
+        family: String,
+        name: String,
+    },
     /// Payload-bearing enum constructor.
     EnumConstruct {
         enum_name: String,

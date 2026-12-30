@@ -4158,6 +4158,7 @@ impl Interpreter {
                 variant: variant.clone(),
                 fields: Vec::new(),
             }),
+            TypedExprKind::UiToken { name, .. } => Ok(Value::String(name.clone())),
             TypedExprKind::EnumConstruct {
                 variant, payloads, ..
             } => {
