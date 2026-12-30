@@ -964,6 +964,7 @@ fn collect_stmt_annotations(
         Stmt::While(decl) => collect_block_annotations(&decl.body, name, offset, best),
         Stmt::Loop(decl) => collect_block_annotations(&decl.body, name, offset, best),
         Stmt::For(decl) => collect_block_annotations(&decl.body, name, offset, best),
+        Stmt::UiFor(decl) => collect_block_annotations(&decl.body, name, offset, best),
         Stmt::Match(decl) => {
             for arm in &decl.arms {
                 match &arm.body {

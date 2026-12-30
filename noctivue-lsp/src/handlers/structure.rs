@@ -203,6 +203,8 @@ fn fold_stmt(text: &str, index: &LineIndex, stmt: &Stmt, out: &mut Vec<FoldingRa
         Stmt::While(decl) => fold_block(text, index, &decl.body, out),
         Stmt::Loop(decl) => fold_block(text, index, &decl.body, out),
         Stmt::For(decl) => fold_block(text, index, &decl.body, out),
+        Stmt::UiFor(decl) => fold_block(text, index, &decl.body, out),
+        Stmt::UiField(_) => {}
         Stmt::Match(decl) => {
             for arm in &decl.arms {
                 push_span_fold(out, text, index, &arm.span, FoldingRangeKind::Region);
@@ -576,6 +578,15 @@ fn collect_stmt_spans(stmt: &Stmt, out: &mut Vec<Span>) {
             collect_expr_spans(&decl.iterable, out);
             collect_block_spans(&decl.body, out);
         }
+        Stmt::UiFor(decl) => {
+            collect_expr_spans(&decl.iterable, out);
+            collect_expr_spans(&decl.key, out);
+            collect_block_spans(&decl.body, out);
+        }
+        Stmt::UiField(field) => {
+            collect_type_spans(&field.ty, out);
+            collect_expr_spans(&field.value, out);
+        }
         Stmt::Match(decl) => {
             collect_expr_spans(&decl.scrutinee, out);
             for arm in &decl.arms {
@@ -605,6 +616,10 @@ fn collect_stmt_spans(stmt: &Stmt, out: &mut Vec<Span>) {
         Stmt::UiEvent(handler) => {
             for capture in &handler.captures {
                 out.push(capture.span.clone());
+            }
+            for capture in &handler.copy_captures {
+                out.push(capture.span.clone());
+                collect_expr_spans(&capture.expression, out);
             }
             for param in &handler.params {
                 out.push(param.span.clone());
@@ -804,6 +819,8 @@ fn stmt_span(stmt: &Stmt) -> Span {
         Stmt::While(decl) => decl.span.clone(),
         Stmt::Loop(decl) => decl.span.clone(),
         Stmt::For(decl) => decl.span.clone(),
+        Stmt::UiFor(decl) => decl.span.clone(),
+        Stmt::UiField(field) => field.span.clone(),
         Stmt::Match(decl) => decl.span.clone(),
         Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(decl) => decl.span.clone(),

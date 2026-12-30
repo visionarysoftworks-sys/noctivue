@@ -1672,6 +1672,14 @@ fn collect_qualified_stmt(stmt: &Stmt, out: &mut Vec<(String, String, Span)>) {
             collect_qualified_expr(&x.iterable, out);
             collect_qualified_block(&x.body, out);
         }
+        Stmt::UiFor(x) => {
+            collect_qualified_expr(&x.iterable, out);
+            collect_qualified_expr(&x.key, out);
+            collect_qualified_block(&x.body, out);
+        }
+        Stmt::UiField(x) => {
+            collect_qualified_expr(&x.value, out);
+        }
         Stmt::Match(x) => {
             collect_qualified_expr(&x.scrutinee, out);
             for arm in &x.arms {
@@ -1937,6 +1945,15 @@ fn collect_used_stmt(stmt: &Stmt, used: &mut HashMap<String, Span>) {
             collect_used_expr(&x.iterable, used);
             collect_used_block(&x.body, used);
         }
+        Stmt::UiFor(x) => {
+            collect_used_expr(&x.iterable, used);
+            collect_used_expr(&x.key, used);
+            collect_used_block(&x.body, used);
+        }
+        Stmt::UiField(x) => {
+            collect_used_type(&x.ty, used);
+            collect_used_expr(&x.value, used);
+        }
         Stmt::Match(x) => {
             collect_used_expr(&x.scrutinee, used);
             for arm in &x.arms {
@@ -1954,6 +1971,9 @@ fn collect_used_stmt(stmt: &Stmt, used: &mut HashMap<String, Span>) {
         Stmt::Struct(s) => collect_used_item(&Item::Struct(s.clone()), used),
         Stmt::BareField(f) => collect_used_type(&f.ty, used),
         Stmt::UiEvent(handler) => {
+            for capture in &handler.copy_captures {
+                collect_used_expr(&capture.expression, used);
+            }
             for param in &handler.params {
                 if let Some(ty) = &param.ty {
                     collect_used_type(ty, used);
@@ -2154,6 +2174,10 @@ fn collect_bound_stmt(stmt: &Stmt, bound: &mut HashSet<String>) {
         Stmt::While(x) => collect_bound_block(&x.body, bound),
         Stmt::Loop(x) => collect_bound_block(&x.body, bound),
         Stmt::For(x) => {
+            bound.insert(x.binding.clone());
+            collect_bound_block(&x.body, bound);
+        }
+        Stmt::UiFor(x) => {
             bound.insert(x.binding.clone());
             collect_bound_block(&x.body, bound);
         }
@@ -2424,6 +2448,15 @@ fn rewrite_stmt(stmt: &mut Stmt, aliases: &ModuleAliases) {
             rewrite_expr(&mut x.iterable, aliases);
             rewrite_block(&mut x.body, aliases);
         }
+        Stmt::UiFor(x) => {
+            rewrite_expr(&mut x.iterable, aliases);
+            rewrite_expr(&mut x.key, aliases);
+            rewrite_block(&mut x.body, aliases);
+        }
+        Stmt::UiField(x) => {
+            rewrite_type(&mut x.ty, aliases);
+            rewrite_expr(&mut x.value, aliases);
+        }
         Stmt::Match(x) => {
             rewrite_expr(&mut x.scrutinee, aliases);
             for arm in &mut x.arms {
@@ -2451,6 +2484,9 @@ fn rewrite_stmt(stmt: &mut Stmt, aliases: &ModuleAliases) {
         }
         Stmt::BareField(f) => rewrite_type(&mut f.ty, aliases),
         Stmt::UiEvent(handler) => {
+            for capture in &mut handler.copy_captures {
+                rewrite_expr(&mut capture.expression, aliases);
+            }
             for param in &mut handler.params {
                 if let Some(ty) = &mut param.ty {
                     rewrite_type(ty, aliases);

@@ -575,6 +575,8 @@ fn stmt_may_effect(
         ast::Stmt::While(value) => expr(&value.condition) || block(&value.body),
         ast::Stmt::Loop(value) => block(&value.body),
         ast::Stmt::For(value) => expr(&value.iterable) || block(&value.body),
+        ast::Stmt::UiFor(value) => expr(&value.iterable) || expr(&value.key) || block(&value.body),
+        ast::Stmt::UiField(value) => expr(&value.value),
         ast::Stmt::Match(value) => {
             expr(&value.scrutinee)
                 || value.arms.iter().any(|arm| {
@@ -2951,6 +2953,22 @@ impl<'s> TypeChecker<'s> {
                 self.sink.emit(
                     Diagnostic::error("UI event blocks are parsed but not yet lowered")
                         .with_span(handler.span.clone(), "here")
+                        .with_code("E0210"),
+                );
+                None
+            }
+            Stmt::UiFor(builder) => {
+                self.sink.emit(
+                    Diagnostic::error("keyed UI row builders are parsed but not yet lowered")
+                        .with_span(builder.span.clone(), "here")
+                        .with_code("E0210"),
+                );
+                None
+            }
+            Stmt::UiField(field) => {
+                self.sink.emit(
+                    Diagnostic::error("UI model fields are only valid inside a `model` declaration")
+                        .with_span(field.span.clone(), "here")
                         .with_code("E0210"),
                 );
                 None

@@ -209,7 +209,8 @@ Capture lists accept `&mut model` and copied expressions written
 `copy expression as local`; the expression must have a `Copy` type. The local
 name is available only in the handler. A copied value is captured when the
 handler is constructed, and a rebuilt keyed row replaces its handler capture
-with the current row value.
+with the current row value. If the copied expression itself uses `as` for a
+cast, parenthesize that expression so it is distinct from the capture alias.
 The supported common event names are `tap`, `change`, `submit`,
 `focus_change`, and `pointer_move`; each component exposes only the events
 that make sense for its role. A component may have at most one handler per
@@ -348,7 +349,7 @@ surface MetricCard(metric: Metric):
         text(value: metric.title)
         text(value: metric.value)
 
-surface ReferenceTestbench(state: Testbench):
+surface ReferenceTestbench(tb: Testbench):
     column(gap: Space.Large, padding: Space.Page):
         row(gap: Space.Medium):
             column():
@@ -371,26 +372,26 @@ surface ReferenceTestbench(state: Testbench):
                 button(label: "Tonal")
                 button(label: "Outlined")
             check_box(label: "Two-state checkbox", checked: false)
-            switch(label: "Motion enabled", checked: state.motion_enabled):
-                on change [&mut state](change):
-                    state.motion_enabled: change.value
+            switch(label: "Motion enabled", checked: tb.motion_enabled):
+                on change [&mut tb](change):
+                    tb.motion_enabled: change.value
             text_field(
                 label: "Validated input",
                 placeholder: "name@example.com",
-                value: state.query
+                value: tb.query
             ):
-                on change [&mut state](change):
-                    state.query: change.value
+                on change [&mut tb](change):
+                    tb.query: change.value
 
         card(padding: Space.Medium):
             lazy_column(gap: Space.Small):
-                for demo_row in state.rows key demo_row.id:
+                for demo_row in tb.rows key demo_row.id:
                     row(gap: Space.Small):
                         text(value: demo_row.label)
                         button(label: "Select"):
-                            on tap [&mut state, copy demo_row.id as row_id](_event):
-                                state.selected_row: row_id
-            text(value: "Selected: {state.selected_row}")
+                            on tap [&mut tb, copy demo_row.id as row_id](_event):
+                                tb.selected_row: row_id
+            text(value: "Selected: {tb.selected_row}")
 
         card(padding: Space.Medium):
             canvas(
@@ -398,10 +399,10 @@ surface ReferenceTestbench(state: Testbench):
                 height: 72.0,
                 label: "Pointer coordinate pad"
             ):
-                on pointer_move [&mut state](point):
-                    state.pointer_x: point.x
-                    state.pointer_y: point.y
-            text(value: "Pointer: {state.pointer_x}, {state.pointer_y} dp")
+                on pointer_move [&mut tb](point):
+                    tb.pointer_x: point.x
+                    tb.pointer_y: point.y
+            text(value: "Pointer: {tb.pointer_x}, {tb.pointer_y} dp")
 
 bind ReferenceTestbench(Testbench):
     window(title: "Android UI Engine Visual Reference Testbench")

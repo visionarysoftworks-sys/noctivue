@@ -213,6 +213,7 @@ fn is_function_statement(stmt: &Stmt) -> bool {
             | Stmt::While(_)
             | Stmt::Loop(_)
             | Stmt::For(_)
+            | Stmt::UiFor(_)
             | Stmt::Match(_)
             | Stmt::Function(_)
             | Stmt::Struct(_)

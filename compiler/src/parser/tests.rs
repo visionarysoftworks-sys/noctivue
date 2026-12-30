@@ -124,9 +124,9 @@ pulse doubled(counter: Counter) -> Int:
 surface CounterView(counter: Counter):
     button(label: "Add"):
         on tap [&mut counter](_event):
-            counter.value += 1
+            counter.value: counter.value + 1
 bind CounterView(Counter):
-    window("Counter")
+    window(title: "Counter")
 "#;
     let (program, sink) = parse_with_errors(source);
     assert!(
@@ -176,6 +176,90 @@ fn ui_provider_event_names_are_checked() {
             .iter()
             .any(|diagnostic| diagnostic.message.contains("unsupported UI event `hover`")),
         "expected unsupported event diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn ui_provider_parses_keyed_rows_and_copy_captures() {
+    let source = r#"import @ui
+archetype Task:
+    id: Int
+model Tasks:
+    selected_id: Int <- 0
+    items: List[Task] <- []
+surface TaskView(tasks: Tasks):
+    lazy_column():
+        for item in tasks.items key item.id:
+            row():
+                button(label: "Select"):
+                    on tap [&mut tasks, copy item.id as id](_event):
+                        tasks.selected_id: id
+bind TaskView(Tasks):
+    window(title: "Tasks")
+"#;
+    let (program, sink) = parse_with_errors(source);
+    assert!(
+        !sink.has_errors(),
+        "parse errors: {:?}\npartial AST: {:#?}",
+        sink.diagnostics(),
+        program
+    );
+    let surface = match visibility_inner(&program.items[2]) {
+        Item::UiSurface(surface) => surface,
+        other => panic!("expected UI surface, got {other:?}"),
+    };
+    let Stmt::Expr(Expr::Call(lazy_column)) = &surface.body.stmts[0] else {
+        panic!("expected lazy_column call");
+    };
+    let builder = match &lazy_column
+        .trailing_block
+        .as_ref()
+        .expect("lazy_column row block")
+        .stmts[0]
+    {
+        Stmt::UiFor(builder) => builder,
+        other => panic!("expected keyed UI row builder, got {other:?}"),
+    };
+    assert_eq!(builder.binding, "item");
+    assert!(matches!(
+        &builder.key,
+        Expr::Member(member) if member.field == "id"
+    ));
+    let Stmt::Expr(Expr::Call(row)) = &builder.body.stmts[0] else {
+        panic!("expected row component");
+    };
+    let Stmt::Expr(Expr::Call(button)) =
+        &row.trailing_block.as_ref().expect("row children").stmts[0]
+    else {
+        panic!("expected button component");
+    };
+    let Some(Stmt::UiEvent(handler)) = button
+        .trailing_block
+        .as_ref()
+        .expect("button event block")
+        .stmts
+        .first()
+    else {
+        panic!("expected UI event handler");
+    };
+    assert_eq!(handler.captures.len(), 1);
+    assert_eq!(handler.copy_captures.len(), 1);
+    assert_eq!(handler.copy_captures[0].name, "id");
+    assert!(matches!(
+        &handler.copy_captures[0].expression,
+        Expr::Member(member) if member.field == "id"
+    ));
+}
+
+#[test]
+fn ui_copy_identifier_remains_captureable_by_name() {
+    let (_, sink) = parse_with_errors(
+        "import @ui\nsurface View(copy: Int):\n    button():\n        on tap [copy]():\n            copy\n",
+    );
+    assert!(
+        !sink.has_errors(),
+        "parse errors: {:?}",
         sink.diagnostics()
     );
 }

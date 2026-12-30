@@ -578,6 +578,11 @@ fn collect_stmt_refs(stmt: &Stmt, refs: &mut HashSet<String>) {
             collect_expr_refs(&f.iterable, refs);
             collect_block_refs(&f.body, refs);
         }
+        Stmt::UiFor(f) => {
+            collect_expr_refs(&f.iterable, refs);
+            collect_expr_refs(&f.key, refs);
+            collect_block_refs(&f.body, refs);
+        }
         Stmt::Match(m) => {
             collect_expr_refs(&m.scrutinee, refs);
             for arm in &m.arms {
@@ -596,7 +601,14 @@ fn collect_stmt_refs(stmt: &Stmt, refs: &mut HashSet<String>) {
         Stmt::Struct(s) => collect_item_refs(&Item::Struct(s.clone()), refs),
         Stmt::BareField(f) => collect_type_refs(&f.ty, refs),
         Stmt::Decl(d) => collect_expr_refs(&d.value, refs),
+        Stmt::UiField(field) => {
+            collect_type_refs(&field.ty, refs);
+            collect_expr_refs(&field.value, refs);
+        }
         Stmt::UiEvent(handler) => {
+            for capture in &handler.copy_captures {
+                collect_expr_refs(&capture.expression, refs);
+            }
             for param in &handler.params {
                 if let Some(ty) = &param.ty {
                     collect_type_refs(ty, refs);

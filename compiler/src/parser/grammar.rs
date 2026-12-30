@@ -25,6 +25,7 @@ pub struct Parser<'a> {
     pub sink: &'a mut DiagnosticSink,
     known_types: HashSet<String>,
     pending_gt_count: usize,
+    ui_capture_expr_end: Option<usize>,
     /// Depth at which `ident: expr` single-argument call sugar is
     /// suspended because the enclosing expression is a control-flow header
     /// whose terminating `:` belongs to the statement/expression body.
@@ -45,6 +46,7 @@ impl<'a> Parser<'a> {
             sink,
             known_types,
             pending_gt_count: 0,
+            ui_capture_expr_end: None,
             suppress_colon_call: 0,
             private_decl: false,
             ui_provider_enabled: false,
@@ -65,6 +67,9 @@ impl<'a> Parser<'a> {
     fn peek(&self) -> &Token {
         if self.pending_gt_count > 0 {
             return &Token::Gt;
+        }
+        if self.ui_capture_expr_end == Some(self.pos) {
+            return &Token::Eof;
         }
         self.tokens
             .get(self.pos)
@@ -88,6 +93,12 @@ impl<'a> Parser<'a> {
     }
 
     fn peek2(&self) -> &Token {
+        if self
+            .ui_capture_expr_end
+            .is_some_and(|end| self.pos + 1 >= end)
+        {
+            return &Token::Eof;
+        }
         self.tokens
             .get(self.pos + 1)
             .map(|s| &s.node)
@@ -95,6 +106,12 @@ impl<'a> Parser<'a> {
     }
 
     fn peek3(&self) -> &Token {
+        if self
+            .ui_capture_expr_end
+            .is_some_and(|end| self.pos + 2 >= end)
+        {
+            return &Token::Eof;
+        }
         self.tokens
             .get(self.pos + 2)
             .map(|s| &s.node)
@@ -102,6 +119,12 @@ impl<'a> Parser<'a> {
     }
 
     fn peek4(&self) -> &Token {
+        if self
+            .ui_capture_expr_end
+            .is_some_and(|end| self.pos + 3 >= end)
+        {
+            return &Token::Eof;
+        }
         self.tokens
             .get(self.pos + 3)
             .map(|s| &s.node)
@@ -109,6 +132,12 @@ impl<'a> Parser<'a> {
     }
 
     fn peek5(&self) -> &Token {
+        if self
+            .ui_capture_expr_end
+            .is_some_and(|end| self.pos + 4 >= end)
+        {
+            return &Token::Eof;
+        }
         self.tokens
             .get(self.pos + 4)
             .map(|s| &s.node)
@@ -816,7 +845,7 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.advance();
         let name = self.parse_ident()?;
-        let body = self.parse_colon_block()?;
+        let body = self.parse_ui_model_body()?;
         Some(UiModelDecl {
             name,
             span: Span {
@@ -825,6 +854,105 @@ impl<'a> Parser<'a> {
             },
             body,
         })
+    }
+
+    fn parse_ui_model_body(&mut self) -> Option<Block> {
+        let colon = self.current_span();
+        self.expect(&Token::Colon)?;
+        match self.peek() {
+            Token::Newline => {
+                self.advance();
+                let start = self.current_span().start;
+                if !self.eat(&Token::Indent) {
+                    return Some(Block {
+                        stmts: Vec::new(),
+                        span: Span { start, end: start },
+                    });
+                }
+                let mut stmts = Vec::new();
+                loop {
+                    self.skip_newlines_and_semis();
+                    if matches!(self.peek(), Token::Dedent | Token::Eof) {
+                        break;
+                    }
+                    if let Some(field) = self.parse_ui_model_field() {
+                        stmts.push(field);
+                    } else {
+                        while !matches!(self.peek(), Token::Newline | Token::Dedent | Token::Eof) {
+                            self.advance();
+                        }
+                    }
+                }
+                let end = self.current_span().start;
+                self.eat(&Token::Dedent);
+                Some(Block {
+                    stmts,
+                    span: Span { start, end },
+                })
+            }
+            Token::LBrace => {
+                let start = self.current_span().start;
+                self.advance();
+                let mut stmts = Vec::new();
+                loop {
+                    self.skip_newlines_and_semis();
+                    if matches!(self.peek(), Token::RBrace | Token::Eof) {
+                        break;
+                    }
+                    if let Some(field) = self.parse_ui_model_field() {
+                        stmts.push(field);
+                    } else {
+                        while !matches!(
+                            self.peek(),
+                            Token::Semi | Token::Newline | Token::RBrace | Token::Eof
+                        ) {
+                            self.advance();
+                        }
+                    }
+                }
+                let end = self.current_span().end;
+                self.expect(&Token::RBrace);
+                Some(Block {
+                    stmts,
+                    span: Span { start, end },
+                })
+            }
+            _ => self.parse_ui_model_field().map(|field| Block {
+                stmts: vec![field],
+                span: Span {
+                    start: colon.start,
+                    end: self.current_span().start,
+                },
+            }),
+        }
+    }
+
+    fn parse_ui_model_field(&mut self) -> Option<Stmt> {
+        let start = self.current_span().start;
+        let name = self.parse_ident()?;
+        self.expect(&Token::Colon)?;
+        if self.has_left_arrow_before_line_end() {
+            let ty = self.parse_type_expr()?;
+            self.expect(&Token::LeftArrow)?;
+            let value = self.parse_expr()?;
+            Some(Stmt::UiField(UiModelField {
+                name,
+                ty,
+                span: Span {
+                    start,
+                    end: self.current_span().start,
+                },
+                value,
+            }))
+        } else {
+            let value = self.parse_expr()?;
+            let end = value.span().end;
+            Some(Stmt::Decl(DeclStmt {
+                name,
+                value,
+                span: Span { start, end },
+            }))
+        }
     }
 
     fn parse_ui_pulse_decl(&mut self) -> Option<FunctionDecl> {
@@ -1940,7 +2068,7 @@ impl<'a> Parser<'a> {
             Token::If => self.parse_if_stmt().map(Stmt::If),
             Token::While => self.parse_while_stmt().map(Stmt::While),
             Token::Loop => self.parse_loop_stmt().map(Stmt::Loop),
-            Token::For => self.parse_for_stmt().map(Stmt::For),
+            Token::For => self.parse_for_stmt(),
             Token::Match => self.parse_match_stmt().map(Stmt::Match),
             Token::Unsafe => {
                 self.advance();
@@ -2012,8 +2140,22 @@ impl<'a> Parser<'a> {
         }
         self.expect(&Token::LBracket)?;
         let mut captures = Vec::new();
+        let mut copy_captures = Vec::new();
         while *self.peek() != Token::RBracket && *self.peek() != Token::Eof {
             if self.eat(&Token::Comma) {
+                continue;
+            }
+            if matches!(self.peek(), Token::Ident(word) if word == "copy")
+                && !matches!(self.peek2(), Token::Comma | Token::RBracket)
+            {
+                if let Some(capture) = self.parse_ui_copy_capture() {
+                    copy_captures.push(capture);
+                } else {
+                    return None;
+                }
+                if !self.eat(&Token::Comma) {
+                    break;
+                }
                 continue;
             }
             let capture_start = self.current_span().start;
@@ -2068,12 +2210,75 @@ impl<'a> Parser<'a> {
         Some(UiEventHandler {
             event,
             captures,
+            copy_captures,
             params,
             span: Span {
                 start,
                 end: body.span.end,
             },
             body,
+        })
+    }
+
+    fn parse_ui_copy_capture(&mut self) -> Option<UiCopyCapture> {
+        let start = self.current_span().start;
+        self.advance();
+
+        let token_slice = self.tokens;
+        let expression_start = self.pos;
+        let mut depth = 0usize;
+        let delimiter = (expression_start..token_slice.len()).find(|&index| {
+            match &token_slice[index].node {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBrace => depth = depth.saturating_sub(1),
+                Token::RBracket if depth == 0 => return true,
+                Token::RBracket => depth = depth.saturating_sub(1),
+                Token::As if depth == 0 => return true,
+                _ => {}
+            }
+            false
+        });
+        let Some(delimiter) = delimiter else {
+            self.sink.emit(
+                Diagnostic::error("expected `as name` after UI copy capture")
+                    .with_span(self.current_span(), "copy capture needs a local name")
+                    .with_code("E0102"),
+            );
+            return None;
+        };
+        if !matches!(&token_slice[delimiter].node, Token::As) {
+            self.sink.emit(
+                Diagnostic::error("expected `as name` after UI copy capture")
+                    .with_span(token_slice[delimiter].span.clone(), "expected `as`")
+                    .with_code("E0102"),
+            );
+            return None;
+        }
+
+        self.ui_capture_expr_end = Some(delimiter);
+        let expression = self.parse_expr();
+        let consumed = self.pos;
+        self.ui_capture_expr_end = None;
+        self.pos = delimiter;
+        let expression = expression?;
+        if consumed != delimiter {
+            self.sink.emit(
+                Diagnostic::error("unexpected token in UI copy capture expression")
+                    .with_span(self.current_span(), "expected `as name`")
+                    .with_code("E0102"),
+            );
+            return None;
+        }
+
+        self.expect(&Token::As)?;
+        let name = self.parse_ident()?;
+        Some(UiCopyCapture {
+            expression,
+            name,
+            span: Span {
+                start,
+                end: self.current_span().start,
+            },
         })
     }
 
@@ -2548,20 +2753,39 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_for_stmt(&mut self) -> Option<ForStmt> {
+    fn parse_for_stmt(&mut self) -> Option<Stmt> {
         let start = self.current_span().start;
         self.expect(&Token::For)?;
         let binding = self.parse_ident()?;
         self.expect(&Token::In)?;
         let iterable = self.parse_header_expr()?;
+        let key = if self.ui_provider_enabled
+            && matches!(self.peek(), Token::Ident(word) if word == "key")
+        {
+            self.advance();
+            Some(self.parse_header_expr()?)
+        } else {
+            None
+        };
         let body = self.parse_colon_block()?;
         let end = self.current_span().start;
-        Some(ForStmt {
-            binding,
-            iterable,
-            body,
-            span: Span { start, end },
-        })
+        let span = Span { start, end };
+        if let Some(key) = key {
+            Some(Stmt::UiFor(UiForStmt {
+                binding,
+                iterable,
+                key,
+                body,
+                span,
+            }))
+        } else {
+            Some(Stmt::For(ForStmt {
+                binding,
+                iterable,
+                body,
+                span,
+            }))
+        }
     }
 
     fn parse_route_expr(&mut self) -> Option<RouteExpr> {

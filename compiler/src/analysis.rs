@@ -1855,6 +1855,7 @@ fn stmt_span_of(stmt: &crate::ast::Stmt) -> Span {
         Stmt::While(s) => s.span.clone(),
         Stmt::Loop(s) => s.span.clone(),
         Stmt::For(s) => s.span.clone(),
+        Stmt::UiFor(s) => s.span.clone(),
         Stmt::Match(s) => s.span.clone(),
         Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(f) => f.span.clone(),
@@ -1864,6 +1865,7 @@ fn stmt_span_of(stmt: &crate::ast::Stmt) -> Span {
         Stmt::Decl(s) => s.span.clone(),
         Stmt::Defer(s) => s.span.clone(),
         Stmt::UiEvent(s) => s.span.clone(),
+        Stmt::UiField(s) => s.span.clone(),
     }
 }
 
@@ -1969,6 +1971,17 @@ fn find_in_block(
             Stmt::Loop(s) => vec![&s.body],
             Stmt::For(s) => {
                 // `for binding in ...:` defines the binding for the body.
+                if s.binding == ident && span.start <= offset {
+                    candidate = Some(Definition {
+                        name: s.binding.clone(),
+                        kind: DefinitionKind::ForBinding,
+                        span: name_span_in(source, &span, &s.binding),
+                        detail: format!("for {}", s.binding),
+                    });
+                }
+                vec![&s.body]
+            }
+            Stmt::UiFor(s) => {
                 if s.binding == ident && span.start <= offset {
                     candidate = Some(Definition {
                         name: s.binding.clone(),

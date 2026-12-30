@@ -1230,6 +1230,24 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             ));
             lines.extend(print_block(&f.body, level + 1, cx));
         }
+        Stmt::UiFor(f) => {
+            joinable = false;
+            lines.push(format!(
+                "{pad}for {} in {} key {}:",
+                f.binding,
+                print_expr(&f.iterable, cx),
+                print_expr(&f.key, cx)
+            ));
+            lines.extend(print_block(&f.body, level + 1, cx));
+        }
+        Stmt::UiField(field) => {
+            lines.push(format!(
+                "{pad}{}: {} <- {}",
+                field.name,
+                print_type(&field.ty),
+                print_expr(&field.value, cx)
+            ));
+        }
         Stmt::Match(m) => {
             joinable = false;
             let text = cx.source.get(m.span.start..).unwrap_or("");
@@ -1290,8 +1308,16 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
                     };
                     format!("{prefix}{}", capture.name)
                 })
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<Vec<_>>();
+            let mut captures = captures;
+            captures.extend(handler.copy_captures.iter().map(|capture| {
+                format!(
+                    "copy {} as {}",
+                    print_expr(&capture.expression, cx),
+                    capture.name
+                )
+            }));
+            let captures = captures.join(", ");
             let params = handler
                 .params
                 .iter()
@@ -1338,6 +1364,8 @@ fn stmt_span(stmt: &Stmt) -> compiler::diagnostics::Span {
         Stmt::While(w) => w.span.clone(),
         Stmt::Loop(l) => l.span.clone(),
         Stmt::For(f) => f.span.clone(),
+        Stmt::UiFor(f) => f.span.clone(),
+        Stmt::UiField(field) => field.span.clone(),
         Stmt::Match(m) => m.span.clone(),
         Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(f) => f.span.clone(),
@@ -2151,6 +2179,15 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
                 && ast_eq_expr(&x.iterable, &y.iterable)
                 && ast_eq_block(&x.body, &y.body)
         }
+        (Stmt::UiFor(x), Stmt::UiFor(y)) => {
+            x.binding == y.binding
+                && ast_eq_expr(&x.iterable, &y.iterable)
+                && ast_eq_expr(&x.key, &y.key)
+                && ast_eq_block(&x.body, &y.body)
+        }
+        (Stmt::UiField(x), Stmt::UiField(y)) => {
+            x.name == y.name && ast_eq_type(&x.ty, &y.ty) && ast_eq_expr(&x.value, &y.value)
+        }
         (Stmt::Match(x), Stmt::Match(y)) => {
             ast_eq_expr(&x.scrutinee, &y.scrutinee)
                 && x.arms.len() == y.arms.len()
@@ -2178,6 +2215,10 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
                     .iter()
                     .zip(&y.captures)
                     .all(|(a, b)| a.name == b.name && a.mode == b.mode)
+                && x.copy_captures.len() == y.copy_captures.len()
+                && x.copy_captures.iter().zip(&y.copy_captures).all(|(a, b)| {
+                    a.name == b.name && ast_eq_expr(&a.expression, &b.expression)
+                })
                 && x.params.len() == y.params.len()
                 && x.params
                     .iter()
@@ -2414,15 +2455,40 @@ surface CounterView(counter: Counter):
         text(value: "Value: {counter.value}")
         button(label: "Add"):
             on tap [&mut counter](_event):
-                counter.value += 1
+                counter.value: counter.value + 1
 
 bind CounterView(Counter):
-    window("Counter")
+    window(title: "Counter")
 "#;
         let output = format_v2(source).expect("format UI provider forms");
         let output_again = format_v2(&output).expect("reformat UI provider forms");
         assert_eq!(output, output_again);
         assert!(output.contains("on tap [&mut counter](_event):"));
+    }
+
+    #[test]
+    fn ui_keyed_rows_and_copy_captures_round_trip() {
+        let source = r#"import @ui
+archetype RowItem:
+    id: String
+model Tasks:
+    selected_id: String <- ""
+    items: List[RowItem] <- []
+surface TaskView(tasks: Tasks):
+    lazy_column():
+        for item in tasks.items key item.id:
+            row():
+                button(label: "Select"):
+                    on tap [&mut tasks, copy item.id as id](_event):
+                        tasks.selected_id: id
+bind TaskView(Tasks):
+    window(title: "Tasks")
+"#;
+        let output = format_v2(source).expect("format keyed UI row");
+        let output_again = format_v2(&output).expect("reformat keyed UI row");
+        assert_eq!(output, output_again);
+        assert!(output.contains("for item in tasks.items key item.id:"));
+        assert!(output.contains("copy item.id as id"));
     }
 
     #[test]

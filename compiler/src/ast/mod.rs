@@ -379,6 +379,10 @@ pub enum Stmt {
     Decl(DeclStmt),
     /// A typed UI-provider event block nested under a component call.
     UiEvent(UiEventHandler),
+    /// A keyed UI-provider row builder nested under `lazy_column`.
+    UiFor(UiForStmt),
+    /// An explicitly typed, initialized field in a UI model.
+    UiField(UiModelField),
 }
 
 #[derive(Debug, Clone)]
@@ -408,8 +412,33 @@ pub struct StateStmt {
 pub struct UiEventHandler {
     pub event: String,
     pub captures: Vec<Capture>,
+    pub copy_captures: Vec<UiCopyCapture>,
     pub params: Vec<UiEventParam>,
     pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiCopyCapture {
+    pub expression: Expr,
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiForStmt {
+    pub binding: String,
+    pub iterable: Expr,
+    pub key: Expr,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiModelField {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub value: Expr,
     pub span: Span,
 }
 

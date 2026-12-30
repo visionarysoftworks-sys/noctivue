@@ -128,6 +128,12 @@ fn visit_stmt(stmt: &Stmt, visitor: &mut impl AstVisitor) {
             visit_expr(&decl.iterable, visitor);
             visit_block(&decl.body, visitor);
         }
+        Stmt::UiFor(decl) => {
+            visit_expr(&decl.iterable, visitor);
+            visit_expr(&decl.key, visitor);
+            visit_block(&decl.body, visitor);
+        }
+        Stmt::UiField(field) => visit_expr(&field.value, visitor),
         Stmt::Match(decl) => {
             visit_expr(&decl.scrutinee, visitor);
             for arm in &decl.arms {
@@ -143,7 +149,12 @@ fn visit_stmt(stmt: &Stmt, visitor: &mut impl AstVisitor) {
         Stmt::Unsafe(block) => visit_block(block, visitor),
         Stmt::Function(function) => visit_function(function, visitor),
         Stmt::Task(task) => visit_block(&task.body, visitor),
-        Stmt::UiEvent(handler) => visit_block(&handler.body, visitor),
+        Stmt::UiEvent(handler) => {
+            for capture in &handler.copy_captures {
+                visit_expr(&capture.expression, visitor);
+            }
+            visit_block(&handler.body, visitor);
+        }
         Stmt::Struct(_) | Stmt::BareField(_) => {}
         Stmt::Decl(decl) => visit_expr(&decl.value, visitor),
     }
