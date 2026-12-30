@@ -38,10 +38,11 @@ their respective phase gates. Legacy `fn`, `struct`, `enum`, `match`, `trait`,
 compatibility parser still accepts some legacy forms; removing them is gated
 on the completed converter and repository-wide migration.
 The approved UI DSL has parser/type-checker validation and formatter, language
-server, and editor support. Runtime lowering for `surface` and `bind` is not
-implemented; these declarations fail closed with E0210 rather than running as
-no-ops. See [UI DSL](/docs/language/ui-dsl) for the approved contract and its
-current runtime gate.
+server, and editor support. Unbound `surface` declarations can be type-checked
+as library content but have no runtime representation. Runtime lowering for
+`bind` is not implemented; bound applications fail closed with E0210 rather
+than running as no-ops. See [UI DSL](/docs/language/ui-dsl) for the approved
+contract and its current runtime gate.
 
 ## Current implementation caveats
 

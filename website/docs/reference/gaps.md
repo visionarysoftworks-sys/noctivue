@@ -37,7 +37,7 @@ validation for:
 - ownership moves and borrow lifetime enforcement;
 - explicit async/concurrency scopes;
 - first-class C ABI declarations and safe wrappers;
-- runtime lowering and rendering for the typed UI `surface`/`bind` DSL (E0210);
+- runtime lowering and rendering for the typed UI `bind` DSL (E0210);
 - converter coverage for the full `.nv` inventory;
 - repository-wide migration of existing sources.
 

@@ -18,7 +18,7 @@
 //! | E0203 | `?` applied to non-`Result`/`Option` type    |
 //! | E0204 | Unknown struct field                         |
 //! | E0205 | `break`/`continue` outside a loop              |
-//! | E0210 | UI surfaces/binds are not yet executable       |
+//! | E0210 | Bound UI surfaces are not yet executable       |
 //! | E0211 | UI declarations require `import @ui`           |
 //! | E0212 | Async shifts are not yet executable             |
 //! | E0213 | `await` outside async execution                 |

@@ -33,10 +33,12 @@ bind CounterView(Counter):
 
 The compiler parses and type-checks provider declarations, including
 component properties, children, event payloads, and captures. The formatter,
-language server, and editor understand these forms. **UI values are not yet
-lowered to executable runtime nodes:** running or building a file containing
-`surface` or `bind` currently fails with E0210. Examples on this page document
-the approved API contract; they are not executable evidence.
+language server, and editor understand these forms. Unbound `surface`
+definitions can be checked as declarative library content, but are not emitted
+as runtime values. **A `bind` is not yet lowered to executable UI nodes:** a
+file with a `bind` fails closed with E0210 rather than building or running a
+no-op UI. Examples on this page document the approved API contract; they are
+not executable evidence.
 
 ## Declaration roles
 
