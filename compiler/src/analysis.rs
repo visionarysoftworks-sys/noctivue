@@ -1857,6 +1857,7 @@ fn stmt_span_of(stmt: &crate::ast::Stmt) -> Span {
         Stmt::For(s) => s.span.clone(),
         Stmt::UiFor(s) => s.span.clone(),
         Stmt::Match(s) => s.span.clone(),
+        Stmt::TaskGroup(block) => block.span.clone(),
         Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(f) => f.span.clone(),
         Stmt::Task(t) => t.span.clone(),

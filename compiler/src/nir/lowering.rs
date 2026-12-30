@@ -2671,6 +2671,11 @@ impl LoweringContext {
                     nir_block.add_instr(Instr::Move { dst, src });
                     dst
                 }
+                crate::ast::UnaryOp::Spawn => {
+                    unreachable!(
+                        "`spawn` reached NIR lowering before structured task-group support"
+                    )
+                }
             },
             TypedExprKind::Cast(operand) => {
                 let src = self.lower_expr(operand, nir_block);

@@ -183,6 +183,39 @@ fn async_modifier_is_preserved_only_for_shift_declarations() {
 }
 
 #[test]
+fn async_task_group_and_spawn_parse_as_structured_concurrency_syntax() {
+    let program = parse_clean(
+        "async shift synchronize():\n    task_group:\n        let upload: spawn upload_batch()\n        await upload?\n",
+    );
+    let Item::Function(function) = visibility_inner(&program.items[0]) else {
+        panic!("expected async function declaration");
+    };
+    let FunctionBody::Block(body) = &function.body else {
+        panic!("expected block body");
+    };
+    let [Stmt::TaskGroup(group)] = body.stmts.as_slice() else {
+        panic!("expected one task_group statement");
+    };
+    let [Stmt::Let(binding), Stmt::Expr(Expr::Try(awaited))] = group.stmts.as_slice() else {
+        panic!("expected spawn binding and propagated awaited task");
+    };
+    assert!(matches!(
+        &binding.value,
+        Expr::UnaryOp(UnaryOpExpr {
+            op: UnaryOp::Spawn,
+            ..
+        })
+    ));
+    assert!(matches!(
+        &*awaited.expr,
+        Expr::UnaryOp(UnaryOpExpr {
+            op: UnaryOp::Await,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn ui_provider_forms_parse_as_distinct_roles_and_nested_events() {
     let source = r#"import @ui
 model Counter:

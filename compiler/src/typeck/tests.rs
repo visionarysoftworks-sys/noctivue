@@ -159,6 +159,43 @@ fn async_shift_and_await_fail_closed_until_task_groups_are_lowered() {
 }
 
 #[test]
+fn task_group_and_spawn_require_async_task_scope() {
+    let invalid = typecheck_source(
+        "shift run():\n    task_group:\n        let child: spawn work()\n",
+    );
+    assert!(
+        invalid
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0214"))
+            .count()
+            == 1,
+        "task groups and spawn outside async execution must be rejected: {:?}",
+        invalid.diagnostics()
+    );
+
+    let valid_scope_but_unlowered = typecheck_source(
+        "async shift work() -> Int: 1\nasync shift run():\n    task_group:\n        let child: spawn work()\n",
+    );
+    assert!(
+        valid_scope_but_unlowered
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0212")),
+        "async task groups must remain blocked until runtime lowering exists: {:?}",
+        valid_scope_but_unlowered.diagnostics()
+    );
+    assert!(
+        valid_scope_but_unlowered
+            .diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() != Some("E0214")),
+        "well-scoped async task groups must not be misdiagnosed: {:?}",
+        valid_scope_but_unlowered.diagnostics()
+    );
+}
+
+#[test]
 fn ui_declarations_require_an_explicit_provider_import() {
     let sink = typecheck_source(
         r#"model Counter:

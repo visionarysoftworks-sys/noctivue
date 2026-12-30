@@ -1276,6 +1276,11 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
                 lines.extend(print_arm(arm, level + 1, cx, &suffix, false));
             }
         }
+        Stmt::TaskGroup(block) => {
+            joinable = false;
+            lines.push(format!("{pad}task_group:"));
+            lines.extend(print_block(block, level + 1, cx));
+        }
         Stmt::Unsafe(block) => {
             joinable = false;
             lines.push(format!("{pad}unsafe:"));
@@ -1384,6 +1389,7 @@ fn stmt_span(stmt: &Stmt) -> compiler::diagnostics::Span {
         Stmt::UiFor(f) => f.span.clone(),
         Stmt::UiField(field) => field.span.clone(),
         Stmt::Match(m) => m.span.clone(),
+        Stmt::TaskGroup(block) => block.span.clone(),
         Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(f) => f.span.clone(),
         Stmt::Task(t) => t.span.clone(),
@@ -1662,6 +1668,7 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
                 UnaryOp::Not => "!",
                 UnaryOp::BitNot => "~",
                 UnaryOp::Await => "await ",
+                UnaryOp::Spawn => "spawn ",
                 UnaryOp::AddressOf => "&",
                 UnaryOp::AddressOfMut => "&mut ",
                 UnaryOp::RawAddressOf => "&raw const ",
@@ -1675,6 +1682,17 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
             print_operand(&c.expression, cx),
             print_type(&c.target)
         ),
+        Expr::Try(t)
+            if matches!(
+                t.expr.as_ref(),
+                Expr::UnaryOp(UnaryOpExpr {
+                    op: UnaryOp::Await,
+                    ..
+                })
+            ) =>
+        {
+            format!("{}?", print_expr(&t.expr, cx))
+        }
         Expr::Try(t) => format!("{}?", print_operand(&t.expr, cx)),
         Expr::Range(r) => {
             let op = if r.inclusive { "..=" } else { ".." };
@@ -2226,6 +2244,7 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
                     .all(|(p, q)| ast_eq_match_arm(p, q))
         }
         (Stmt::Unsafe(x), Stmt::Unsafe(y)) => ast_eq_block(x, y),
+        (Stmt::TaskGroup(x), Stmt::TaskGroup(y)) => ast_eq_block(x, y),
         (Stmt::Function(x), Stmt::Function(y)) => ast_eq_function(x, y),
         (Stmt::Task(x), Stmt::Task(y)) => {
             x.name == y.name
@@ -2476,6 +2495,16 @@ mod tests {
         let output = format_v2(source).expect("format async shift");
         assert!(output.contains("async shift synchronize():"), "{output}");
         assert_eq!(format_v2(&output).expect("reformat async shift"), output);
+    }
+
+    #[test]
+    fn structured_concurrency_syntax_round_trips() {
+        let source = "async shift synchronize():\n    task_group:\n        let upload: spawn upload_batch()\n        await upload?\n";
+        let output = format_v2(source).expect("format task group");
+        assert!(output.contains("task_group:"), "{output}");
+        assert!(output.contains("let upload: spawn upload_batch()"), "{output}");
+        assert!(output.contains("await upload?"), "{output}");
+        assert_eq!(format_v2(&output).expect("reformat task group"), output);
     }
 
     #[test]

@@ -3863,6 +3863,10 @@ impl Interpreter {
                             "await requires a task handle (call a `task` to get one)".to_string(),
                         )),
                     },
+                    UnaryOp::Spawn => Err(RuntimeError::Panic(
+                        "`spawn` reached the interpreter before structured task-group lowering"
+                            .to_string(),
+                    )),
                     UnaryOp::AddressOf
                     | UnaryOp::AddressOfMut
                     | UnaryOp::RawAddressOf

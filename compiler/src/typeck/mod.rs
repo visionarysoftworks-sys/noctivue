@@ -22,6 +22,7 @@
 //! | E0211 | UI declarations require `import @ui`           |
 //! | E0212 | Async shifts are not yet executable             |
 //! | E0213 | `await` outside async execution                 |
+//! | E0214 | `spawn`/`task_group` outside async task scope    |
 
 use std::collections::{HashMap, HashSet};
 
@@ -72,6 +73,8 @@ struct TypeChecker<'s> {
     fn_effects: HashMap<String, ast::FunctionEffect>,
     current_effect: ast::FunctionEffect,
     await_allowed: bool,
+    current_async: bool,
+    task_group_depth: usize,
     /// Maps top-level constants to their resolved types.
     const_types: HashMap<String, Ty>,
     /// Maps top-level statics to their declared types and mutability.
@@ -1075,7 +1078,10 @@ fn stmt_may_effect(
     match stmt {
         ast::Stmt::Let(binding) => expr(&binding.value),
         ast::Stmt::Var(binding) => expr(&binding.value),
-        ast::Stmt::State(_) | ast::Stmt::Task(_) | ast::Stmt::Unsafe(_) => true,
+        ast::Stmt::State(_)
+        | ast::Stmt::Task(_)
+        | ast::Stmt::TaskGroup(_)
+        | ast::Stmt::Unsafe(_) => true,
         ast::Stmt::Assign(assignment) => {
             expr(&assignment.target)
                 || expr(&assignment.value)
@@ -1181,6 +1187,7 @@ fn expr_may_effect(
             matches!(
                 unary.op,
                 UnaryOp::Await
+                    | UnaryOp::Spawn
                     | UnaryOp::Deref
                     | UnaryOp::RawAddressOf
                     | UnaryOp::RawAddressOfMut
@@ -1444,6 +1451,8 @@ impl<'s> TypeChecker<'s> {
             fn_effects: HashMap::new(),
             current_effect: ast::FunctionEffect::Unspecified,
             await_allowed: false,
+            current_async: false,
+            task_group_depth: 0,
             const_types: HashMap::new(),
             static_types: HashMap::new(),
             mutable_statics: HashSet::new(),
@@ -2949,8 +2958,12 @@ impl<'s> TypeChecker<'s> {
     fn check_function(&mut self, f: FunctionDecl, is_task: bool, mode: Mode) -> Option<Function> {
         let previous_effect = self.current_effect;
         let previous_await_allowed = self.await_allowed;
+        let previous_async = self.current_async;
+        let previous_task_group_depth = self.task_group_depth;
         self.current_effect = f.effect;
         self.await_allowed = f.is_async || f.effect == ast::FunctionEffect::Unspecified;
+        self.current_async = f.is_async;
+        self.task_group_depth = 0;
         if f.is_async {
             self.sink.emit(
                 Diagnostic::error(
@@ -3079,6 +3092,8 @@ impl<'s> TypeChecker<'s> {
 
         self.current_effect = previous_effect;
         self.await_allowed = previous_await_allowed;
+        self.current_async = previous_async;
+        self.task_group_depth = previous_task_group_depth;
         Some(Function {
             name: f.name.clone(),
             params,
@@ -4410,6 +4425,21 @@ impl<'s> TypeChecker<'s> {
                 })
             }
 
+            Stmt::TaskGroup(block) => {
+                if !self.current_async {
+                    self.sink.emit(
+                        Diagnostic::error("`task_group` is only valid inside an async shift")
+                            .with_span(block.span.clone(), "not inside an async shift")
+                            .with_code("E0214"),
+                    );
+                }
+                let mut group_env = env.child();
+                self.task_group_depth += 1;
+                self.check_block(block, &mut group_env);
+                self.task_group_depth -= 1;
+                None
+            }
+
             Stmt::Unsafe(block) => {
                 self.unsafe_depth += 1;
                 let body = self.check_block(block, env);
@@ -5422,6 +5452,25 @@ impl<'s> TypeChecker<'s> {
                             }
                         }
                     }
+                    UnaryOp::Spawn => {
+                        if self.task_group_depth == 0 {
+                            self.sink.emit(
+                                Diagnostic::error(
+                                    "`spawn` is only valid inside `task_group` in an async shift",
+                                )
+                                .with_span(uo.span.clone(), "outside an async task scope")
+                                .with_code("E0214"),
+                            );
+                        }
+                        if !matches!(&*uo.operand, Expr::Call(_)) {
+                            self.sink.emit(
+                                Diagnostic::error("`spawn` requires a function call")
+                                    .with_span(uo.span.clone(), "expected `spawn function(...)`")
+                                    .with_code("E0200"),
+                            );
+                        }
+                        Ty::Unknown
+                    }
                     UnaryOp::Await => {
                         if !self.await_allowed {
                             self.sink.emit(
@@ -5716,11 +5765,14 @@ impl<'s> TypeChecker<'s> {
                     param_tys.push(ty);
                 }
                 let previous_await_allowed = self.await_allowed;
+                let previous_async = self.current_async;
                 if self.current_effect != ast::FunctionEffect::Unspecified {
                     self.await_allowed = false;
                 }
+                self.current_async = false;
                 let body_expr = self.infer_expr(&cl.body, &mut closure_env);
                 self.await_allowed = previous_await_allowed;
+                self.current_async = previous_async;
                 let return_ty = body_expr.ty.clone();
                 let fn_ty = Ty::Fn(param_tys, Box::new(return_ty));
                 TypedExpr {
@@ -7229,6 +7281,7 @@ fn ui_stmt_span(stmt: &Stmt) -> Span {
         Stmt::Loop(value) => value.span.clone(),
         Stmt::For(value) => value.span.clone(),
         Stmt::Match(value) => value.span.clone(),
+        Stmt::TaskGroup(value) => value.span.clone(),
         Stmt::Unsafe(value) => value.span.clone(),
         Stmt::Function(value) => value.span.clone(),
         Stmt::Task(value) => value.span.clone(),
@@ -7282,6 +7335,7 @@ fn ui_stmt_has_await(stmt: &Stmt) -> bool {
                         }
                 })
         }
+        Stmt::TaskGroup(value) => ui_block_has_await(value),
         Stmt::Unsafe(value) => ui_block_has_await(value),
         Stmt::Function(value) => match &value.body {
             FunctionBody::Block(block) => ui_block_has_await(block),

@@ -2166,6 +2166,10 @@ impl<'a> Parser<'a> {
                 self.parse_stmt()
             }
             Token::Ident(s) if s == "state" => self.parse_state_stmt().map(Stmt::State),
+            Token::Ident(s) if s == "task_group" => {
+                self.advance();
+                self.parse_colon_block().map(Stmt::TaskGroup)
+            }
             Token::Ident(s) if s == "on" && self.ui_provider_enabled => {
                 self.parse_ui_event_handler().map(Stmt::UiEvent)
             }
@@ -3583,8 +3587,37 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let operand = self.parse_unary_expr()?;
                 let end = expr_span(&operand).end;
+                if let Expr::Try(try_expr) = operand {
+                    let awaited_end = expr_span(&try_expr.expr).end;
+                    let awaited = Expr::UnaryOp(UnaryOpExpr {
+                        op: UnaryOp::Await,
+                        operand: try_expr.expr,
+                        span: Span {
+                            start,
+                            end: awaited_end,
+                        },
+                    });
+                    Some(Expr::Try(TryExpr {
+                        expr: Box::new(awaited),
+                        span: Span {
+                            start,
+                            end: try_expr.span.end.max(end),
+                        },
+                    }))
+                } else {
+                    Some(Expr::UnaryOp(UnaryOpExpr {
+                        op: UnaryOp::Await,
+                        operand: Box::new(operand),
+                        span: Span { start, end },
+                    }))
+                }
+            }
+            Token::Spawn => {
+                self.advance();
+                let operand = self.parse_unary_expr()?;
+                let end = expr_span(&operand).end;
                 Some(Expr::UnaryOp(UnaryOpExpr {
-                    op: UnaryOp::Await,
+                    op: UnaryOp::Spawn,
                     operand: Box::new(operand),
                     span: Span { start, end },
                 }))

@@ -364,6 +364,8 @@ pub enum Stmt {
     Loop(LoopStmt),
     For(ForStmt),
     Match(MatchStmt),
+    /// Structured task scope; children are joined or cancelled before exit.
+    TaskGroup(Block),
     /// `unsafe:` block; external calls are permitted only within one.
     Unsafe(Block),
     /// Local function definition.
@@ -763,6 +765,7 @@ pub enum UnaryOp {
     Not,
     BitNot,
     Await,
+    Spawn,
     AddressOf,
     AddressOfMut,
     RawAddressOf,
