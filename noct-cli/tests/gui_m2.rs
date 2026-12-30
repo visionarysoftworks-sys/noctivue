@@ -127,6 +127,43 @@ bind CounterView(Counter):
 }
 
 #[test]
+fn unbound_ui_surface_can_be_typechecked_without_starting_a_ui_runtime() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let source =
+        std::env::temp_dir().join(format!("noct-ui-dsl-unbound-{}.nv", std::process::id()));
+    std::fs::write(
+        &source,
+        r#"import @ui
+surface Status:
+    text(value: "Ready")
+main():
+    println("unbound UI surface ok")
+"#,
+    )
+    .expect("write unbound UI surface fixture");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("run")
+        .arg(&source)
+        .current_dir(&example_dir)
+        .output()
+        .expect("run program with an unbound UI surface");
+    let _ = std::fs::remove_file(&source);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "an unbound declarative surface must not require UI runtime lowering:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "unbound UI surface ok\n"
+    );
+}
+
+#[test]
 fn ui_m2_font_spec_wrapper_typechecks() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");

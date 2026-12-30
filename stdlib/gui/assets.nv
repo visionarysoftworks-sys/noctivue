@@ -150,7 +150,7 @@ fn valid_relative_asset_path(path: String) -> Bool:
             valid = false
         valid
 
-fn ends_with(value: String, suffix: String) -> Bool:
+derive ends_with(value: String, suffix: String) -> Bool:
     let value_length = string_api.string_len(value)
     let suffix_length = string_api.string_len(suffix)
     if value_length < suffix_length:

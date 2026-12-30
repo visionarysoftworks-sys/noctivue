@@ -30,7 +30,7 @@ export fn draw(font_id: Int32, x: Int, y: Int, text: String, red: Int, green: In
 fn supports_native_font_file(path: String) -> Bool:
     ends_with(path, ".ttf") || ends_with(path, ".otf") || ends_with(path, ".TTF") || ends_with(path, ".OTF")
 
-fn ends_with(value: String, suffix: String) -> Bool:
+derive ends_with(value: String, suffix: String) -> Bool:
     let value_length = string_api::string_len(value)
     let suffix_length = string_api::string_len(suffix)
     if value_length < suffix_length:
