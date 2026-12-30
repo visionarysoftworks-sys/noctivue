@@ -1390,7 +1390,7 @@ derive misplaced(region: Region) -> Int:
     let route_errors = sink
         .diagnostics()
         .iter()
-        .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0210"))
+        .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0200"))
         .collect::<Vec<_>>();
     assert!(
         route_errors

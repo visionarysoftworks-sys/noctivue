@@ -12,7 +12,7 @@
 //!
 //! | Code  | Meaning                                      |
 //! |-------|----------------------------------------------|
-//! | E0200 | Type mismatch                                |
+//! | E0200 | Type and semantic validation error           |
 //! | E0201 | Unknown identifier                           |
 //! | E0202 | Missing return-type annotation on function   |
 //! | E0203 | `?` applied to non-`Result`/`Option` type    |
@@ -2180,7 +2180,7 @@ impl<'s> TypeChecker<'s> {
                         self.sink.emit(
                             Diagnostic::error("UI model bodies may contain only field declarations")
                                 .with_span(model.span.clone(), "not a model field")
-                                .with_code("E0210"),
+                                .with_code("E0200"),
                         );
                         continue;
                     }
@@ -4533,7 +4533,7 @@ impl<'s> TypeChecker<'s> {
                 self.sink.emit(
                     Diagnostic::error("UI event blocks are parsed but not yet lowered")
                         .with_span(handler.span.clone(), "here")
-                        .with_code("E0210"),
+                        .with_code("E0200"),
                 );
                 None
             }
@@ -4541,7 +4541,7 @@ impl<'s> TypeChecker<'s> {
                 self.sink.emit(
                     Diagnostic::error("keyed UI row builders are parsed but not yet lowered")
                         .with_span(builder.span.clone(), "here")
-                        .with_code("E0210"),
+                        .with_code("E0200"),
                 );
                 None
             }
@@ -4549,7 +4549,7 @@ impl<'s> TypeChecker<'s> {
                 self.sink.emit(
                     Diagnostic::error("UI model fields are only valid inside a `model` declaration")
                         .with_span(field.span.clone(), "here")
-                        .with_code("E0210"),
+                        .with_code("E0200"),
                 );
                 None
             }
@@ -4730,7 +4730,7 @@ impl<'s> TypeChecker<'s> {
                 self.sink.emit(
                     Diagnostic::error("route row is unreachable after an exhaustive row")
                         .with_span(arm.span.clone(), "unreachable route row")
-                        .with_code("E0210"),
+                        .with_code("E0200"),
                 );
             }
             if arm.is_otherwise {
@@ -4738,14 +4738,14 @@ impl<'s> TypeChecker<'s> {
                     self.sink.emit(
                         Diagnostic::error("`otherwise` route rows cannot have guards")
                             .with_span(arm.span.clone(), "guard is not allowed")
-                            .with_code("E0210"),
+                            .with_code("E0200"),
                     );
                 }
                 if index + 1 != route.arms.len() {
                     self.sink.emit(
                         Diagnostic::error("`otherwise` must be the final route row")
                             .with_span(arm.span.clone(), "move this row to the end")
-                            .with_code("E0210"),
+                            .with_code("E0200"),
                     );
                 }
                 if arm.guard.is_none() {
@@ -4769,7 +4769,7 @@ impl<'s> TypeChecker<'s> {
                             "use `otherwise` for a route fallback; `_` is for ignored payloads",
                         )
                         .with_span(span.clone(), "not a fallback row")
-                        .with_code("E0210"),
+                        .with_code("E0200"),
                     );
                     total_row_seen = true;
                     required = Some(Vec::new());
@@ -4791,7 +4791,7 @@ impl<'s> TypeChecker<'s> {
                         self.sink.emit(
                             Diagnostic::error(format!("route row for `{variant}` is unreachable"))
                                 .with_span(arm.span.clone(), "already covered above")
-                                .with_code("E0210"),
+                                .with_code("E0200"),
                         );
                     }
                 }
@@ -4812,7 +4812,7 @@ impl<'s> TypeChecker<'s> {
                         self.sink.emit(
                             Diagnostic::error(format!("route row for `{variant}` is unreachable"))
                                 .with_span(arm.span.clone(), "already covered above")
-                                .with_code("E0210"),
+                                .with_code("E0200"),
                         );
                     }
                 }
@@ -4828,7 +4828,7 @@ impl<'s> TypeChecker<'s> {
                                 "route row for `{literal}` is unreachable"
                             ))
                             .with_span(arm.span.clone(), "already covered above")
-                            .with_code("E0210"),
+                            .with_code("E0200"),
                         );
                     }
                 }
@@ -4845,7 +4845,7 @@ impl<'s> TypeChecker<'s> {
                             missing.join(", ")
                         ))
                         .with_span(route.span.clone(), "add the missing rows or a final `otherwise`")
-                        .with_code("E0210"),
+                        .with_code("E0200"),
                     );
                 }
             } else {
@@ -4854,7 +4854,7 @@ impl<'s> TypeChecker<'s> {
                         "route over this type requires a final `otherwise` row",
                     )
                     .with_span(route.span.clone(), "cannot prove this route exhaustive")
-                    .with_code("E0210"),
+                    .with_code("E0200"),
                 );
             }
         }
