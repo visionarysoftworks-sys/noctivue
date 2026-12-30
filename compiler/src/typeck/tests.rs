@@ -56,7 +56,7 @@ fn typecheck_source(source: &str) -> DiagnosticSink {
 }
 
 #[test]
-fn ui_provider_declarations_fail_explicitly_until_lowering_exists() {
+fn ui_surfaces_and_binds_fail_explicitly_until_runtime_lowering_exists() {
     let source = r#"import @ui
 model Counter:
     value: 0
@@ -75,7 +75,7 @@ bind CounterView(Counter):
         .iter()
         .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0210"))
         .collect();
-    assert_eq!(ui_errors.len(), 4, "diagnostics: {:?}", sink.diagnostics());
+    assert_eq!(ui_errors.len(), 2, "diagnostics: {:?}", sink.diagnostics());
     assert!(
         sink.diagnostics()
             .iter()
@@ -125,10 +125,8 @@ pulse doubled(counter: Counter) -> Int:
     let module = typecheck(program, &mut sink);
 
     assert!(
-        sink.diagnostics()
-            .iter()
-            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
-        "unexpected model or pulse type error: {:?}",
+        sink.diagnostics().is_empty(),
+        "unexpected model or pulse diagnostic: {:?}",
         sink.diagnostics()
     );
     let pulse = module
@@ -211,13 +209,7 @@ model Counter:
         nir.struct_fields.get("Counter"),
         Some(&vec![("value".to_string(), Ty::Int)])
     );
-    assert!(
-        sink.diagnostics()
-            .iter()
-            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
-        "unexpected model lowering diagnostic: {:?}",
-        sink.diagnostics()
-    );
+    assert!(sink.diagnostics().is_empty(), "diagnostics: {:?}", sink.diagnostics());
 }
 
 #[test]

@@ -18,7 +18,7 @@
 //! | E0203 | `?` applied to non-`Result`/`Option` type    |
 //! | E0204 | Unknown struct field                         |
 //! | E0205 | `break`/`continue` outside a loop              |
-//! | E0210 | UI syntax parsed but not lowered              |
+//! | E0210 | UI surfaces/binds are not yet executable       |
 //! | E0211 | UI declarations require `import @ui`           |
 
 use std::collections::{HashMap, HashSet};
@@ -1901,6 +1901,9 @@ impl<'s> TypeChecker<'s> {
                     .with_span(span.clone(), "UI provider not imported")
                     .with_code("E0211"),
                 );
+                continue;
+            }
+            if matches!(role, "model" | "pulse") {
                 continue;
             }
             self.sink.emit(
