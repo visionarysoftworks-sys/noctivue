@@ -8,9 +8,12 @@ never overwrites the input. The only automatic rule converts a legacy `fn`
 whose body is a single result expression (an expression body, expression
 statement, or single `return`) composed of literals, parameters, and a
 whitelist of pure operators with primitive signatures; it preserves
-public/private visibility. Other functions and legacy structs, enums, traits,
-impls, re-exports, and unresolved bare declarations are left unchanged with a
-manual-review reason; `--apply` exits unsuccessfully if any such item remains.
+public/private visibility. It also converts non-generic, non-C-layout structs
+with nonempty bodies and supported field types to `archetype`, preserving
+public/private visibility. Other functions and legacy enums, traits, impls,
+tasks, aliases, constants, statics, modules, UI declarations, re-exports, and
+unresolved bare declarations are left unchanged with a manual-review reason;
+`--apply` exits unsuccessfully if any such item remains.
 The output status names the conversion as a supported subset, not a completed
 file migration. This is not a migration result.
 The prototype does not yet classify every legacy AST item or produce a

@@ -365,10 +365,13 @@ fn collect_conversions(
             "bare declaration role must be resolved before automatic migration",
             reviews,
         ),
-        Item::Struct(declaration) => add_manual_review(
-            &declaration.name,
-            &declaration.span,
-            "legacy struct declarations require manual migration",
+        Item::Struct(declaration) => convert_struct(
+            declaration,
+            visibility,
+            file_exports_all,
+            tokens,
+            source,
+            edits,
             reviews,
         ),
         Item::Enum(declaration) => add_manual_review(
@@ -387,6 +390,66 @@ fn collect_conversions(
             "impl",
             &declaration.span,
             "legacy impl blocks require manual migration",
+            reviews,
+        ),
+        Item::Task(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "task declarations require manual migration",
+            reviews,
+        ),
+        Item::Alias(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "type aliases require manual migration",
+            reviews,
+        ),
+        Item::Derive(declaration) => add_manual_review(
+            &declaration.target,
+            &declaration.span,
+            "derive declarations require manual migration",
+            reviews,
+        ),
+        Item::Const(declaration) => add_manual_review(
+            "const",
+            &declaration.span,
+            "constant declarations require manual migration",
+            reviews,
+        ),
+        Item::Static(declaration) => add_manual_review(
+            "static",
+            &declaration.span,
+            "static declarations require manual migration",
+            reviews,
+        ),
+        Item::Mod(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "module declarations require manual migration",
+            reviews,
+        ),
+        Item::UiModel(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "UI model declarations require provider-aware manual migration",
+            reviews,
+        ),
+        Item::UiPulse(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "UI pulse declarations require provider-aware manual migration",
+            reviews,
+        ),
+        Item::UiSurface(declaration) => add_manual_review(
+            &declaration.name,
+            &declaration.span,
+            "UI surface declarations require provider-aware manual migration",
+            reviews,
+        ),
+        Item::UiBind(declaration) => add_manual_review(
+            "bind",
+            &declaration.span,
+            "UI bind declarations require provider-aware manual migration",
             reviews,
         ),
         Item::ReExport(import) => add_manual_review(
@@ -448,6 +511,109 @@ fn add_manual_review(name: &str, span: &Span, reason: &str, reviews: &mut Vec<Re
         end: span.end,
         reason: reason.to_string(),
     });
+}
+
+fn convert_struct(
+    declaration: &compiler::ast::StructDecl,
+    visibility: Visibility,
+    file_exports_all: bool,
+    tokens: &[Spanned<Token>],
+    source: &str,
+    edits: &mut Vec<SourceEdit>,
+    reviews: &mut Vec<ReviewItem>,
+) {
+    let reject = |reason: &str, reviews: &mut Vec<ReviewItem>| {
+        add_manual_review(&declaration.name, &declaration.span, reason, reviews);
+    };
+
+    if !declaration.generic_params.is_empty() {
+        reject(
+            "generic struct declarations require manual migration",
+            reviews,
+        );
+        return;
+    }
+    if declaration.repr_c {
+        reject("C-layout structs require manual migration", reviews);
+        return;
+    }
+    if declaration.fields.is_empty() {
+        reject("empty structs cannot become non-empty archetypes", reviews);
+        return;
+    }
+    if declaration
+        .fields
+        .iter()
+        .any(|field| !is_supported_struct_type(&field.ty))
+    {
+        reject(
+            "struct field types include syntax outside the conservative migration subset",
+            reviews,
+        );
+        return;
+    }
+    if matches!(visibility, Visibility::LegacyDefault) && file_exports_all {
+        reject(
+            "file-wide export directives make legacy visibility ambiguous",
+            reviews,
+        );
+        return;
+    }
+    let Some(token_index) = tokens.iter().position(|token| {
+        token.span.start == declaration.span.start && matches!(&token.node, Token::Struct)
+    }) else {
+        reject(
+            "struct keyword span could not be matched to source tokens",
+            reviews,
+        );
+        return;
+    };
+    let token = &tokens[token_index];
+    let (start, replacement) = match visibility {
+        Visibility::Public => (token.span.start, "archetype"),
+        Visibility::LegacyExport => {
+            let Some(export_span) = previous_export_span(tokens, token_index) else {
+                reject(
+                    "export wrapper could not be matched to a source token",
+                    reviews,
+                );
+                return;
+            };
+            let Some(gap) = source.get(export_span.end..token.span.start) else {
+                reject("export source span is invalid", reviews);
+                return;
+            };
+            if !gap.chars().all(char::is_whitespace) {
+                reject(
+                    "comments or modifiers between `export` and `struct` require review",
+                    reviews,
+                );
+                return;
+            }
+            (export_span.start, "archetype")
+        }
+        Visibility::Private | Visibility::LegacyDefault => (token.span.start, "private archetype"),
+    };
+    edits.push(SourceEdit {
+        name: declaration.name.clone(),
+        start,
+        end: token.span.end,
+        replacement: replacement.to_string(),
+    });
+}
+
+fn is_supported_struct_type(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Named(_, arguments, _) => arguments.is_empty(),
+        TypeExpr::Tuple(elements, _) => elements.iter().all(is_supported_struct_type),
+        TypeExpr::Collection(element, _) | TypeExpr::FixedArray(element, _, _) => {
+            is_supported_struct_type(element)
+        }
+        TypeExpr::Pointer(_, _, _)
+        | TypeExpr::Reference(_, _, _)
+        | TypeExpr::Function(_, _, _)
+        | TypeExpr::CFunction(_, _, _) => false,
+    }
 }
 
 fn convert_function(

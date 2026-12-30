@@ -151,6 +151,104 @@ fn apply_marks_unexported_legacy_functions_private() {
 }
 
 #[test]
+fn apply_converts_simple_exported_struct_and_runs_output() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    let source = "export struct Point:\n    x: Int\n    y: Int\n\nshift main():\n    let point = Point { x: 2, y: 3 }\n    println(\"{point.x + point.y}\")\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&output_path).expect("read converted source"),
+        "archetype Point:\n    x: Int\n    y: Int\n\nshift main():\n    let point = Point { x: 2, y: 3 }\n    println(\"{point.x + point.y}\")\n"
+    );
+    let execution = run(&dir, &["run", output_path.to_str().expect("path is UTF-8")]);
+    assert_eq!(
+        execution.status.code(),
+        Some(0),
+        "converted program failed: {}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&execution.stdout), "5\n");
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn apply_marks_unexported_struct_private() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    std::fs::write(&source_path, "struct Point:\n    x: Int\n").expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&output_path).expect("read converted source"),
+        "private archetype Point:\n    x: Int\n"
+    );
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn report_keeps_generic_structs_for_manual_review() {
+    let dir = scratch_dir();
+    let source_path = dir.join("generic.nv");
+    std::fs::write(&source_path, "struct Box<T>:\n    value: T\n").expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--report",
+            source_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert_eq!(report["summary"]["automatic_conversion_candidates"], 0);
+    assert_eq!(report["summary"]["manual_review_items"], 1);
+    assert!(report["files"][0]["manual_review_items"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("generic struct"));
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn apply_converts_pure_single_return_function() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");
@@ -268,13 +366,8 @@ fn report_rejects_non_primitive_operator_overloads() {
     assert_eq!(output.status.code(), Some(0));
     let report: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("valid JSON report");
-    assert_eq!(report["summary"]["automatic_conversion_candidates"], 0);
-    assert_eq!(report["summary"]["manual_review_items"], 2);
-    assert!(report["files"][0]["manual_review_items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["name"] == "Box"));
+    assert_eq!(report["summary"]["automatic_conversion_candidates"], 1);
+    assert_eq!(report["summary"]["manual_review_items"], 1);
     assert!(report["files"][0]["manual_review_items"]
         .as_array()
         .unwrap()
@@ -328,7 +421,7 @@ fn apply_does_not_claim_completion_when_legacy_struct_remains() {
     let output_path = dir.join("partial.nv");
     std::fs::write(
         &source_path,
-        "struct Legacy:\n    value: Int\n\nexport fn double(n: Int) -> Int:\n    n * 2\n",
+        "struct Legacy<T>:\n    value: T\n\nexport fn double(n: Int) -> Int:\n    n * 2\n",
     )
     .expect("write source");
 
@@ -352,7 +445,7 @@ fn apply_does_not_claim_completion_when_legacy_struct_remains() {
     assert_eq!(report["summary"]["automatic_conversions"], 1);
     assert_eq!(report["summary"]["manual_review_items"], 1);
     let converted = std::fs::read_to_string(&output_path).expect("read partial output");
-    assert!(converted.contains("struct Legacy"));
+    assert!(converted.contains("struct Legacy<T>"));
     assert!(converted.contains("derive double"));
 
     std::fs::remove_dir_all(dir).expect("remove test directory");
@@ -387,6 +480,40 @@ fn apply_does_not_claim_completion_for_legacy_exported_constants() {
         std::fs::read_to_string(&source_path).expect("read source"),
         source
     );
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn report_marks_unconverted_alias_and_ui_declarations_for_review() {
+    let dir = scratch_dir();
+    let source_path = dir.join("mixed.nv");
+    std::fs::write(
+        &source_path,
+        "alias UserId: Int\n\nimport @ui\nmodel Counter:\n    value: 0\n",
+    )
+    .expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--report",
+            source_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert_eq!(report["summary"]["automatic_conversion_candidates"], 0);
+    assert_eq!(report["summary"]["manual_review_items"], 2);
+    let reviews = report["files"][0]["manual_review_items"]
+        .as_array()
+        .expect("manual review array");
+    assert!(reviews.iter().any(|item| item["name"] == "UserId"));
+    assert!(reviews
+        .iter()
+        .any(|item| item["reason"].as_str().unwrap().contains("provider-aware")));
 
     std::fs::remove_dir_all(dir).expect("remove test directory");
 }
