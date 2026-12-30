@@ -168,6 +168,7 @@ impl<'a> Parser<'a> {
 
     fn route_body_colon_ahead(&self) -> bool {
         let mut closers = Vec::new();
+        let mut has_scrutinee = false;
         for token in self
             .tokens
             .iter()
@@ -183,14 +184,14 @@ impl<'a> Parser<'a> {
                         return false;
                     }
                 }
-                Token::Colon if closers.is_empty() => return true,
+                Token::Colon if closers.is_empty() => return has_scrutinee,
                 Token::Newline | Token::Indent | Token::Dedent | Token::Eof
                     if closers.is_empty() =>
                 {
                     return false;
                 }
                 Token::Comma | Token::Semi if closers.is_empty() => return false,
-                _ => {}
+                _ => has_scrutinee = true,
             }
         }
         false

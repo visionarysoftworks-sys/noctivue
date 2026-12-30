@@ -488,6 +488,27 @@ derive classify_number(value: Int) -> String:
         &body.stmts[0],
         Stmt::Expr(Expr::Route(route)) if route.arms.len() == 2
     ));
+
+    let identifier = parse_clean(
+        "derive route_variable() -> String:\n    route route:\n        otherwise: route\n",
+    );
+    let Item::Function(function) = visibility_inner(&identifier.items[0]) else {
+        panic!("expected function");
+    };
+    let FunctionBody::Block(body) = &function.body else {
+        panic!("expected route block");
+    };
+    let Stmt::Expr(Expr::Route(route)) = &body.stmts[0] else {
+        panic!("expected route expression");
+    };
+    assert!(matches!(
+        &route.scrutinee,
+        Expr::Ident(name, _) if name == "route"
+    ));
+    assert!(matches!(
+        &route.arms[0].body,
+        MatchBody::Expr(Expr::Ident(name, _)) if name == "route"
+    ));
 }
 
 #[test]
