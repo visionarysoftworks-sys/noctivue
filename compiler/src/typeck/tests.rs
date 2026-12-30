@@ -92,6 +92,38 @@ bind CounterView(Counter):
 }
 
 #[test]
+fn ui_runtime_gate_does_not_mask_component_type_errors() {
+    let sink = typecheck_source(
+        r#"import @ui
+model Counter:
+    value: Int <- 0
+surface CounterView(counter: Counter):
+    button(label: 42)
+bind CounterView(Counter):
+    window(title: "Counter")
+"#,
+    );
+    let codes = sink
+        .diagnostics()
+        .iter()
+        .filter_map(|diagnostic| diagnostic.code.as_deref())
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        codes.iter().filter(|code| **code == "E0200").count(),
+        1,
+        "the invalid button label must remain a type error: {:?}",
+        sink.diagnostics()
+    );
+    assert_eq!(
+        codes.iter().filter(|code| **code == "E0210").count(),
+        2,
+        "surface and bind must remain blocked until executable lowering exists: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn ui_declarations_require_an_explicit_provider_import() {
     let sink = typecheck_source(
         r#"model Counter:
