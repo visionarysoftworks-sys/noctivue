@@ -940,6 +940,28 @@ ffi:
 }
 
 #[test]
+fn redesign_ffi_block_exports_implemented_functions_to_c() {
+    let source = r#"
+ffi:
+    derive add(a: Int, b: Int) -> Int:
+        a + b
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+    assert!(!has_errors(&sink), "ffi export should type-check: {:?}", sink.diagnostics());
+
+    let add = module
+        .functions
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("ffi export retained in HIR");
+    assert!(add.is_exported);
+}
+
+#[test]
 fn redesign_archetype_named_constructor_calls() {
     let source = r#"
 archetype Item:

@@ -2304,7 +2304,7 @@ impl<'s> TypeChecker<'s> {
                             self.fn_sigs.insert(function.name.clone(), (params, ret));
                             self.fn_effects.insert(
                                 function.name.clone(),
-                                ast::FunctionEffect::Effectful,
+                                function.effect,
                             );
                             if function.extern_abi.is_some() {
                                 self.extern_functions.insert(function.name.clone());
@@ -2524,8 +2524,27 @@ impl<'s> TypeChecker<'s> {
                     functions.push(hir_fn);
                 }
             } else if let Item::BareDecl(decl) = item {
-                // Special case: treat `main` as a function even if classified as component.
-                if decl.name == "main" {
+                if decl.name == "_ffi" {
+                    for stmt in decl.body.stmts {
+                        if let ast::Stmt::Function(function) = stmt {
+                            if function.is_c_abi_export {
+                                self.validate_exported_c_abi(&function);
+                                let mode = if function.is_managed {
+                                    Mode::Managed
+                                } else {
+                                    Mode::Native
+                                };
+                                if let Some(mut hir_fn) =
+                                    self.check_function(function, false, mode)
+                                {
+                                    hir_fn.is_exported = true;
+                                    functions.push(hir_fn);
+                                }
+                            }
+                        }
+                    }
+                } else if decl.name == "main" {
+                    // Special case: treat `main` as a function even if classified as component.
                     let f = FunctionDecl {
                         name: decl.name.clone(),
                         effect: ast::FunctionEffect::Unspecified,

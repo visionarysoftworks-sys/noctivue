@@ -1172,14 +1172,12 @@ impl<'a> Parser<'a> {
     fn parse_ffi_item(&mut self) -> Option<Stmt> {
         if *self.peek() == Token::Derive {
             let mut function = self.parse_redesign_derive_decl()?;
-            function.extern_abi = Some("C".to_string());
             function.is_c_abi_export = true;
             self.skip_newlines();
             return Some(Stmt::Function(function));
         }
         if matches!(self.peek(), Token::Ident(word) if word == "shift") {
             let mut function = self.parse_redesign_shift_decl()?;
-            function.extern_abi = Some("C".to_string());
             function.is_c_abi_export = true;
             self.skip_newlines();
             return Some(Stmt::Function(function));

@@ -12,20 +12,16 @@ or build metadata, not on individual declarations.
 
 ## Calling a C function
 
-Declare imported functions inside `ffi`. This example is illustrative; the
-library name and search path belong in the package's integration settings:
+Declare imported functions inside `ffi`. The library name and search path
+belong in the package's integration settings:
 
 ```nv
 ffi:
     GetStdHandle(kind: Int) -> Handle
-
-shift main():
-    unsafe:
-        let handle: GetStdHandle(-11)
-        println("got handle")
 ```
 
-Foreign calls are unavailable to the interpreter; use a native executable
+This declaration is a signature fragment, not a standalone program. Foreign
+calls are unavailable to the interpreter; call it from a native executable
 configured with the target library.
 
 ## Exporting a function to C
@@ -36,17 +32,10 @@ An implementation declared in `ffi` is exported with the C ABI:
 ffi:
     derive add(a: Int, b: Int) -> Int:
         a + b
-
-shift main():
-    unsafe:
-        println("{add(2, 3)}")
 ```
 
-Output:
-
-```text
-5
-```
+The host C program calls the exported `add` symbol; the declaration is not a
+Noctivue `main` program.
 
 ## C layout for structs
 
