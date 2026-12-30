@@ -27,7 +27,7 @@
     "language",
     "lsp"
   ],
-  "icon": "icons/noctivue.png",
+  "icon": "icons/noctivue-file-128.png",
   "license": "MIT",
   "repository": {
     "type": "git",

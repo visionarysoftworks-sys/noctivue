@@ -155,6 +155,15 @@
       }
     },
     {
+      "name": "Redesign declaration keywords",
+      "scope": [
+        "keyword.declaration.noctivue"
+      ],
+      "settings": {
+        "foreground": "#f472b6"
+      }
+    },
+    {
       "name": "Declaration and type keywords",
       "scope": [
         "keyword.other.noctivue"
