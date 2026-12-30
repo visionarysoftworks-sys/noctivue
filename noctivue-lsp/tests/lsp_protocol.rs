@@ -1051,6 +1051,42 @@ fn completion_after_member_access_lists_struct_fields() {
 }
 
 #[test]
+fn ui_component_property_and_event_completions_are_exposed_over_stdio() {
+    let app = "import @ui\n\nsurface View:\n    col()\n    button(label: \"Open\", en)\n    button(label: \"Tap\"):\n        on tap [](_event):\n            1\n";
+    let base = feature_workspace("ui-completion", app);
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    let uri = file_uri(&app_main_path(&base));
+    open_document(&mut conn, &uri, app, 1);
+
+    let cases = [
+        ("col()", 3, "column"),
+        (" en)", 3, "enabled"),
+        ("on tap", 5, "tap"),
+    ];
+    for (id, (needle, offset, expected)) in cases.iter().enumerate() {
+        let (line, character) = position_of(app, needle);
+        let result = request_result(
+            &mut conn,
+            id as u64 + 2,
+            "textDocument/completion",
+            serde_json::json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character + offset }
+            }),
+        );
+        let text = serde_json::to_string(&result).unwrap_or_default();
+        assert!(
+            text.contains(&format!("\"label\":\"{expected}\"")),
+            "UI completion missing {expected:?}: {text}"
+        );
+    }
+
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn route_arm_completion_uses_qualified_state_variants() {
     let app = "state Direction:\n    North\n    South\n\nderive number(direction: Direction) -> Int:\n    route direction:\n        Direction.North: 1\n        Direction.South: 2\n";
     let base = feature_workspace("route-completion", app);
