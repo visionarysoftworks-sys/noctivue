@@ -5715,7 +5715,12 @@ impl<'s> TypeChecker<'s> {
                     }
                     param_tys.push(ty);
                 }
+                let previous_await_allowed = self.await_allowed;
+                if self.current_effect != ast::FunctionEffect::Unspecified {
+                    self.await_allowed = false;
+                }
                 let body_expr = self.infer_expr(&cl.body, &mut closure_env);
+                self.await_allowed = previous_await_allowed;
                 let return_ty = body_expr.ty.clone();
                 let fn_ty = Ty::Fn(param_tys, Box::new(return_ty));
                 TypedExpr {

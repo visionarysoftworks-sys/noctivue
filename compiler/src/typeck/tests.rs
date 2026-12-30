@@ -144,6 +144,18 @@ fn async_shift_and_await_fail_closed_until_task_groups_are_lowered() {
         "await outside async execution must be rejected: {:?}",
         sync_await.diagnostics()
     );
+
+    let async_closure = typecheck_source(
+        "async shift launch():\n    let callback = \\[]() => await 1\n    1\n",
+    );
+    assert!(
+        async_closure
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0213")),
+        "a non-async closure must not inherit its enclosing async context: {:?}",
+        async_closure.diagnostics()
+    );
 }
 
 #[test]
