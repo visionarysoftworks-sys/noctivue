@@ -5,9 +5,11 @@ descriptive statistics, and arithmetic-only trigonometry. Pure `.nv` with
 no package dependencies and no builtins beyond ordinary `Int`/`Float`
 arithmetic.
 
-Status: runnable. The flat modules are importable as
-`math::basic`, `math::constants`, `math::statistics`, and
-`math::trigonometry`; every public item is `export`ed.
+Status: runnable and migrating in small batches. `constants.nv` uses the
+redesigned `derive` syntax and public-by-default visibility; the other modules
+retain their legacy declarations and explicit `export` markers until their
+migration batch. The flat modules are importable as `math::basic`,
+`math::constants`, `math::statistics`, and `math::trigonometry`.
 
 ## Modules
 
