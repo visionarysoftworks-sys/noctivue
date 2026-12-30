@@ -3868,7 +3868,7 @@ impl<'s> TypeChecker<'s> {
                 ),
             );
         }
-        let mut event_env = env.child();
+        let mut event_env = LocalEnv::new(&[], &Ty::Unit);
         let mut names = HashSet::new();
         let mut typed_captures = Vec::new();
         for capture in &handler.captures {

@@ -629,6 +629,44 @@ surface View(form: Form):
 }
 
 #[test]
+fn ui_event_handlers_only_access_explicitly_captured_values() {
+    let sink = typecheck_source(
+        r#"import @ui
+model Counter:
+    value: 0
+surface View(counter: Counter):
+    button(label: "Read"):
+        on tap [](_event):
+            counter.value
+"#,
+    );
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0201")
+                && diagnostic.message.contains("unknown identifier `counter`")
+        }),
+        "handler access without a capture must be rejected: {:?}",
+        sink.diagnostics()
+    );
+
+    let sink = typecheck_source(
+        r#"import @ui
+model Counter:
+    value: 0
+surface View(counter: Counter):
+    button(label: "Read"):
+        on tap [&mut counter](_event):
+            counter.value
+"#,
+    );
+    assert!(
+        sink.diagnostics().is_empty(),
+        "an explicitly captured model should be available to its handler: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn ui_keyed_rows_typecheck_the_iterable_item_and_key() {
     let source = r#"import @ui
 archetype Entry:
