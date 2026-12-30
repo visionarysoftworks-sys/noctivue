@@ -6,8 +6,9 @@ and parser diagnostics, and proposes conservative changes. `noct convert
 --apply <file.nv> --output <new-file.nv>` writes a separate reparsed copy and
 never overwrites the input. The only automatic rule converts a legacy `fn`
 whose body is a single result expression (an expression body, expression
-statement, or single `return`) composed of literals, parameters, and a
-whitelist of pure operators with primitive signatures; it preserves
+statement, or single `return`) composed of literals, parameters, pure
+conditionals with value-producing branches, and a whitelist of pure operators
+with primitive signatures; it preserves
 public/private visibility. It also converts non-generic, non-C-layout structs
 with nonempty bodies and supported field types to `archetype`, preserving
 public/private visibility. Other functions and legacy enums, traits, impls,

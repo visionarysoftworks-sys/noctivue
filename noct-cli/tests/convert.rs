@@ -288,6 +288,45 @@ fn apply_converts_pure_single_return_function() {
 }
 
 #[test]
+fn apply_converts_pure_conditional_expression() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    let source = "export fn abs_value(n: Int) -> Int:\n    if n < 0:\n        0 - n\n    else:\n        n\n\nshift main():\n    println(\"{abs_value(0 - 8)}\")\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(std::fs::read_to_string(&output_path)
+        .expect("read converted source")
+        .starts_with("derive abs_value(n: Int) -> Int:\n    if n < 0:"));
+    let execution = run(&dir, &["run", output_path.to_str().expect("path is UTF-8")]);
+    assert_eq!(
+        execution.status.code(),
+        Some(0),
+        "converted program failed: {}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&execution.stdout), "8\n");
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn apply_refuses_to_overwrite_an_existing_output() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");

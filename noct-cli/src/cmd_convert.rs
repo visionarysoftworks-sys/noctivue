@@ -687,13 +687,9 @@ fn convert_function(
         .iter()
         .map(|parameter| parameter.name.clone())
         .collect();
-    let Some(expression) = function_expression(function) else {
-        reject("body is not a single expression", reviews);
-        return;
-    };
-    if !is_proven_pure(expression, &parameter_names) {
+    if !is_proven_pure_function(function, &parameter_names) {
         reject(
-            "body contains a construct outside the pure-expression whitelist",
+            "body is not a single pure result or contains a construct outside the whitelist",
             reviews,
         );
         return;
@@ -754,16 +750,40 @@ fn is_primitive_type(ty: &TypeExpr) -> bool {
     )
 }
 
-fn function_expression(function: &FunctionDecl) -> Option<&Expr> {
+fn is_proven_pure_function(function: &FunctionDecl, parameters: &HashSet<String>) -> bool {
     match &function.body {
-        FunctionBody::Expr(expression) => Some(expression),
-        FunctionBody::Block(block) if block.stmts.len() == 1 => match &block.stmts[0] {
-            Stmt::Expr(expression) => Some(expression),
-            Stmt::Return(statement) => statement.value.as_ref(),
-            _ => None,
+        FunctionBody::Expr(expression) => is_proven_pure(expression, parameters),
+        FunctionBody::Block(block) => match block.stmts.as_slice() {
+            [Stmt::Expr(expression)] => is_proven_pure(expression, parameters),
+            [Stmt::Return(statement)] => statement
+                .value
+                .as_ref()
+                .is_some_and(|expression| is_proven_pure(expression, parameters)),
+            [Stmt::If(conditional)] => is_proven_pure_if(
+                &conditional.condition,
+                &conditional.then_block,
+                &conditional.else_if_clauses,
+                conditional.else_block.as_ref(),
+                parameters,
+            ),
+            _ => false,
         },
-        FunctionBody::Block(_) => None,
     }
+}
+
+fn is_proven_pure_if(
+    condition: &Expr,
+    then_block: &compiler::ast::Block,
+    else_if_clauses: &[(Expr, compiler::ast::Block)],
+    else_block: Option<&compiler::ast::Block>,
+    parameters: &HashSet<String>,
+) -> bool {
+    is_proven_pure(condition, parameters)
+        && is_proven_if_block(then_block, parameters)
+        && else_if_clauses.iter().all(|(condition, block)| {
+            is_proven_pure(condition, parameters) && is_proven_if_block(block, parameters)
+        })
+        && else_block.is_some_and(|block| is_proven_if_block(block, parameters))
 }
 
 fn is_proven_pure(expression: &Expr, parameters: &HashSet<String>) -> bool {
@@ -793,6 +813,27 @@ fn is_proven_pure(expression: &Expr, parameters: &HashSet<String>) -> bool {
         Expr::UnaryOp(unary) if matches!(unary.op, UnaryOp::Not | UnaryOp::BitNot) => {
             is_proven_pure(&unary.operand, parameters)
         }
+        Expr::If(conditional) => is_proven_pure_if(
+            &conditional.condition,
+            &conditional.then_block,
+            &conditional.else_if_clauses,
+            conditional.else_block.as_ref(),
+            parameters,
+        ),
+        _ => false,
+    }
+}
+
+fn is_proven_if_block(block: &compiler::ast::Block, parameters: &HashSet<String>) -> bool {
+    match block.stmts.as_slice() {
+        [Stmt::Expr(expression)] => is_proven_pure(expression, parameters),
+        [Stmt::If(conditional)] => is_proven_pure_if(
+            &conditional.condition,
+            &conditional.then_block,
+            &conditional.else_if_clauses,
+            conditional.else_block.as_ref(),
+            parameters,
+        ),
         _ => false,
     }
 }
