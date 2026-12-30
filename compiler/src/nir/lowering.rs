@@ -1536,6 +1536,11 @@ impl LoweringContext {
             TypedStmtKind::Unsafe(body) => {
                 self.lower_stmts(body, nir_block);
             }
+            TypedStmtKind::TaskGroup(_) => {
+                unreachable!(
+                    "`task_group` reached NIR lowering before structured concurrency support"
+                )
+            }
             // `break [value]` — evaluate the value for side effects, discard
             // it (loops have no value channel), and jump to the loop exit.
             // Outside a loop this is unreachable: typeck rejects it (E0205),

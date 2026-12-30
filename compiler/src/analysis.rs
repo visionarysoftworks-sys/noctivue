@@ -811,7 +811,7 @@ pub fn find_type_at(
                     }
                 }
             }
-            TypedStmtKind::Unsafe(body) => {
+            TypedStmtKind::Unsafe(body) | TypedStmtKind::TaskGroup(body) => {
                 for s in body {
                     in_stmt(s, offset, best);
                 }
@@ -1762,7 +1762,7 @@ fn find_hir_member_at(
                     }
                 }
             }
-            TypedStmtKind::Unsafe(body) => {
+            TypedStmtKind::Unsafe(body) | TypedStmtKind::TaskGroup(body) => {
                 for s in body {
                     in_stmt(s, source, offset, ident, best);
                 }
@@ -3205,7 +3205,8 @@ fn collect_inlay_hints(
             TypedStmtKind::While { body, .. }
             | TypedStmtKind::Loop { body, .. }
             | TypedStmtKind::For { body, .. }
-            | TypedStmtKind::Unsafe(body) => collect_inlay_hints(body, source, hints),
+            | TypedStmtKind::Unsafe(body)
+            | TypedStmtKind::TaskGroup(body) => collect_inlay_hints(body, source, hints),
             TypedStmtKind::Match { arms, .. } => {
                 for arm in arms {
                     collect_inlay_hints(&arm.body, source, hints);

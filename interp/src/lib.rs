@@ -3288,6 +3288,10 @@ impl Interpreter {
             }
             TypedStmtKind::Continue => Err(RuntimeError::Continue),
             TypedStmtKind::Unsafe(body) => self.eval_body(body, scope, sink),
+            TypedStmtKind::TaskGroup(_) => Err(RuntimeError::Panic(
+                "`task_group` reached the interpreter before structured concurrency support"
+                    .to_string(),
+            )),
 
             TypedStmtKind::Expr(expr) => self.eval_expr(expr, scope, sink),
 

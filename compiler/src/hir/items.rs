@@ -100,6 +100,9 @@ pub struct Function {
     /// VM semantics, documented); native backends must refuse task
     /// calls loudly rather than silently running them inline.
     pub is_task: bool,
+    /// True for `async shift`; async functions run only when spawned
+    /// inside a structured task group.
+    pub is_async: bool,
     /// True for imported C-ABI declarations with no native body.
     pub is_extern: bool,
     /// True for source-level exports that are visible as C ABI symbols.
@@ -282,6 +285,9 @@ pub enum TypedStmtKind {
         arms: Vec<TypedArm>,
     },
     Unsafe(Vec<TypedStmt>),
+    /// A structured child-task scope. Every child is joined or cancelled
+    /// before the statement exits.
+    TaskGroup(Vec<TypedStmt>),
     /// `break [value]` — exits the innermost enclosing loop.
     ///
     /// `value`, if present, is type-checked (so errors inside it are still

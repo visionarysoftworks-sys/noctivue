@@ -777,7 +777,9 @@ fn collect_ui_pulses(
                     visit_expr(condition, model_params, pulse_names, fields, calls);
                     visit_stmts(body, model_params, pulse_names, fields, calls);
                 }
-                TypedStmtKind::Loop { body } | TypedStmtKind::Unsafe(body) => {
+                TypedStmtKind::Loop { body }
+                | TypedStmtKind::Unsafe(body)
+                | TypedStmtKind::TaskGroup(body) => {
                     visit_stmts(body, model_params, pulse_names, fields, calls);
                 }
                 TypedStmtKind::For { iterable, body, .. } => {
@@ -3101,6 +3103,7 @@ impl<'s> TypeChecker<'s> {
             body: typed_body,
             mode,
             is_task,
+            is_async: f.is_async,
             is_extern: f.extern_abi.is_some(),
             is_exported: false,
         })
@@ -4435,9 +4438,13 @@ impl<'s> TypeChecker<'s> {
                 }
                 let mut group_env = env.child();
                 self.task_group_depth += 1;
-                self.check_block(block, &mut group_env);
+                let body = self.check_block(block, &mut group_env);
                 self.task_group_depth -= 1;
-                None
+                Some(TypedStmt {
+                    kind: TypedStmtKind::TaskGroup(body),
+                    ty: Ty::Unit,
+                    span: block.span.clone(),
+                })
             }
 
             Stmt::Unsafe(block) => {

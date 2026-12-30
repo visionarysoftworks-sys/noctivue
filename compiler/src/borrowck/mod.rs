@@ -314,7 +314,9 @@ fn check_stmt(
             }
             merge_branch_states(bindings, &before, &branches);
         }
-        TypedStmtKind::Unsafe(body) => check_stmts(body, bindings, copy_structs, sink, last_uses),
+        TypedStmtKind::Unsafe(body) | TypedStmtKind::TaskGroup(body) => {
+            check_stmts(body, bindings, copy_structs, sink, last_uses)
+        }
         TypedStmtKind::Defer(_) => {}
     }
     release_expired_borrows(bindings, stmt.span.end, last_uses);
@@ -785,7 +787,9 @@ fn collect_last_uses_stmts(
                 collect_last_uses_expr(condition, last_uses, deferred);
                 collect_last_uses_stmts(body, last_uses, deferred);
             }
-            TypedStmtKind::Loop { body } | TypedStmtKind::Unsafe(body) => {
+            TypedStmtKind::Loop { body }
+            | TypedStmtKind::Unsafe(body)
+            | TypedStmtKind::TaskGroup(body) => {
                 collect_last_uses_stmts(body, last_uses, deferred);
             }
             TypedStmtKind::For { iterable, body, .. } => {
