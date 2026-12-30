@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 Phoenix
+
+- Added redesigned declaration, visibility, route, and type syntax support.
+- Updated snippets and contextual syntax highlighting.
+- Added parser, LSP, and formatter integration for Phoenix language forms.
+
 ## 0.1.1
 
 Complete rebuild of the extension against the current language server:
@@ -52,3 +58,8 @@ its icons were reused.
 - Every text/semantic token now clears 4.5:1 on the editor, widget and
   sidebar backgrounds; the white-looking tokens (editor text, active line
   number, terminal) range from 12.17:1 to 15.49:1.
+# 0.1.2 Phoenix
+
+- Added redesigned declaration, visibility, route, and type syntax support.
+- Updated snippets and contextual syntax highlighting.
+- Added parser, LSP, and formatter integration for Phoenix language forms.

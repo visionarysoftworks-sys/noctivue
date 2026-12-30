@@ -1,8 +1,8 @@
 {
   "name": "noctivue",
-  "displayName": "Noctivue",
-  "description": "Language support for Noctivue source and nestpkg package, lock, and workspace manifests",
-  "version": "0.1.1",
+  "displayName": "Noctivue Phoenix",
+  "description": "Noctivue Phoenix language support for source and nestpkg package, lock, and workspace manifests",
+  "version": "0.1.2",
   "publisher": "noctivue",
   "engines": {
     "vscode": "^1.91.0"
