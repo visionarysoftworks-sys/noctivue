@@ -71,6 +71,62 @@ fn ui_m2_standard_library_contract_runs() {
 }
 
 #[test]
+fn ui_dsl_without_runtime_lowering_fails_before_emitting_an_artifact() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let source =
+        std::env::temp_dir().join(format!("noct-ui-dsl-unlowered-{}.nv", std::process::id()));
+    let artifact = std::env::temp_dir().join(format!(
+        "noct-ui-dsl-unlowered-{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
+    std::fs::write(
+        &source,
+        r#"import @ui
+model Counter:
+    value: Int <- 0
+surface CounterView(counter: Counter):
+    button(label: "Increment"):
+        on tap [&mut counter](_event):
+            counter.value: counter.value + 1
+bind CounterView(Counter):
+    window(title: "Counter")
+"#,
+    )
+    .expect("write UI DSL build guard fixture");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .current_dir(&example_dir)
+        .output()
+        .expect("run native build for unlowered UI DSL");
+    let artifact_exists = artifact.exists();
+    let _ = std::fs::remove_file(&source);
+    let _ = std::fs::remove_file(&artifact);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "unlowered UI DSL must fail the native build:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("E0210")
+            && stderr.contains("not yet")
+            && stderr.contains("executable UI nodes"),
+        "build should report the explicit UI lowering diagnostic:\n{stderr}"
+    );
+    assert!(
+        !artifact_exists,
+        "failed UI DSL build must not leave a native artifact"
+    );
+}
+
+#[test]
 fn ui_m2_font_spec_wrapper_typechecks() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
