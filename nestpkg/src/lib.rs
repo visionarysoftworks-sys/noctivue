@@ -21,8 +21,16 @@ use std::path::{Component, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub package: Package,
+    pub syntax: Option<SyntaxProvider>,
     pub dependencies: Vec<Dependency>,
     pub dev_dependencies: Vec<Dependency>,
+}
+
+/// One compiler-owned syntax provider and the forms it registers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxProvider {
+    pub provider: String,
+    pub forms: Vec<String>,
 }
 
 /// A parsed `nestpkg.workspace` manifest.
@@ -1661,7 +1669,7 @@ pub fn validate_project_name(name: &str) -> Result<(), String> {
 fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, ManifestError> {
     reject_unknown(
         tree,
-        &["package", "dependencies", "dev_dependencies"],
+        &["package", "syntax", "dependencies", "dev_dependencies"],
         "manifest",
     )?;
     let (package_map, _) = take_map(tree, "package", true, "manifest")?.ok_or(ManifestError {
@@ -1727,6 +1735,55 @@ fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, Manif
     }
 
     let mut dependencies = Vec::new();
+    let syntax = match take_map(tree, "syntax", false, "manifest")? {
+        Some((syntax_map, syntax_line)) => {
+            reject_unknown(syntax_map, &["provider", "forms"], "syntax:")?;
+            let (provider, provider_line) = take_scalar(syntax_map, "provider", true, "syntax:")?
+                .ok_or(ManifestError {
+                    line: syntax_line,
+                    message: "syntax: is missing required key `provider`".to_string(),
+                })?;
+            if !valid_package_name(&provider) {
+                return Err(ManifestError {
+                    line: provider_line,
+                    message: format!("bad syntax provider `{provider}` (lowercase snake_case)"),
+                });
+            }
+            let forms = take_seq(syntax_map, "forms", true, "syntax:")?
+                .ok_or(ManifestError {
+                    line: syntax_line,
+                    message: "syntax: is missing required key `forms`".to_string(),
+                })?;
+            if forms.is_empty() {
+                return Err(ManifestError {
+                    line: syntax_line,
+                    message: "syntax: `forms` must not be empty".to_string(),
+                });
+            }
+            let mut seen_forms = HashSet::new();
+            let mut registered_forms = Vec::with_capacity(forms.len());
+            for (form, form_line) in forms {
+                if !valid_package_name(form) {
+                    return Err(ManifestError {
+                        line: *form_line,
+                        message: format!("bad syntax form `{form}` (lowercase snake_case)"),
+                    });
+                }
+                if !seen_forms.insert(form.as_str()) {
+                    return Err(ManifestError {
+                        line: *form_line,
+                        message: format!("duplicate syntax form `{form}`"),
+                    });
+                }
+                registered_forms.push(form.clone());
+            }
+            Some(SyntaxProvider {
+                provider,
+                forms: registered_forms,
+            })
+        }
+        None => None,
+    };
     if let Some((deps_map, _)) = take_map(tree, "dependencies", false, "manifest")? {
         for (dep_name, (node, line)) in deps_map {
             dependencies.push(dependency_of(dep_name, node, *line, "dependencies:")?);
@@ -1764,6 +1821,7 @@ fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, Manif
             edition,
             integration,
         },
+        syntax,
         dependencies,
         dev_dependencies,
     })
@@ -2200,6 +2258,14 @@ pub fn serialize_manifest(manifest: &Manifest) -> String {
     }
     if let Some(integration) = &manifest.package.integration {
         out.push_str(&render_integration(integration, 4));
+    }
+    if let Some(syntax) = &manifest.syntax {
+        out.push_str("syntax:\n");
+        out.push_str(&format!("    provider: {}\n", syntax.provider));
+        out.push_str("    forms:\n");
+        for form in &syntax.forms {
+            out.push_str(&format!("        - {form}\n"));
+        }
     }
     write_dep_table(&mut out, "dependencies", &manifest.dependencies);
     write_dep_table(&mut out, "dev_dependencies", &manifest.dev_dependencies);
@@ -2705,6 +2771,7 @@ x-notes:
     fn golden_manifest_parses_to_expected_schema() {
         let m = parse_manifest(GOLDEN_MANIFEST).expect("golden manifest must parse");
         assert_eq!(m.package.name, "myapp");
+        assert!(m.syntax.is_none());
         assert_eq!(
             m.package.version,
             SemVer {
@@ -2768,6 +2835,36 @@ x-notes:
         );
         assert_eq!(m.dev_dependencies.len(), 1);
         assert_eq!(m.dev_dependencies[0].name, "testkit");
+    }
+
+    #[test]
+    fn syntax_provider_manifest_round_trips_registered_forms() {
+        let text = "package:\n    name: ui\n    version: 0.1.0\nsyntax:\n    provider: ui\n    forms:\n        - surface\n        - button\n";
+        let manifest = parse_manifest(text).expect("syntax provider manifest");
+        assert_eq!(
+            manifest.syntax,
+            Some(SyntaxProvider {
+                provider: "ui".to_string(),
+                forms: vec!["surface".to_string(), "button".to_string()],
+            })
+        );
+        assert_eq!(serialize_manifest(&manifest), text);
+        assert_eq!(
+            parse_manifest(&serialize_manifest(&manifest)).expect("canonical manifest"),
+            manifest
+        );
+    }
+
+    #[test]
+    fn syntax_provider_manifest_rejects_empty_or_duplicate_forms() {
+        let empty = "package:\n    name: ui\n    version: 0.1.0\nsyntax:\n    provider: ui\n    forms:\n";
+        parse_manifest(empty).expect_err("empty forms must fail");
+
+        let duplicate = "package:\n    name: ui\n    version: 0.1.0\nsyntax:\n    provider: ui\n    forms:\n        - surface\n        - surface\n";
+        assert!(parse_manifest(duplicate)
+            .expect_err("duplicate forms must fail")
+            .to_string()
+            .contains("duplicate syntax form"));
     }
 
     #[test]

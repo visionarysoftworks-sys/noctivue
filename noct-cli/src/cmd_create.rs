@@ -171,6 +171,7 @@ fn scaffold(name: &str, root: &std::path::Path, template_ci: bool) -> Result<usi
             edition: None,
             integration: None,
         },
+        syntax: None,
         dependencies: Vec::new(),
         dev_dependencies: Vec::new(),
     };
