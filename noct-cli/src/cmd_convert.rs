@@ -485,6 +485,7 @@ fn function_expression(function: &FunctionDecl) -> Option<&Expr> {
         FunctionBody::Expr(expression) => Some(expression),
         FunctionBody::Block(block) if block.stmts.len() == 1 => match &block.stmts[0] {
             Stmt::Expr(expression) => Some(expression),
+            Stmt::Return(statement) => statement.value.as_ref(),
             _ => None,
         },
         FunctionBody::Block(_) => None,
@@ -624,7 +625,7 @@ fn print_help() {
     eprintln!(
         "usage: noct convert --report <file.nv> [file.nv ...]\n\
          \x20  noct convert --apply <file.nv> --output <new-file.nv>\n\
-         Reports parser diagnostics and proposes only proven-pure expression functions.\n\
+         Reports parser diagnostics and proposes only proven-pure single-result functions.\n\
          The input is never overwritten; unsupported functions are reported for review."
     );
 }

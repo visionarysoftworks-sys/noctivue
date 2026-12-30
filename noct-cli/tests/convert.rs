@@ -153,6 +153,46 @@ fn apply_marks_unexported_legacy_functions_private() {
 }
 
 #[test]
+fn apply_converts_pure_single_return_function() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    let source =
+        "export fn triple(n: Int) -> Int:\n    return n * 3\n\nmain():\n    println(\"{triple(4)}\")\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let converted = std::fs::read_to_string(&output_path).expect("read converted source");
+    assert!(converted.starts_with("derive triple(n: Int) -> Int:\n    return n * 3"));
+
+    let execution = run(&dir, &["run", output_path.to_str().expect("path is UTF-8")]);
+    assert_eq!(
+        execution.status.code(),
+        Some(0),
+        "converted program failed: {}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&execution.stdout), "12\n");
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn apply_refuses_to_overwrite_an_existing_output() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");
