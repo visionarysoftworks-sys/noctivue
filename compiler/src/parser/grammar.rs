@@ -593,17 +593,29 @@ impl<'a> Parser<'a> {
                             let item = Item::UiModel(self.parse_ui_model_decl()?);
                             Some(self.default_public(item))
                         }
+                        "model" if self.looks_like_ui_decl("model") => {
+                            self.parse_ui_decl_without_provider("model")
+                        }
                         "pulse" if self.ui_provider_enabled => {
                             let item = Item::UiPulse(self.parse_ui_pulse_decl()?);
                             Some(self.default_public(item))
+                        }
+                        "pulse" if self.looks_like_ui_decl("pulse") => {
+                            self.parse_ui_decl_without_provider("pulse")
                         }
                         "surface" if self.ui_provider_enabled => {
                             let item = Item::UiSurface(self.parse_ui_surface_decl()?);
                             Some(self.default_public(item))
                         }
+                        "surface" if self.looks_like_ui_decl("surface") => {
+                            self.parse_ui_decl_without_provider("surface")
+                        }
                         "bind" if self.ui_provider_enabled => {
                             let item = Item::UiBind(self.parse_ui_bind_decl()?);
                             Some(self.default_public(item))
+                        }
+                        "bind" if self.looks_like_ui_decl("bind") => {
+                            self.parse_ui_decl_without_provider("bind")
                         }
                         _ => self.parse_bare_decl_or_expr_item(),
                     }
@@ -630,6 +642,40 @@ impl<'a> Parser<'a> {
         } else {
             Item::Public(Box::new(item))
         }
+    }
+
+    fn looks_like_ui_decl(&self, role: &str) -> bool {
+        if !matches!(self.peek2(), Token::Ident(_)) {
+            return false;
+        }
+        match role {
+            "model" => *self.peek3() == Token::Colon,
+            "surface" => matches!(self.peek3(), Token::Colon | Token::LParen),
+            "pulse" | "bind" => *self.peek3() == Token::LParen,
+            _ => false,
+        }
+    }
+
+    fn parse_ui_decl_without_provider(&mut self, role: &str) -> Option<Item> {
+        let provider_was_enabled = self.ui_provider_enabled;
+        self.ui_provider_enabled = true;
+        let item = match role {
+            "model" => self
+                .parse_ui_model_decl()
+                .map(|declaration| Item::UiModel(declaration)),
+            "pulse" => self
+                .parse_ui_pulse_decl()
+                .map(|declaration| Item::UiPulse(declaration)),
+            "surface" => self
+                .parse_ui_surface_decl()
+                .map(|declaration| Item::UiSurface(declaration)),
+            "bind" => self
+                .parse_ui_bind_decl()
+                .map(|declaration| Item::UiBind(declaration)),
+            _ => None,
+        };
+        self.ui_provider_enabled = provider_was_enabled;
+        item.map(|item| self.default_public(item))
     }
 
     // ─────────────────────────────────────────────────────────────────────────

@@ -19,6 +19,7 @@
 //! | E0204 | Unknown struct field                         |
 //! | E0205 | `break`/`continue` outside a loop              |
 //! | E0210 | UI syntax parsed but not lowered              |
+//! | E0211 | UI declarations require `import @ui`           |
 
 use std::collections::{HashMap, HashSet};
 
@@ -1617,6 +1618,16 @@ impl<'s> TypeChecker<'s> {
                 Item::UiBind(binding) => ("bind", &binding.span),
                 _ => continue,
             };
+            if !self.ui_provider_enabled {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "UI `{role}` declarations require `import @ui` in this file"
+                    ))
+                    .with_span(span.clone(), "UI provider not imported")
+                    .with_code("E0211"),
+                );
+                continue;
+            }
             self.sink.emit(
                 Diagnostic::error(format!(
                     "UI `{role}` declarations are typed but not yet lowered to executable UI nodes"

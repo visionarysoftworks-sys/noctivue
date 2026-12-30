@@ -92,6 +92,25 @@ bind CounterView(Counter):
 }
 
 #[test]
+fn ui_declarations_require_an_explicit_provider_import() {
+    let sink = typecheck_source(
+        r#"model Counter:
+    value: Int <- 0
+surface CounterView(counter: Counter):
+    text(value: "Counter")
+"#,
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .all(|diagnostic| diagnostic.code.as_deref() == Some("E0211")),
+        "expected only the missing provider-import diagnostic: {:?}",
+        sink.diagnostics()
+    );
+    assert_eq!(sink.diagnostics().len(), 2);
+}
+
+#[test]
 fn ui_model_fields_and_pulses_typecheck_against_model_types() {
     let source = r#"import @ui
 model Counter:
