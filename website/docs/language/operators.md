@@ -201,8 +201,8 @@ these docs teach; iterate it instead.
 shift main():
     var x: 5
     let reference: &x
-    let pointer: &raw const x
     unsafe:
+        let pointer: &raw const x
         println("{*pointer}")
 ```
 

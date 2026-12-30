@@ -192,6 +192,17 @@ fn visit_expr(expr: &Expr, visitor: &mut impl AstVisitor) {
             }
         }
         Expr::Closure(closure) => visit_expr(&closure.body, visitor),
+        Expr::If(if_expr) => {
+            visit_expr(&if_expr.condition, visitor);
+            visit_block(&if_expr.then_block, visitor);
+            for (condition, block) in &if_expr.else_if_clauses {
+                visit_expr(condition, visitor);
+                visit_block(block, visitor);
+            }
+            if let Some(block) = &if_expr.else_block {
+                visit_block(block, visitor);
+            }
+        }
         Expr::Route(route) => {
             visit_expr(&route.scrutinee, visitor);
             for arm in &route.arms {

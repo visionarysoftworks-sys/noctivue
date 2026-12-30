@@ -517,6 +517,8 @@ pub enum Expr {
     Tuple(Vec<Expr>, Span),
     /// Closure: `|params| body`
     Closure(ClosureExpr),
+    /// Conditional expression: `if condition: then else: ...`
+    If(Box<IfStmt>),
     /// Exhaustive, ordered value-producing route.
     Route(Box<RouteExpr>),
     /// Spread expression: `...expr`
@@ -540,6 +542,7 @@ impl Expr {
             Expr::ListLit(e) => e.span.clone(),
             Expr::Tuple(_, s) => s.clone(),
             Expr::Closure(e) => e.span.clone(),
+            Expr::If(e) => e.span.clone(),
             Expr::Route(e) => e.span.clone(),
             Expr::Spread(e) => e.span.clone(),
         }

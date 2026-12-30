@@ -134,6 +134,7 @@ fn classify_item(item: Item, status: &HashMap<String, ClassificationStatus>) -> 
         Item::Public(inner) => Item::Public(Box::new(classify_item(*inner, status))),
         Item::Private(inner) => Item::Private(Box::new(classify_item(*inner, status))),
         Item::Export(inner) => Item::Export(Box::new(classify_item(*inner, status))),
+        Item::BareDecl(decl) if decl.name == "_ffi" => Item::BareDecl(decl),
         Item::BareDecl(decl) => match status.get(&decl.name) {
             Some(ClassificationStatus::Known(Classification::Struct(s))) => Item::Struct(s.clone()),
             Some(ClassificationStatus::Known(Classification::Function(f))) => {

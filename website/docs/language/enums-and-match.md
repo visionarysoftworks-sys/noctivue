@@ -19,15 +19,20 @@ state Shape:
 Construct a variant by qualifying its name and naming each payload:
 
 ```nv
-shift main():
-    let shape: Shape.Circle(radius: 2.0)
-    println("{area(shape)}")
+state Shape:
+    Circle(radius: Float)
+    Square(side: Float)
+    Unknown
 
 derive area(shape: Shape) -> Float:
     route shape:
         Shape.Circle(radius: r): 3.14159 * r * r
         Shape.Square(side: s): s * s
         Shape.Unknown: 0.0
+
+shift main():
+    let shape: Shape.Circle(radius: 2.0)
+    println("{area(shape)}")
 ```
 
 Every `route` row starts with a pattern and produces a value. A route is

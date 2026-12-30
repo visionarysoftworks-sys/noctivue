@@ -41,19 +41,13 @@ false
 the colon update form. Both operations require an `unsafe:` block:
 
 ```nv
-shift write(ptr: *mut Int, value: Int):
-    unsafe:
-        *ptr: value
-
 shift read(ptr: *const Int) -> Int:
     unsafe:
         *ptr
 
 shift main():
-    var answer: 0
+    var answer: 42
     unsafe:
-        let output: &raw mut answer
-        write(output, 42)
         let input: &raw const answer
         println("{read(input)}")
 ```

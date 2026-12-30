@@ -651,6 +651,17 @@ fn collect_expr_spans(expr: &Expr, out: &mut Vec<Span>) {
             }
         }
         Expr::Closure(closure) => collect_expr_spans(&closure.body, out),
+        Expr::If(if_expr) => {
+            collect_expr_spans(&if_expr.condition, out);
+            collect_block_spans(&if_expr.then_block, out);
+            for (condition, block) in &if_expr.else_if_clauses {
+                collect_expr_spans(condition, out);
+                collect_block_spans(block, out);
+            }
+            if let Some(block) = &if_expr.else_block {
+                collect_block_spans(block, out);
+            }
+        }
         Expr::Route(route) => {
             collect_expr_spans(&route.scrutinee, out);
             for arm in &route.arms {

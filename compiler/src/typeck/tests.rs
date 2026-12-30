@@ -289,6 +289,35 @@ derive describe(point: Point) -> String:
 }
 
 #[test]
+fn redesign_if_expression_typechecks() {
+    let source = r#"
+derive label(value: Int) -> String:
+    let label: if value > 0: "positive" else: "non-positive"
+    label
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(!has_errors(&sink), "if expression should type-check: {:?}", sink.diagnostics());
+}
+
+#[test]
+fn redesign_ffi_block_registers_foreign_functions() {
+    let source = r#"
+ffi:
+    GetStdHandle(kind: Int) -> Int
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(!has_errors(&sink), "ffi block should type-check: {:?}", sink.diagnostics());
+}
+
+#[test]
 fn redesign_archetype_named_constructor_calls() {
     let source = r#"
 archetype Item:

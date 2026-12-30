@@ -1303,6 +1303,7 @@ fn expr_span(e: &Expr) -> compiler::diagnostics::Span {
         Expr::ListLit(l) => l.span.clone(),
         Expr::Tuple(_, span) => span.clone(),
         Expr::Closure(c) => c.span.clone(),
+        Expr::If(if_expr) => if_expr.span.clone(),
         Expr::Route(route) => route.span.clone(),
         Expr::Spread(s) => s.span.clone(),
     }
@@ -1642,8 +1643,47 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
             };
             format!("\\{captures}{params} => {}", print_expr(&c.body, cx))
         }
+        Expr::If(if_expr) => print_if_expr(if_expr, cx),
         Expr::Spread(s) => format!("...{}", print_expr(&s.expr, cx)),
     }
+}
+
+fn print_inline_block_expr(block: &Block, cx: &mut Cx) -> String {
+    block
+        .stmts
+        .iter()
+        .rev()
+        .find_map(|stmt| match stmt {
+            Stmt::Expr(expr) => Some(print_expr(expr, cx)),
+            Stmt::Return(return_stmt) => return_stmt
+                .value
+                .as_ref()
+                .map(|expr| format!("return {}", print_expr(expr, cx))),
+            _ => None,
+        })
+        .unwrap_or_else(|| "()".to_string())
+}
+
+fn print_if_expr(if_expr: &IfStmt, cx: &mut Cx) -> String {
+    let mut out = format!(
+        "if {}: {}",
+        print_expr(&if_expr.condition, cx),
+        print_inline_block_expr(&if_expr.then_block, cx)
+    );
+    for (condition, block) in &if_expr.else_if_clauses {
+        out.push_str(&format!(
+            " else if {}: {}",
+            print_expr(condition, cx),
+            print_inline_block_expr(block, cx)
+        ));
+    }
+    if let Some(block) = &if_expr.else_block {
+        out.push_str(&format!(
+            " else: {}",
+            print_inline_block_expr(block, cx)
+        ));
+    }
+    out
 }
 
 fn print_route_expr(route: &RouteExpr, cx: &mut Cx) -> String {
@@ -2238,6 +2278,21 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
                     .iter()
                     .zip(&y.arms)
                     .all(|(p, q)| ast_eq_match_arm(p, q))
+        }
+        (Expr::If(x), Expr::If(y)) => {
+            ast_eq_expr(&x.condition, &y.condition)
+                && ast_eq_block(&x.then_block, &y.then_block)
+                && x.else_if_clauses.len() == y.else_if_clauses.len()
+                && x
+                    .else_if_clauses
+                    .iter()
+                    .zip(&y.else_if_clauses)
+                    .all(|((cx, bx), (cy, by))| ast_eq_expr(cx, cy) && ast_eq_block(bx, by))
+                && match (&x.else_block, &y.else_block) {
+                    (None, None) => true,
+                    (Some(left), Some(right)) => ast_eq_block(left, right),
+                    _ => false,
+                }
         }
         (Expr::Spread(x), Expr::Spread(y)) => ast_eq_expr(&x.expr, &y.expr),
         _ => false,

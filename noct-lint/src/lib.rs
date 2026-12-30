@@ -641,6 +641,16 @@ fn collect_expr_refs(expr: &Expr, refs: &mut HashSet<String>) {
             }
         }
         Expr::Closure(c) => collect_expr_refs(&c.body, refs),
+        Expr::If(if_expr) => {
+            collect_expr_refs(&if_expr.condition, refs);
+            collect_block_refs(&if_expr.then_block, refs);
+            for (_, block) in &if_expr.else_if_clauses {
+                collect_block_refs(block, refs);
+            }
+            if let Some(block) = &if_expr.else_block {
+                collect_block_refs(block, refs);
+            }
+        }
         Expr::Route(route) => {
             collect_expr_refs(&route.scrutinee, refs);
             for arm in &route.arms {

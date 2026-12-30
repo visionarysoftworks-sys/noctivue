@@ -4455,6 +4455,13 @@ impl Interpreter {
 
     fn eval_member(&self, obj: Value, field: &str) -> std::result::Result<Value, RuntimeError> {
         match obj {
+            Value::Pointer(pointer) => {
+                let inner = pointer
+                    .lock()
+                    .map_err(|_| RuntimeError::Panic("pointer lock poisoned".to_string()))?
+                    .clone();
+                self.eval_member(inner, field)
+            }
             Value::Struct { fields, name } => fields
                 .get(field)
                 .cloned()

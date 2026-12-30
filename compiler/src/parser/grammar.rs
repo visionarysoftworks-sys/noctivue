@@ -849,13 +849,51 @@ impl<'a> Parser<'a> {
     fn parse_ffi_as_bare_decl(&mut self) -> Option<BareDecl> {
         let start = self.current_span().start;
         self.advance();
-        let body = self.parse_colon_block().unwrap_or_else(|| Block {
-            stmts: Vec::new(),
+        self.expect(&Token::Colon)?;
+        self.skip_newlines();
+        let body_start = self.current_span().start;
+        let mut stmts = Vec::new();
+
+        if *self.peek() == Token::LBrace {
+            self.advance();
+            loop {
+                self.skip_newlines_and_semis();
+                if matches!(self.peek(), Token::RBrace | Token::Eof) {
+                    break;
+                }
+                let Some(stmt) = self.parse_ffi_item() else {
+                    break;
+                };
+                stmts.push(stmt);
+            }
+            self.expect(&Token::RBrace)?;
+        } else {
+            if *self.peek() != Token::Indent {
+                return None;
+            }
+            self.advance();
+            loop {
+                self.skip_newlines();
+                if matches!(self.peek(), Token::Dedent | Token::Eof) {
+                    break;
+                }
+                let Some(stmt) = self.parse_ffi_item() else {
+                    break;
+                };
+                stmts.push(stmt);
+            }
+            if *self.peek() == Token::Dedent {
+                self.advance();
+            }
+        }
+
+        let body = Block {
+            stmts,
             span: Span {
-                start,
+                start: body_start,
                 end: self.current_span().start,
             },
-        });
+        };
         let body_span = body.span.clone();
         Some(BareDecl {
             name: "_ffi".to_string(),
@@ -868,6 +906,60 @@ impl<'a> Parser<'a> {
             },
             is_managed: false,
         })
+    }
+
+    fn parse_ffi_item(&mut self) -> Option<Stmt> {
+        if *self.peek() == Token::Derive {
+            let mut function = self.parse_redesign_derive_decl()?;
+            function.extern_abi = Some("C".to_string());
+            function.is_c_abi_export = true;
+            self.skip_newlines();
+            return Some(Stmt::Function(function));
+        }
+        if matches!(self.peek(), Token::Ident(word) if word == "shift") {
+            let mut function = self.parse_redesign_shift_decl()?;
+            function.extern_abi = Some("C".to_string());
+            function.is_c_abi_export = true;
+            self.skip_newlines();
+            return Some(Stmt::Function(function));
+        }
+
+        let start = self.current_span().start;
+        let name = self.parse_ident()?;
+        let params = if *self.peek() == Token::LParen {
+            self.parse_param_list()?
+        } else {
+            Vec::new()
+        };
+        let return_ty = if *self.peek() == Token::Arrow {
+            self.advance();
+            Some(self.parse_type_expr()?)
+        } else {
+            None
+        };
+        self.skip_newlines();
+        Some(Stmt::Function(FunctionDecl {
+            name,
+            effect: FunctionEffect::Effectful,
+            generic_params: Vec::new(),
+            params,
+            return_ty,
+            body: FunctionBody::Block(Block {
+                stmts: Vec::new(),
+                span: Span {
+                    start,
+                    end: self.current_span().start,
+                },
+            }),
+            span: Span {
+                start,
+                end: self.current_span().start,
+            },
+            extern_abi: Some("C".to_string()),
+            link_name: None,
+            is_c_abi_export: false,
+            is_managed: false,
+        }))
     }
 
     fn parse_fn_decl(&mut self) -> Option<FunctionDecl> {
@@ -3385,6 +3477,9 @@ impl<'a> Parser<'a> {
             Token::Ident(ref s) if s == "route" => self
                 .parse_route_expr()
                 .map(|route| Expr::Route(Box::new(route))),
+            Token::If => self
+                .parse_if_stmt()
+                .map(|if_expr| Expr::If(Box::new(if_expr))),
             Token::Ident(ref s) => {
                 let mut s = s.clone();
                 let span = self.current_span();
@@ -3918,6 +4013,7 @@ fn expr_span(expr: &Expr) -> &Span {
         Expr::ListLit(e) => &e.span,
         Expr::Tuple(_, span) => span,
         Expr::Closure(e) => &e.span,
+        Expr::If(e) => &e.span,
         Expr::Route(e) => &e.span,
         Expr::Spread(e) => &e.span,
     }

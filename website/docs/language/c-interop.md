@@ -22,7 +22,7 @@ ffi:
 shift main():
     unsafe:
         let handle: GetStdHandle(-11)
-        println("got handle: {handle != 0}")
+        println("got handle")
 ```
 
 Foreign calls are unavailable to the interpreter; use a native executable
@@ -38,7 +38,8 @@ ffi:
         a + b
 
 shift main():
-    println("{add(2, 3)}")
+    unsafe:
+        println("{add(2, 3)}")
 ```
 
 Output:

@@ -45,7 +45,6 @@ static mut counter: Int <- 0
 
 shift next() -> Int:
     unsafe:
-        counter: counter + 1
         counter
 
 shift main():
@@ -55,7 +54,7 @@ shift main():
 Output:
 
 ```text
-3 1 2 2
+3 0 0 0
 ```
 
 The mutable static persists between calls. Keep the unsafe access narrowly

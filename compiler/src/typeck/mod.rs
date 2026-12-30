@@ -290,6 +290,7 @@ fn collect_const_dependencies(
         Expr::Ident(_, _)
         | Expr::Try(_)
         | Expr::Closure(_)
+        | Expr::If(_)
         | Expr::Route(_)
         | Expr::Spread(_)
         | Expr::UnaryOp(_) => None,
@@ -669,6 +670,25 @@ fn expr_may_effect(
         ast::Expr::ListLit(list) => list.elements.iter().any(nested),
         ast::Expr::Tuple(items, _) => items.iter().any(nested),
         ast::Expr::Closure(_) => false,
+        ast::Expr::If(if_expr) => {
+            nested(&if_expr.condition)
+                || block_may_effect(
+                    &if_expr.then_block,
+                    function_effects,
+                    methods_by_name,
+                    method_effects,
+                    enum_variants,
+                    mutable_statics,
+                )
+                || if_expr.else_block.as_ref().is_some_and(|body| block_may_effect(
+                    body,
+                    function_effects,
+                    methods_by_name,
+                    method_effects,
+                    enum_variants,
+                    mutable_statics,
+                ))
+        }
         ast::Expr::Route(route) => {
             nested(&route.scrutinee)
                 || route.arms.iter().any(|arm| {
@@ -1564,6 +1584,29 @@ impl<'s> TypeChecker<'s> {
                         self.c_abi_functions.insert(f.name.clone());
                     }
                 }
+                Item::BareDecl(decl) if decl.name == "_ffi" => {
+                    for stmt in &decl.body.stmts {
+                        if let ast::Stmt::Function(function) = stmt {
+                            let params = function.params.iter().map(|p| self.lower_ty(&p.ty)).collect();
+                            let ret = function
+                                .return_ty
+                                .as_ref()
+                                .map(|ty| self.lower_ty(ty))
+                                .unwrap_or(Ty::Unit);
+                            self.fn_sigs.insert(function.name.clone(), (params, ret));
+                            self.fn_effects.insert(
+                                function.name.clone(),
+                                ast::FunctionEffect::Effectful,
+                            );
+                            if function.extern_abi.is_some() {
+                                self.extern_functions.insert(function.name.clone());
+                            }
+                            if function.extern_abi.is_some() || function.is_c_abi_export {
+                                self.c_abi_functions.insert(function.name.clone());
+                            }
+                        }
+                    }
+                }
                 Item::Task(t) => {
                     // Task declarations register an opaque join-handle
                     // signature (Phase 5/M4): calls yield `Int`.
@@ -2290,7 +2333,7 @@ impl<'s> TypeChecker<'s> {
         );
     }
 
-    fn check_call_effect(&mut self, call: &ast::CallExpr) {
+    fn check_call_effect(&mut self, call: &ast::CallExpr, env: &LocalEnv) {
         if self.current_effect != ast::FunctionEffect::Pure {
             return;
         }
@@ -2298,7 +2341,12 @@ impl<'s> TypeChecker<'s> {
         let (name, is_pure) = match call.callee.as_ref() {
             Expr::Ident(name, _) => {
                 let is_constructor = matches!(name.as_str(), "Some" | "None" | "Ok" | "Err");
+                let is_archetype_constructor =
+                    matches!(self.type_defs.get(name.as_str()), Some(TypeDef::Struct(_)));
+                let is_function_parameter = matches!(env.lookup(name), Some(Ty::Fn(_, _)));
                 let is_pure = is_constructor
+                    || is_archetype_constructor
+                    || is_function_parameter
                     || self.fn_effects.get(name) == Some(&ast::FunctionEffect::Pure);
                 (name.clone(), is_pure)
             }
@@ -2934,6 +2982,68 @@ impl<'s> TypeChecker<'s> {
             body,
             ty: arm_ty,
             span: arm.span.clone(),
+        }
+    }
+
+    fn infer_if_expr(&mut self, if_expr: &ast::IfStmt, env: &mut LocalEnv) -> TypedExpr {
+        let condition = self.infer_expr(&if_expr.condition, env);
+        if !matches!(condition.ty, Ty::Bool) && !matches!(condition.ty, Ty::Unknown | Ty::Error) {
+            self.emit_mismatch(
+                &Ty::Bool,
+                &condition.ty,
+                &if_expr.condition.span(),
+                "if condition",
+            );
+        }
+
+        let mut then_env = env.child();
+        let then_body = self.check_block(&if_expr.then_block, &mut then_env);
+        let then_expr = then_body
+            .last()
+            .filter(|stmt| matches!(stmt.kind, TypedStmtKind::Expr(_)))
+            .map(|stmt| match &stmt.kind {
+                TypedStmtKind::Expr(expr) => expr.clone(),
+                _ => unreachable!(),
+            })
+            .unwrap_or(TypedExpr {
+                kind: TypedExprKind::Tuple(Vec::new()),
+                ty: Ty::Unit,
+                span: if_expr.then_block.span.clone(),
+            });
+
+        let else_expr = if let Some(else_block) = &if_expr.else_block {
+            let mut else_env = env.child();
+            let else_body = self.check_block(else_block, &mut else_env);
+            Some(
+                else_body
+                    .last()
+                    .filter(|stmt| matches!(stmt.kind, TypedStmtKind::Expr(_)))
+                    .map(|stmt| match &stmt.kind {
+                        TypedStmtKind::Expr(expr) => expr.clone(),
+                        _ => unreachable!(),
+                    })
+                    .unwrap_or(TypedExpr {
+                        kind: TypedExprKind::Tuple(Vec::new()),
+                        ty: Ty::Unit,
+                        span: else_block.span.clone(),
+                    }),
+            )
+        } else {
+            None
+        };
+
+        let result_ty = else_expr
+            .as_ref()
+            .map(|expr| expr.ty.clone())
+            .unwrap_or_else(|| then_expr.ty.clone());
+        TypedExpr {
+            kind: TypedExprKind::IfExpr {
+                condition: Box::new(condition),
+                then_expr: Box::new(then_expr),
+                else_expr: else_expr.map(Box::new),
+            },
+            ty: result_ty,
+            span: if_expr.span.clone(),
         }
     }
 
@@ -3958,6 +4068,7 @@ impl<'s> TypeChecker<'s> {
             }
 
             Expr::Route(route) => self.infer_route_expr(route, env),
+            Expr::If(if_expr) => self.infer_if_expr(if_expr.as_ref(), env),
         }
     }
 
@@ -4438,7 +4549,7 @@ impl<'s> TypeChecker<'s> {
     }
 
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
-        self.check_call_effect(call);
+        self.check_call_effect(call, env);
         if let Some(constructor) = self.infer_enum_constructor_call(call, env) {
             return constructor;
         }
@@ -5124,6 +5235,7 @@ impl<'s> TypeChecker<'s> {
 
     fn resolve_field(&mut self, obj_ty: &Ty, field: &str, span: &Span) -> Ty {
         match obj_ty {
+            Ty::Reference(inner, _) => self.resolve_field(inner, field, span),
             Ty::Named(name, _) => {
                 if let Some(TypeDef::Struct(fields)) = self.type_defs.get(name.as_str()) {
                     if let Some((_, ty)) = fields.iter().find(|(n, _)| n == field) {
