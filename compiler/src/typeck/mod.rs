@@ -7144,6 +7144,12 @@ pub fn ui_component_properties(name: &str) -> Vec<&'static str> {
         .unwrap_or_default()
 }
 
+pub fn ui_component_events(name: &str) -> Vec<&'static str> {
+    ui_component_spec(name)
+        .map(|spec| spec.events.to_vec())
+        .unwrap_or_default()
+}
+
 fn ui_token_member_exists(family: &str, member: &str) -> bool {
     ui_token_members(family).contains(&member)
 }

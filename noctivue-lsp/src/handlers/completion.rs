@@ -151,6 +151,22 @@ fn ui_provider_completions(
     }
 
     let source = &analysis.source;
+    if let Some((component, prefix)) = ui_event_context(analysis, offset) {
+        let prefix = prefix.to_lowercase();
+        return Some(
+            compiler::typeck::ui_component_events(&component)
+                .into_iter()
+                .filter(|event| event.to_lowercase().starts_with(&prefix))
+                .map(|event| CompletionItem {
+                    label: event.to_string(),
+                    kind: Some(CompletionItemKind::EVENT),
+                    detail: Some(format!("`{component}` event")),
+                    ..Default::default()
+                })
+                .collect(),
+        );
+    }
+
     if let Some((component, prefix)) = ui_property_context(source, offset) {
         let prefix = prefix.to_lowercase();
         return Some(
@@ -187,6 +203,58 @@ fn ui_provider_completions(
             })
             .collect(),
     )
+}
+
+fn ui_event_context(analysis: &AnalysisResult, offset: usize) -> Option<(String, String)> {
+    let line_start = analysis.source[..offset]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let line_prefix = &analysis.source[line_start..offset];
+    let event_prefix = line_prefix.trim_start().strip_prefix("on ")?;
+    if !event_prefix.chars().all(is_identifier_char) {
+        return None;
+    }
+
+    struct EventOwner {
+        offset: usize,
+        found: Option<(usize, String)>,
+    }
+
+    impl AstVisitor for EventOwner {
+        fn expr(&mut self, expression: &Expr) {
+            let Expr::Call(call) = expression else {
+                return;
+            };
+            let Expr::Ident(name, _) = call.callee.as_ref() else {
+                return;
+            };
+            let Some(block) = &call.trailing_block else {
+                return;
+            };
+            if block.span.start <= self.offset
+                && self.offset <= block.span.end
+                && !compiler::typeck::ui_component_events(name).is_empty()
+            {
+                let width = block.span.end - block.span.start;
+                if self
+                    .found
+                    .as_ref()
+                    .is_none_or(|(current_width, _)| width < *current_width)
+                {
+                    self.found = Some((width, name.clone()));
+                }
+            }
+        }
+    }
+
+    let mut owner = EventOwner {
+        offset,
+        found: None,
+    };
+    ast_util::visit_program(&analysis.resolved, &mut owner);
+    owner
+        .found
+        .map(|(_, component)| (component, event_prefix.trim().to_string()))
 }
 
 fn inside_ui_surface(items: &[Item], offset: usize) -> bool {
@@ -1207,6 +1275,21 @@ mod tests {
         let analysis = compiler::analysis::analyze_file("ui.nv", source);
         let offset = source.find("col").expect("component name");
         assert!(ui_provider_completions(&analysis, offset).is_none());
+    }
+
+    #[test]
+    fn ui_event_completions_follow_the_enclosing_component_contract() {
+        let source = "import @ui\nsurface View:\n    button(label: \"Open\"):\n        on tap [](_event):\n            1\n";
+        let analysis = compiler::analysis::analyze_file("ui.nv", source);
+        let offset = source.find("tap").expect("event name") + 2;
+        let items = ui_provider_completions(&analysis, offset).expect("event completion");
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["tap"]
+        );
     }
 
     #[test]
