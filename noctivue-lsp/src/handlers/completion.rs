@@ -18,6 +18,7 @@
 //!   plus `index.members(type)`. The HIR lookup unwraps wrappers
 //!   (`Option<User>` completes `User`'s members) - a heuristic, not
 //!   monomorphisation.
+//!   `@ui` token families use the compiler's registered member table.
 //! - **Import paths** (`import ` / `import @` / `import a::`): module
 //!   segments derived from the index's known files (package directory name
 //!   plus the path under `<package>/lib`), and stdlib package/module names
@@ -83,6 +84,9 @@ fn complete(
     let Some(offset) = LineIndex::new(text).position_to_byte(text, position) else {
         return general_completions(analysis);
     };
+    if let Some(items) = ui_token_completions(analysis, offset) {
+        return items;
+    }
     if let Some(items) = member_completions(context, uri, analysis, offset) {
         return items;
     }
@@ -103,6 +107,33 @@ fn general_completions(analysis: &AnalysisResult) -> Vec<CompletionItem> {
         .into_iter()
         .map(completion_to_lsp)
         .collect()
+}
+
+fn ui_token_completions(analysis: &AnalysisResult, offset: usize) -> Option<Vec<CompletionItem>> {
+    let member = member_context(&analysis.source, offset)?;
+    let has_ui_import = analysis.resolved.imports.iter().any(|import| {
+        import.path.len() == 1 && import.path.first().is_some_and(|part| part == "@ui")
+    });
+    if !has_ui_import {
+        return None;
+    }
+    let members = compiler::typeck::ui_token_members(&member.base);
+    if members.is_empty() {
+        return None;
+    }
+    let prefix = member.partial.to_lowercase();
+    Some(
+        members
+            .iter()
+            .filter(|name| name.to_lowercase().starts_with(&prefix))
+            .map(|name| CompletionItem {
+                label: (*name).to_string(),
+                kind: Some(CompletionItemKind::ENUM_MEMBER),
+                detail: Some(format!("built-in {} token", member.base)),
+                ..Default::default()
+            })
+            .collect(),
+    )
 }
 
 // ── Member access ──────────────────────────────────────────────────────────
@@ -996,6 +1027,19 @@ fn collect_stmt_annotations(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_token_members_complete_only_with_the_provider_import() {
+        let source = "import @ui\nfn spacing() -> Space:\n    Space.La";
+        let analysis = compiler::analysis::analyze_file("ui.nv", source);
+        let items = ui_token_completions(&analysis, source.len()).expect("UI member completion");
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["Large"]);
+
+        let source = "fn spacing() -> Space:\n    Space.La";
+        let analysis = compiler::analysis::analyze_file("ui.nv", source);
+        assert!(ui_token_completions(&analysis, source.len()).is_none());
+    }
 
     #[test]
     fn member_context_splits_base_and_partial() {

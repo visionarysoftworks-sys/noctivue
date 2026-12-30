@@ -6738,35 +6738,32 @@ fn is_ui_token_family(name: &str) -> bool {
     )
 }
 
-fn ui_token_member_exists(family: &str, member: &str) -> bool {
+pub fn ui_token_members(family: &str) -> &'static [&'static str] {
     match family {
-        "Space" => matches!(
-            member,
-            "XSmall" | "Small" | "Medium" | "Large" | "XLarge" | "XXLarge"
-        ),
-        "Color" => matches!(
-            member,
-            "Background"
-                | "Surface"
-                | "Foreground"
-                | "Muted"
-                | "Accent"
-                | "Border"
-                | "Danger"
-                | "Success"
-                | "Warning"
-                | "Focus"
-        ),
-        "Typography" => matches!(member, "Caption" | "Body" | "Subtitle" | "Title" | "Display"),
-        "Shape" => matches!(member, "Small" | "Medium" | "Large"),
-        "Elevation" => matches!(member, "Flat" | "Low" | "High"),
-        "Tone" => matches!(
-            member,
-            "Default" | "Muted" | "Primary" | "Danger" | "Success" | "Warning"
-        ),
-        "Theme" => matches!(member, "Noctivue" | "Native"),
-        _ => false,
+        "Space" => &["XSmall", "Small", "Medium", "Large", "XLarge", "XXLarge"],
+        "Color" => &[
+            "Background",
+            "Surface",
+            "Foreground",
+            "Muted",
+            "Accent",
+            "Border",
+            "Danger",
+            "Success",
+            "Warning",
+            "Focus",
+        ],
+        "Typography" => &["Caption", "Body", "Subtitle", "Title", "Display"],
+        "Shape" => &["Small", "Medium", "Large"],
+        "Elevation" => &["Flat", "Low", "High"],
+        "Tone" => &["Default", "Muted", "Primary", "Danger", "Success", "Warning"],
+        "Theme" => &["Noctivue", "Native"],
+        _ => &[],
     }
+}
+
+fn ui_token_member_exists(family: &str, member: &str) -> bool {
+    ui_token_members(family).contains(&member)
 }
 
 fn valid_ui_icon_name(name: &str) -> bool {
