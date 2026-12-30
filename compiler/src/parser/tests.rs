@@ -979,6 +979,27 @@ fn member_access() {
 }
 
 #[test]
+fn call_result_member_access_inside_call_arguments() {
+    let prog = parse_clean(
+        "fn f(): assert(navigate(route).current == \"home\", \"navigation should restore route\")\n",
+    );
+    let Item::Function(function) = &prog.items[0] else {
+        panic!("expected function");
+    };
+    let FunctionBody::Expr(Expr::Call(assertion)) = &function.body else {
+        panic!("expected assert call");
+    };
+    let Expr::BinOp(comparison) = &assertion.args[0].value else {
+        panic!("expected field comparison");
+    };
+    assert!(matches!(
+        comparison.left.as_ref(),
+        Expr::Member(member)
+            if matches!(member.object.as_ref(), Expr::Call(_)) && member.field == "current"
+    ));
+}
+
+#[test]
 fn call_with_named_arg() {
     let prog = parse_clean("fn f(): greet(name: \"Alice\")\n");
     if let Item::Function(f) = &prog.items[0] {

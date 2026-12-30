@@ -166,6 +166,36 @@ impl<'a> Parser<'a> {
         false
     }
 
+    fn route_body_colon_ahead(&self) -> bool {
+        let mut closers = Vec::new();
+        for token in self
+            .tokens
+            .iter()
+            .skip(self.pos + 1)
+            .map(|token| &token.node)
+        {
+            match token {
+                Token::LParen => closers.push(Token::RParen),
+                Token::LBracket => closers.push(Token::RBracket),
+                Token::LBrace => closers.push(Token::RBrace),
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    if closers.pop().is_none() {
+                        return false;
+                    }
+                }
+                Token::Colon if closers.is_empty() => return true,
+                Token::Newline | Token::Indent | Token::Dedent | Token::Eof
+                    if closers.is_empty() =>
+                {
+                    return false;
+                }
+                Token::Comma | Token::Semi if closers.is_empty() => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn current_span(&self) -> Span {
         self.peek_spanned().span.clone()
     }
@@ -4025,9 +4055,14 @@ impl<'a> Parser<'a> {
                     },
                 }))
             }
-            Token::Ident(ref s) if s == "route" => self
-                .parse_route_expr()
-                .map(|route| Expr::Route(Box::new(route))),
+            Token::Ident(ref s)
+                if s == "route"
+                    && !matches!(self.peek2(), Token::Dot | Token::ColonColon)
+                    && self.route_body_colon_ahead() =>
+            {
+                self.parse_route_expr()
+                    .map(|route| Expr::Route(Box::new(route)))
+            }
             Token::If => self
                 .parse_if_stmt()
                 .map(|if_expr| Expr::If(Box::new(if_expr))),
