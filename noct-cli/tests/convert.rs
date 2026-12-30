@@ -292,7 +292,7 @@ fn apply_converts_pure_conditional_expression() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");
     let output_path = dir.join("redesigned.nv");
-    let source = "export fn abs_value(n: Int) -> Int:\n    if n < 0:\n        0 - n\n    else:\n        n\n\nshift main():\n    println(\"{abs_value(0 - 8)}\")\n";
+    let source = "export fn abs_value(n: Int) -> Int:\n    if n < 0:\n        0 - n\n    else:\n        n\n\nshift main():\n    println(\"{abs_value(0 - 8)}\")\n    println(\"{abs_value(5)}\")\n";
     std::fs::write(&source_path, source).expect("write source");
 
     let output = run(
@@ -321,7 +321,44 @@ fn apply_converts_pure_conditional_expression() {
         "converted program failed: {}",
         String::from_utf8_lossy(&execution.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&execution.stdout), "8\n");
+    assert_eq!(String::from_utf8_lossy(&execution.stdout), "8\n5\n");
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn apply_rejects_conditional_without_a_value_for_every_path() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    let source = "export fn partial(n: Int) -> Int:\n    if n < 0:\n        0 - n\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "an incomplete conditional must require manual review: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("manual_review_required"),
+        "the converter must report a manual-review-only result:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        !output_path.exists(),
+        "the converter must not emit a misleading success-shaped output"
+    );
 
     std::fs::remove_dir_all(dir).expect("remove test directory");
 }
