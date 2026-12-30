@@ -1,0 +1,116 @@
+---
+title: UI DSL
+description: The approved typed UI declarations and component contract for Noctivue.
+sidebar_position: 17
+---
+
+# UI DSL
+
+The UI DSL is a typed provider layer, not a set of globally reserved widget
+keywords. Import `@ui` in each file that declares a model, pulse, surface, or
+bind, or uses a UI component.
+
+```nv
+// Not supported today: UI runtime lowering is tracked by E0210.
+import @ui
+
+model Counter:
+    value: 0
+
+pulse doubled(counter: Counter) -> Int:
+    counter.value * 2
+
+surface CounterView(counter: Counter):
+    column(gap: Space.Large):
+        text(value: "Value: {counter.value}")
+        button(label: "Add"):
+            on tap [&mut counter](_event):
+                counter.value: counter.value + 1
+
+bind CounterView(Counter):
+    window(title: "Counter")
+```
+
+The compiler parses and type-checks provider declarations, including
+component properties, children, event payloads, and captures. The formatter,
+language server, and editor understand these forms. **UI values are not yet
+lowered to executable runtime nodes:** running or building a file containing
+`surface` or `bind` currently fails with E0210. Examples on this page document
+the approved API contract; they are not executable evidence.
+
+## Declaration roles
+
+| Form | Purpose |
+|---|---|
+| `model` | Owned mutable UI state, scoped to the bound surface's lifetime |
+| `pulse` | Pure derived data with tracked model dependencies |
+| `surface` | Typed component tree for its inputs |
+| `bind` | Attaches one root surface and one model instance to one window |
+
+A `bind` contains exactly one `window(title: String, width: Float?, height:
+Float?)`. It may select a theme with `theme:`; otherwise it uses
+`Theme.Noctivue`.
+
+## Built-in components
+
+Properties are named, statically typed, and closed: unknown, duplicate, or
+wrongly typed properties are diagnostics. Lengths are logical-pixel `Float`
+values. Optional properties are marked `?`.
+
+| Components | Properties | Children / events |
+|---|---|---|
+| `column`, `row` | `gap: Space?`, `padding: Space?` | Many children |
+| `grid` | `columns: Int`, `gap: Space?` | Many children |
+| `stack` | None | Many children |
+| `scroll` | None | One child |
+| `lazy_column` | `gap: Space?` | Keyed row builder |
+| `card` | `padding: Space?` | Many children |
+| `spacer` | `size: Float?` | No children |
+| `positioned` | `x: Float`, `y: Float` | One child; direct child of `stack` |
+| `canvas` | `width: Float`, `height: Float`, `label: String` | `tap`, `pointer_move` |
+| `text`, `paragraph` | `value: String` (`text` also has `tone: Tone?`) | No children |
+| `heading` | `value: String`, `level: Int?` | No children |
+| `icon` | `name: IconName`, `label: String?` | No children |
+| `image` | `source: AssetRef`, `alt: String`, `width: Float?`, `height: Float?` | No children |
+| `divider` | None | No children |
+| `progress` | `value: Float?`, `label: String?` | No children |
+| `button` | `label: String`, `enabled: Bool?` | `tap`, `focus_change` |
+| `text_field` | `value: String`, `label: String`, `enabled: Bool?`, `placeholder: String?` | `change`, `submit`, `focus_change` |
+| `text_area` | `value: String`, `label: String`, `enabled: Bool?`, `rows: Int?`, `placeholder: String?` | `change`, `focus_change` |
+| `check_box`, `switch` | `checked: Bool`, `label: String`, `enabled: Bool?` | `change`, `focus_change` |
+| `radio_button` | `selected: Bool`, `label: String`, `enabled: Bool?` | `change` (true only), `focus_change` |
+| `slider` | `value: Float`, `min: Float`, `max: Float`, `label: String`, `step: Float?`, `enabled: Bool?` | `change`, `focus_change` |
+| `select` | `value: String`, `options: List[Choice]`, `label: String`, `enabled: Bool?` | `change`, `focus_change` |
+| `dialog` | `open: Bool`, `title: String` | Many children; `change` (false only) |
+
+`Choice` has `id: String` and `label: String`; IDs must be unique. Interactive
+components require accessible labels. Icon and image string literals are
+validated as `IconName` and project-relative `AssetRef` values; absolute paths
+and parent traversal are invalid. Advanced controls remain reusable package
+surfaces rather than built-in syntax.
+
+## Rows and event handlers
+
+`lazy_column` accepts a keyed row builder. Keys are stable `Int` or `String`
+values and unique within that list.
+
+```nv
+// Not supported today: UI runtime lowering is tracked by E0210.
+lazy_column:
+    for item in items key item.id:
+        text(value: item.name)
+```
+
+Nested `on` blocks support only events exposed by that component. Handlers
+declare captures explicitly: `&mut model` for transactional model writes, or
+`copy expression as local` for a copied `Copy` value. A component accepts at
+most one handler per event at a call site.
+
+The UI provider's approved transaction contract serializes handlers, commits
+model writes atomically, rolls them back on failure, and recomputes affected
+pulses once after a successful commit. These runtime guarantees remain gated
+on executable UI lowering.
+
+For the complete provider and lifecycle contract, see the
+[`trial/noctivue_ui_dsl_spec.md`](https://github.com/visionarysoftworks-sys/noctivue/blob/language-redesign-implementation-20261229/trial/noctivue_ui_dsl_spec.md)
+design baseline.

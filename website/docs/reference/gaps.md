@@ -37,9 +37,14 @@ validation for:
 - ownership moves and borrow lifetime enforcement;
 - explicit async/concurrency scopes;
 - first-class C ABI declarations and safe wrappers;
-- UI `model`/`pulse`/`surface`/`bind` DSL validation;
+- runtime lowering and rendering for the typed UI `surface`/`bind` DSL (E0210);
 - converter coverage for the full `.nv` inventory;
 - repository-wide migration of existing sources.
+
+The UI DSL's parser, type-checker, formatter, language-server, and editor
+support exist. Its approved declaration and component contract is documented
+in [UI DSL](/docs/language/ui-dsl); execution remains unavailable until
+provider lowering and runtime projection are implemented.
 
 ## Runtime limits outside the redesign
 

@@ -34,14 +34,21 @@ The following forms are the language baseline:
 
 Compiler, formatter, language-server, editor, and website checks are run at
 their respective phase gates. Legacy `fn`, `struct`, `enum`, `match`, `trait`,
-`impl`, and `export` syntax is not part of the redesigned source grammar.
+`impl`, and `export` are removed from the redesigned language baseline. The
+compatibility parser still accepts some legacy forms; removing them is gated
+on the completed converter and repository-wide migration.
+The approved UI DSL has parser/type-checker validation and formatter, language
+server, and editor support. Runtime lowering for `surface` and `bind` is not
+implemented; these declarations fail closed with E0210 rather than running as
+no-ops. See [UI DSL](/docs/language/ui-dsl) for the approved contract and its
+current runtime gate.
 
 ## Current implementation caveats
 
 - New syntax and semantics may still be outside some runtime/backend paths
   while conversion and repository-wide migration proceed.
 - Async/concurrency, full ownership/lifetime checking, dynamic dispatch,
-  macros, UI DSL expansion, and richer systems syntax remain later systems
+  macros, UI runtime lowering, and richer systems syntax remain later systems
   work or require further implementation.
 - Existing runtime behavior is preserved unless the approved redesign
   intentionally changes it.

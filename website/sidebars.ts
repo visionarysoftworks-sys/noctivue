@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
         'language/statics-and-defer',
         'language/c-interop',
         'language/testing',
+        'language/ui-dsl',
       ],
     },
     {
