@@ -10,9 +10,9 @@ A `String` is text in double quotes. Strings are values: you can bind them, pass
 them, compare them, and join them.
 
 ```nv
-main():
-    let name = "Noctivue"
-    let greeting = "Hello, " + name + "!"
+shift main():
+    let name: "Noctivue"
+    let greeting: "Hello, " + name + "!"
     println(greeting)
 ```
 
@@ -28,9 +28,9 @@ Hello, Noctivue!
 concatenation:
 
 ```nv
-main():
-    let name = "Ada"
-    let count = 3
+shift main():
+    let name: "Ada"
+    let count: 3
     println("Hello, {name}. You have {count} messages.")
     println("Next year: {count + 1}")
 ```
@@ -45,11 +45,11 @@ Next year: 4
 Interpolation can contain function calls and comparisons:
 
 ```nv
-fn double(n: Int) -> Int:
+derive double(n: Int) -> Int:
     n * 2
 
-main():
-    let value = 5
+shift main():
+    let value: 5
     println("{value} doubled is {double(value)}")
     println("positive: {value > 0}")
 ```
@@ -70,7 +70,7 @@ positive: true
 | `\"` | a double quote inside the string |
 
 ```nv
-main():
+shift main():
     print("line one\nline two\n")
     print("tab\there\n")
     print("she said \"hello\"\n")
@@ -91,8 +91,8 @@ she said "hello"
 for plain ASCII text the number matches the character count:
 
 ```nv
-main():
-    let word = "hello"
+shift main():
+    let word: "hello"
     println("{word.length}")
 ```
 
@@ -107,8 +107,8 @@ Output:
 `text[index]` returns a `Char` and indexes by character:
 
 ```nv
-main():
-    let word = "hello"
+shift main():
+    let word: "hello"
     println("{word[0]}")
     println("{word[1]}")
     println("{word[4]}")
@@ -127,8 +127,8 @@ o
 `==` and `!=` compare text. Ordering comparisons work too:
 
 ```nv
-main():
-    let word = "hello"
+shift main():
+    let word: "hello"
     println("{word == "hello"} {word == "world"}")
     println("{"abc" < "abd"}")
 ```
@@ -149,10 +149,10 @@ with `invalid index operation`. Use concatenation, interpolation, equality,
 indexing, and small helper functions:
 
 ```nv
-fn shout(text: String) -> String:
+derive shout(text: String) -> String:
     text + "!"
 
-main():
+shift main():
     println(shout("hello"))
 ```
 

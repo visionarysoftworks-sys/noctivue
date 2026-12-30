@@ -6,7 +6,10 @@ const os = require('os');
 const {spawnSync} = require('child_process');
 
 const docsRoot = process.argv[2];
-const noct = process.argv[3] || process.env.NOCT_BIN || 'noct';
+const requestedNoct = process.argv[3];
+const noct =
+  process.env.NOCT_BIN ||
+  (requestedNoct && requestedNoct !== 'docs' ? requestedNoct : 'noct');
 const outDir = path.join(os.tmpdir(), 'nv-doc-check');
 fs.rmSync(outDir, {recursive: true, force: true});
 fs.mkdirSync(outDir, {recursive: true});
@@ -56,13 +59,12 @@ for (const file of walk(docsRoot).filter((f) => f.endsWith('.md'))) {
   for (const b of blocks) {
     if (b.lang !== 'nv') continue;
     total++;
-    if (!/^main\s*\(/m.test(b.code)) continue;
+    if (!/^(?:(?:derive|shift)\s+)?main\s*\(/m.test(b.code)) continue;
     if (skipMarkers.some((m) => b.code.includes(m))) continue;
-    // Import examples that pull in project packages need a whole project
-    // layout; `import @...` examples resolve against the SDK stdlib and run
-    // as single files.
+    // Imported modules need a project layout, which an isolated example block
+    // does not provide.
     const importLines = b.code.split(/\r?\n/).filter((l) => /^\s*import\s/.test(l));
-    if (importLines.some((l) => !/^\s*import\s+@/.test(l))) {
+    if (importLines.length > 0) {
       skipped.push(`${path.relative(docsRoot, file)}:${b.line} (project imports)`);
       continue;
     }

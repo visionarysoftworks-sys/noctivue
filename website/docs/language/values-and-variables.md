@@ -28,7 +28,7 @@ types; the sized names are useful with casts and C-layout structs.
 [Pointers and unsafe](/docs/language/pointers-and-unsafe).
 
 ```nv
-main():
+shift main():
     let pi: Float <- 3.5
     let population: Int <- 1_000_000
     let ready: Bool <- true
@@ -44,15 +44,16 @@ Output:
 
 ## Bindings: `let` and `var`
 
-`let` introduces a name you intend to set once. `var` says the value is meant to
-change.
+`let` introduces an immutable binding. `var` introduces a reassignable binding.
+Without an explicit type, the value follows the colon; with a type, `<-`
+separates the type from its initializer.
 
 ```nv
-main():
-    let name = "Ada"
-    var count = 0
-    count = count + 1
-    count = count + 1
+shift main():
+    let name: "Ada"
+    var count: 0
+    count: count + 1
+    count: count + 1
     println("{name} has {count} messages.")
 ```
 
@@ -62,19 +63,13 @@ Output:
 Ada has 2 messages.
 ```
 
-:::note Current behavior
-The current checker does not yet reject assignment to a `let`. Treat that as a
-temporary gap, not a feature: use `let` for fixed values and `var` for values
-that change, and the code will be ready when the rule tightens.
-:::
-
-### Compound assignment
+### Updates
 
 ```nv
-main():
-    var count = 1
-    count += 2
-    count *= 3
+shift main():
+    var count: 1
+    count: count + 2
+    count: count * 3
     println("{count}")
 ```
 
@@ -84,8 +79,8 @@ Output:
 9
 ```
 
-`+=`, `-=`, `*=`, `/=`, and `%=` apply the corresponding arithmetic operation
-to the current value. `+=` also concatenates strings.
+Updates use the same colon form for every mutable value. Compound assignment
+operators such as `+=` are not part of the selected syntax.
 
 ## Type annotations
 
@@ -93,11 +88,11 @@ Annotations go after the name with a colon. They are optional when the value
 makes the type obvious.
 
 ```nv
-main():
-    let age: Int = 36
-    let ratio: Float = 0.5
-    let scores: [Int] = [90, 85, 77]
-    let nickname: Option<String> = None
+shift main():
+    let age: Int <- 36
+    let ratio: Float <- 0.5
+    let scores: [Int] <- [90, 85, 77]
+    let nickname: Option[String] <- Option.None
     println("{age} {ratio} {scores.length} {nickname ?? "none"}")
 ```
 
@@ -111,8 +106,8 @@ The annotation also helps when a literal alone is ambiguous — an empty list, f
 example:
 
 ```nv
-main():
-    let empty: [Int] = []
+shift main():
+    let empty: [Int] <- []
     println("{empty.length}")
 ```
 
@@ -133,11 +128,11 @@ Other types you can annotate with include fixed arrays (`[Int; 3]`), tuples
 A tuple groups fixed positions with possibly different types:
 
 ```nv
-fn pair() -> (Int, String):
+derive pair() -> (Int, String):
     (1, "a")
 
-main():
-    let p: (Int, String) = pair()
+shift main():
+    let p: (Int, String) <- pair()
     println("{p.0} {p.1} {p[0]} {p[1]}")
 ```
 
@@ -153,13 +148,13 @@ read its elements.
 
 ## Changing a value
 
-Assignment uses `=` and targets an existing name, field, or list slot:
+Updates use `:` and target a mutable name, field, or list slot:
 
 ```nv
-main():
-    var total = 10
-    total = total + 5
-    total = total * 2
+shift main():
+    var total: 10
+    total: total + 5
+    total: total * 2
     println("{total}")
 ```
 
@@ -172,12 +167,12 @@ Output:
 Field and index assignment work the same way:
 
 ```nv
-struct Counter:
+archetype Counter:
     value: Int
 
-main():
-    let counter = Counter { value: 0 }
-    counter.value = 5
+shift main():
+    var counter: Counter(value: 0)
+    counter.value: 5
     println("{counter.value}")
 ```
 
@@ -192,9 +187,9 @@ Output:
 Inside a double-quoted string, `{expression}` inserts a value:
 
 ```nv
-main():
-    let product = "tea"
-    let price = 4
+shift main():
+    let product: "tea"
+    let price: 4
     println("{product} costs {price} units.")
     println("Total: {price * 3}")
 ```
@@ -210,9 +205,9 @@ Interpolation only happens inside strings. `print` and `println` take exactly
 one string argument in the current build, so build the sentence first:
 
 ```nv
-main():
-    let a = 2
-    let b = 3
+shift main():
+    let a: 2
+    let b: 3
     // print(a, b) is not supported today
     print("{a} and {b}")
 ```
@@ -222,10 +217,10 @@ main():
 The `+` operator concatenates strings, and comparison operators work on them:
 
 ```nv
-main():
-    let first = "Hello"
-    let second = " world"
-    let message = first + second
+shift main():
+    let first: "Hello"
+    let second: " world"
+    let message: first + second
     println(message)
     println("{message == "Hello world"} {message == "Goodbye"}")
 ```
@@ -248,8 +243,9 @@ Noctivue does not enforce naming, but the project's style guide recommends:
 | Variables | snake_case | `user_count`, `is_active` |
 | Constants | SCREAMING_CASE | `MAX_CONNECTIONS` |
 
-Top-level constants use `const NAME: Type = value`, and mutable globals use
-`static mut NAME: Type = value`; see
+Top-level constants use `const NAME: Type <- value` (or an inferred constant
+such as `const VERSION: "1.0"`). Mutable globals use
+`static mut NAME: Type <- value`; see
 [Statics, constants, and defer](/docs/language/statics-and-defer).
 
 ## Next

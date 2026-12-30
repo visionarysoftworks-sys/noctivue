@@ -6,14 +6,15 @@ sidebar_position: 4
 
 # Functions
 
-A function groups a computation under a name. Noctivue functions are declared
-with `fn`, typed parameters, and an optional return type.
+A function groups a computation under a name. `derive` declares a pure
+computation; `shift` declares one that may perform effects. Both use typed
+parameters and an optional return type.
 
 ```nv
-fn double(n: Int) -> Int:
+derive double(n: Int) -> Int:
     n * 2
 
-main():
+shift main():
     println("{double(21)}")
 ```
 
@@ -23,33 +24,29 @@ Output:
 42
 ```
 
-## Prefer `fn`, but it is optional
+## Choose the function role
 
-The `fn` keyword is optional. The parser can recognize a lowercase name
-followed by a parameter list as a function:
+Use `derive` for calculations that do not perform observable effects and
+`shift` for I/O or other effects:
 
 ```nv
-double(n: Int) -> Int:
-    n * 2
+derive square(n: Int) -> Int: n * n
+
+shift announce(message: String):
+    println(message)
 ```
 
-Both declarations are valid and behave identically. **Use `fn` by default.**
-It is the clearest signal to a reader, it reads like the rest of the language,
-and it keeps tools and searches unambiguous. Drop it only when the declaration
-is small and the surrounding code already makes the shape obvious.
-
-The same advice applies to `struct` in [structs](/docs/language/structs): the
-keyword is optional, but preferred.
+`derive` cannot perform effects or call `shift`; `shift` may call either role.
 
 ## Returning a value
 
 The last expression in the body is the return value:
 
 ```nv
-fn greeting(name: String) -> String:
+derive greeting(name: String) -> String:
     "Hello, {name}!"
 
-main():
+shift main():
     println(greeting("Ada"))
 ```
 
@@ -62,14 +59,14 @@ Hello, Ada!
 You can also return early with `return`. This is useful for guards:
 
 ```nv
-fn sign(n: Int) -> String:
+derive sign(n: Int) -> String:
     if n > 0:
         return "positive"
     if n < 0:
         return "negative"
     return "zero"
 
-main():
+shift main():
     println(sign(3))
     println(sign(-3))
     println(sign(0))
@@ -89,10 +86,10 @@ If you omit `-> Type`, the function returns nothing (`Unit`). Use it for
 actions:
 
 ```nv
-fn announce(message: String):
+shift announce(message: String):
     println(message)
 
-main():
+shift main():
     announce("Ready.")
 ```
 
@@ -107,10 +104,10 @@ Ready.
 Each parameter needs a name and a type:
 
 ```nv
-fn rectangle_area(width: Int, height: Int) -> Int:
+derive rectangle_area(width: Int, height: Int) -> Int:
     width * height
 
-main():
+shift main():
     println("{rectangle_area(3, 4)}")
 ```
 
@@ -120,8 +117,7 @@ Output:
 12
 ```
 
-Parameter types are required in the current parser. `fn add(a, b):` is a syntax
-error; write `fn add(a: Int, b: Int) -> Int:`.
+Parameter types are required. Write `derive add(a: Int, b: Int) -> Int:`.
 
 ### Named arguments
 
@@ -129,10 +125,10 @@ Calls may name their arguments. This is most useful when two parameters have
 the same type and position is easy to mix up:
 
 ```nv
-fn rectangle_area(width: Int, height: Int) -> Int:
+derive rectangle_area(width: Int, height: Int) -> Int:
     width * height
 
-main():
+shift main():
     println("{rectangle_area(width: 3, height: 4)}")
 ```
 
@@ -145,11 +141,7 @@ Output:
 Use named arguments when the names add information. Use positional arguments
 when the call is obvious.
 
-:::note Default values are not applied yet
-Parameters with defaults (`greeting: String = "Hello"`) parse, but calls must
-still supply every argument in this build. See
-[What Noctivue can't do yet](/docs/reference/gaps).
-:::
+Parameter defaults use `<-`, for example `greeting: String <- "Hello"`.
 
 ## Function values and closures
 
@@ -157,13 +149,13 @@ Functions are values. A parameter typed `(Int) -> Int` accepts both named
 functions and anonymous closures written with vertical bars:
 
 ```nv
-fn apply(f: (Int) -> Int, x: Int) -> Int:
+derive apply(f: (Int) -> Int, x: Int) -> Int:
     f(x)
 
-main():
-    let base = 10
-    let add = |x| x + base
-    println("{add(5)} {apply(|n| n * 3, 4)}")
+shift main():
+    let base: 10
+    let add: \[base](x) => x + base
+    println("{add(5)} {apply(\n => n * 3, 4)}")
 ```
 
 Output:
@@ -172,21 +164,18 @@ Output:
 15 12
 ```
 
-A closure captures the value a name has when the closure is created.
-Closure parameters are untyped (the type comes from how the closure is used),
-and zero-parameter closures are not written with `||` yet. The
-[Generics and closures](/docs/language/generics-and-closures) chapter covers
-both in detail.
+Closures use `\x => body` and `\(x, y) => body`; captures are explicit in
+`\[captures](parameters) => body`. Zero-parameter closures use `() => body`.
 
 ## Generic functions
 
-Put a type parameter in angle brackets after the name; calls infer it:
+Put type parameters in square brackets after the name; calls infer them:
 
 ```nv
-fn identity<T>(x: T) -> T:
+derive identity[T](x: T) -> T:
     x
 
-main():
+shift main():
     println("{identity(2)} {identity("hi")}")
 ```
 
@@ -205,10 +194,10 @@ Top-level functions can be called from anywhere in the file, including before
 their declaration:
 
 ```nv
-main():
+shift main():
     println("{later(3)}")
 
-fn later(n: Int) -> Int:
+derive later(n: Int) -> Int:
     n + 1
 ```
 
@@ -224,13 +213,13 @@ Functions can call themselves. A returning `if`/`else` gives recursion a clean
 base case:
 
 ```nv
-fn factorial(n: Int) -> Int:
+derive factorial(n: Int) -> Int:
     if n <= 1:
         1
     else:
         n * factorial(n - 1)
 
-main():
+shift main():
     println("{factorial(5)}")
 ```
 
@@ -246,10 +235,10 @@ Like every construct, functions have a size ladder:
 
 ```nv
 // Minimal: one expression, inline
-fn double(n: Int) -> Int: n * 2
+derive double(n: Int) -> Int: n * 2
 
 // Compact guards: one check per line
-fn clamp(n: Int, low: Int, high: Int) -> Int:
+derive clamp(n: Int, low: Int, high: Int) -> Int:
     if n < low:
         return low
     if n > high:
@@ -257,8 +246,8 @@ fn clamp(n: Int, low: Int, high: Int) -> Int:
     n
 
 // Expanded: room for names and steps
-fn label_for(score: Int) -> String:
-    let passing = 60
+derive label_for(score: Int) -> String:
+    let passing: 60
     if score >= passing:
         "pass"
     else:
@@ -276,10 +265,10 @@ If the condition ends in a bare name, wrap it in parentheses:
 `main` is the entry point, but otherwise it is an ordinary function:
 
 ```nv
-fn banner(title: String):
+shift banner(title: String):
     println("== {title} ==")
 
-main():
+shift main():
     banner("Noctivue")
 ```
 

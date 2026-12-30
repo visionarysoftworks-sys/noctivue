@@ -2,6 +2,7 @@
 // by @vscode/test-electron (see ../runTest.ts) against tests/fixtures/ws.
 import * as assert from 'assert';
 import * as fs from 'fs';
+import * as path from 'path';
 import * as vscode from 'vscode';
 
 import type { NoctivueApi } from '../../extension';
@@ -51,6 +52,43 @@ suite('Noctivue extension', () => {
       themes.some((theme) => theme.label === 'Noctivue Dark' && theme.uiTheme === 'vs-dark'),
       'Noctivue Dark (vs-dark) is not contributed'
     );
+  });
+
+  test('highlights redesigned contextual syntax and ships matching snippets', () => {
+    const grammarPath = path.join(
+      extension.extensionPath,
+      'syntaxes',
+      'noctivue.tmLanguage.json'
+    );
+    const grammar = JSON.parse(fs.readFileSync(grammarPath, 'utf8')) as {
+      patterns: Array<{ match?: string }>;
+    };
+    const matches = grammar.patterns.map((pattern) => pattern.match).filter(Boolean);
+    for (const word of [
+      'alias',
+      'archetype',
+      'contract',
+      'extend',
+      'otherwise',
+      'private',
+      'route',
+      'shift',
+      'state',
+    ]) {
+      assert.ok(matches.some((match) => match?.includes(`\\b${word}\\b`)), `${word} is not highlighted`);
+    }
+
+    const snippetsPath = path.join(
+      extension.extensionPath,
+      'snippets',
+      'noctivue.code-snippets'
+    );
+    const snippets = JSON.parse(fs.readFileSync(snippetsPath, 'utf8')) as Record<string, unknown>;
+    for (const name of ['Noctivue contract', 'Noctivue extend', 'Noctivue route']) {
+      assert.ok(name in snippets, `${name} snippet is missing`);
+    }
+    assert.ok(!('Noctivue trait' in snippets), 'obsolete trait snippet remains');
+    assert.ok(!('Noctivue impl' in snippets), 'obsolete impl snippet remains');
   });
 
   test('language client reaches running state', async function () {

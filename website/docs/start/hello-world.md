@@ -8,7 +8,7 @@ description: Write, run, and understand your first Noctivue program.
 Create a file named `hello.nv`:
 
 ```nv
-main():
+shift main():
     println("Hello, Noctivue!")
 ```
 
@@ -30,7 +30,7 @@ If you built from source and did not add the binary to your PATH, use
 ## Reading the program
 
 ```nv
-main():
+shift main():
     println("Hello, Noctivue!")
 ```
 
@@ -46,9 +46,9 @@ The body of a function can sit on the same line as the colon. This is the
 **compact** form:
 
 ```nv
-fn greeting(name: String) -> String: "Hello, {name}!"
+derive greeting(name: String) -> String: "Hello, {name}!"
 
-main(): println(greeting("Noctivue"))
+shift main(): println(greeting("Noctivue"))
 ```
 
 Output:
@@ -61,7 +61,7 @@ For a single call, you can drop the body block entirely and use the **minimal**
 form:
 
 ```nv
-main(): print("Hello, Noctivue!")
+shift main(): print("Hello, Noctivue!")
 ```
 
 And when the program earns it, write the **expanded** form:
@@ -69,12 +69,12 @@ And when the program earns it, write the **expanded** form:
 ```nv
 //! Greet the person running the program.
 
-fn greeting(name: String) -> String:
+derive greeting(name: String) -> String:
     "Hello, {name}!"
 
-main():
-    let reader = "Noctivue"
-    let message = greeting(reader)
+shift main():
+    let reader: "Noctivue"
+    let message: greeting(reader)
     println(message)
 ```
 
@@ -88,7 +88,7 @@ each one.
 only difference, and either is a valid choice.
 
 ```nv
-main():
+shift main():
     print("no")
     print("newline")
     println("")
@@ -114,9 +114,9 @@ with interpolation.
 Curly braces interpolate an expression into a string:
 
 ```nv
-main():
-    let name = "Ada"
-    let count = 3
+shift main():
+    let name: "Ada"
+    let count: 3
     println("Hello, {name}. You have {count} messages.")
 ```
 

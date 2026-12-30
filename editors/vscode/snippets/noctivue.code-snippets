@@ -21,32 +21,46 @@
   },
   "Noctivue main": {
     "prefix": "main",
-    "body": ["main():", "    ${0}"],
+    "body": ["shift main():", "    ${0}"],
     "description": "Main entry point"
   },
-  "Noctivue task": {
-    "prefix": "task",
-    "body": ["task ${1:name}(${2:param}: ${3:Type}):", "    ${0}"],
-    "description": "Task declaration"
+  "Noctivue contract": {
+    "prefix": "contract",
+    "body": ["contract ${1:Name}:", "    ${2:member}(self: &Self) -> ${3:ReturnType}"],
+    "description": "Behavior contract"
   },
-  "Noctivue trait": {
-    "prefix": "trait",
-    "body": ["trait ${1:Name}:", "    ${2:member}(${3}): ${4:ReturnType}"],
-    "description": "Trait declaration"
+  "Noctivue extend": {
+    "prefix": "extend",
+    "body": [
+      "extend ${1:Type} with ${2:Contract}:",
+      "    ${3:member}(self: &${1}) -> ${4:ReturnType}:",
+      "        ${0}"
+    ],
+    "description": "Implement a contract for a type"
   },
-  "Noctivue impl": {
-    "prefix": "impl",
-    "body": ["impl ${1:Type}${2: for ${3:Trait}}:", "    ${0}"],
-    "description": "Impl block (inherent or for a trait)"
+  "Noctivue alias": {
+    "prefix": "alias",
+    "body": ["alias ${1:Name}: ${2:Type}"],
+    "description": "Type alias"
+  },
+  "Noctivue const": {
+    "prefix": "const",
+    "body": ["const ${1:NAME}: ${2:Type} <- ${0:value}"],
+    "description": "Typed constant"
+  },
+  "Noctivue private derive": {
+    "prefix": "private derive",
+    "body": ["private derive ${1:name}(${2:param}: ${3:Type}) -> ${4:ReturnType}:", "    ${0}"],
+    "description": "Private pure function"
   },
   "Noctivue route": {
     "prefix": "route",
-    "body": ["route ${1:value}:", "    ${2:Pattern}: ${3}", "    otherwise: ${0}"],
+    "body": ["route ${1:value}:", "    ${2:Type.Variant}: ${3}", "    otherwise: ${0}"],
     "description": "Exhaustive value-producing route"
   },
-  "Noctivue import std": {
-    "prefix": "import @std",
-    "body": ["import @std/${1:module}${2: as ${3:alias}}"],
-    "description": "Import a standard-library module"
+  "Noctivue import": {
+    "prefix": "import",
+    "body": ["import ${1:module}${2: as ${3:alias}}"],
+    "description": "Import a module"
   }
 }

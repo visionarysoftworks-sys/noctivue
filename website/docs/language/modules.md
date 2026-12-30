@@ -35,7 +35,7 @@ my-app/
 `lib/util.nv`:
 
 ```nv
-export fn shout(text: String) -> String:
+derive shout(text: String) -> String:
     text + "!"
 ```
 
@@ -44,7 +44,7 @@ export fn shout(text: String) -> String:
 ```nv
 import util
 
-main():
+shift main():
     println(shout("hi"))
 ```
 
@@ -60,8 +60,8 @@ Output:
 hi!
 ```
 
-An item is private unless it is marked `export`. Importing a private function,
-struct, or enum does not resolve; add `export` before the declaration.
+Top-level declarations are public to importers by default. Use `private` for
+module-internal helpers.
 
 ## Importing the standard library
 
@@ -70,12 +70,12 @@ A standard library package is imported with `@` and called through its name:
 ```nv
 import @date
 
-main():
-    match date::parse("2024-02-29"):
-        Ok(value):
+shift main():
+    route date::parse("2024-02-29"):
+        Result.Ok(value: value):
             println(date::render(value))
             println(date::weekday_name(value))
-        Err(e):
+        Result.Err(error: e):
             println(e)
 ```
 
@@ -95,7 +95,7 @@ Use `as` when you want a different (usually shorter) name:
 ```nv
 import @date as d
 
-main():
+shift main():
     println("{d::is_leap_year(2024)}")
 ```
 
@@ -124,7 +124,7 @@ lib/
 `lib/math/ops.nv`:
 
 ```nv
-export fn add(a: Int, b: Int) -> Int:
+derive add(a: Int, b: Int) -> Int:
     a + b
 ```
 
@@ -133,7 +133,7 @@ export fn add(a: Int, b: Int) -> Int:
 ```nv
 import math::ops
 
-main():
+shift main():
     println("{ops::add(2, 3)}")
 ```
 
@@ -152,30 +152,30 @@ Structs and enums need `export` too:
 
 ```nv
 // lib/shop.nv
-export enum Category:
+state Category:
     Food
     Tool
 
-export struct Item:
+archetype Item:
     name: String
     price: Int
     category: Category
 
-export fn line_total(item: Item, quantity: Int) -> Int:
+derive line_total(item: Item, quantity: Int) -> Int:
     item.price * quantity
 
-export fn discount(category: Category) -> Int:
-    match category:
-        Food: 10
-        Tool: 0
+derive discount(category: Category) -> Int:
+    route category:
+        Category.Food: 10
+        Category.Tool: 0
 ```
 
 ```nv
 // lib/main.nv
 import shop
 
-main():
-    let tea = Item { name: "tea", price: 3, category: Food }
+shift main():
+    let tea: Item(name: "tea", price: 3, category: Category.Food)
     println("{line_total(tea, 5) - discount(tea.category)}")
 ```
 
@@ -197,18 +197,18 @@ declarations:
 import shop
 import math::ops
 
-fn helper() -> Int:
+derive helper() -> Int:
     ops::add(1, 2)
 ```
 
 ## Entry point
 
-Only the program's entry file needs `main`. Module files export declarations and
-are not run on their own.
+Only the program's entry file needs `shift main`. Module files expose public
+declarations to importers and are not run on their own.
 
 ```text
 lib/main.nv   -> has main()
-lib/util.nv   -> exports functions used by main
+lib/util.nv   -> provides public functions used by main
 ```
 
 `noct run` defaults to `lib/main.nv` when no file is given.

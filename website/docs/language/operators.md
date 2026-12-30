@@ -12,7 +12,7 @@ division, integer-only bitwise operators, and explicit casts with `as`.
 ## Arithmetic
 
 ```nv
-main():
+shift main():
     println("7 / 2 = {7 / 2}")
     println("7 % 2 = {7 % 2}")
     println("7.0 / 2.0 = {7.0 / 2.0}")
@@ -44,7 +44,7 @@ fractional result.
 ## Comparison
 
 ```nv
-main():
+shift main():
     println("{3 < 5} {3 <= 3} {2 != 2}")
     println("{5 > 4} {5 >= 6} {2 == 2}")
 ```
@@ -70,7 +70,7 @@ Comparisons return `Bool`. That is what `if` and `while` require.
 ## Boolean logic
 
 ```nv
-main():
+shift main():
     println("{true && false}")
     println("{true || false}")
     println("{!false}")
@@ -98,9 +98,9 @@ bitwise operators below.
 Bitwise operators work on integer values (`Int` and the sized integer types):
 
 ```nv
-main():
-    let a = 12
-    let b = 10
+shift main():
+    let a: 12
+    let b: 10
     println("{a & b} {a | b} {a ^ b} {~a}")
     println("{1 << 4} {32 >> 2}")
 ```
@@ -122,14 +122,12 @@ Output:
 | `>>` | shift right |
 
 Bitwise operators require integer operands; `true & false` is rejected
-(`bitwise operator requires integer operands, found Bool`). Compound bitwise
-assignments such as `|=`, `&=`, `^=`, `<<=`, and `>>=` are not accepted by
-the parser today; write the full assignment instead:
+(`bitwise operator requires integer operands, found Bool`). Compound assignments are not part of the syntax; use the colon update form:
 
 ```nv
-main():
-    var flags = 1
-    flags = flags | 4
+shift main():
+    var flags: 1
+    flags: flags | 4
     println("{flags}")
 ```
 
@@ -144,13 +142,13 @@ Output:
 `expr as Type` converts a number or character explicitly:
 
 ```nv
-main():
-    let whole = 7
-    let ratio = whole as Float
-    let back = 3.9 as Int
-    let byte = 300 as UInt8
-    let letter = 65 as Char
-    let code = 'A' as Int
+shift main():
+    let whole: 7
+    let ratio: whole as Float
+    let back: 3.9 as Int
+    let byte: 300 as UInt8
+    let letter: 65 as Char
+    let code: 'A' as Int
     println("{ratio} {back} {byte} {letter} {code}")
 ```
 
@@ -174,7 +172,7 @@ Wrap it in parentheses when you want the cast applied later.
 Two range forms exist:
 
 ```nv
-main():
+shift main():
     for n in 1..4:
         print("{n}")
     println("")
@@ -197,14 +195,15 @@ these docs teach; iterate it instead.
 
 ## Address-of and dereference
 
-`&value` produces a pointer to a value, and `*ptr` reads through a pointer:
+`&value` creates a checked shared borrow; `*ptr` reads a raw pointer:
 
 ```nv
-main():
-    var x = 5
+shift main():
+    var x: 5
+    let reference: &x
+    let pointer: &raw const x
     unsafe:
-        let p: *const Int = &x
-        println("{*p}")
+        println("{*pointer}")
 ```
 
 Output:
@@ -213,7 +212,8 @@ Output:
 5
 ```
 
-Dereferencing requires an `unsafe` block; taking an address does not. See
+Creating a borrow does not require `unsafe`; raw-pointer creation and
+dereferencing do. See
 [Pointers and unsafe](/docs/language/pointers-and-unsafe).
 
 ## Precedence
@@ -240,7 +240,7 @@ From highest to lowest binding power:
 That gives the natural results:
 
 ```nv
-main():
+shift main():
     println("{1 + 2 * 3}")
     println("{(1 + 2) * 3}")
     println("{1 + 2 == 3}")
@@ -263,14 +263,14 @@ need to remember a table.
 
 Two operators are covered in their own chapter:
 
-- `??` supplies a fallback for an `Option` value.
+- `??` supplies a lazy fallback for an `Option` value.
 - `?` propagates an error or absence from a `Result` or `Option`. On an
   `Option`, `?` returns early with `None` when the value is `None`.
 
 ```nv
-main():
-    let present: Option<Int> = Some(3)
-    let missing: Option<Int> = None
+shift main():
+    let present: Option[Int] <- Option.Some(value: 3)
+    let missing: Option[Int] <- Option.None
     println("{present ?? 0} {missing ?? 0}")
 ```
 
@@ -282,16 +282,15 @@ Output:
 
 See [Options and results](/docs/language/options-and-results).
 
-## Assignment
+## Updates
 
-Assignment is a statement, not an expression. Compound assignment applies its
-operator to the current value:
+Updates use `:` to assign a new value to a mutable binding:
 
 ```nv
-main():
-    var count = 7
-    count += 3
-    count /= 2
+shift main():
+    var count: 7
+    count: count + 3
+    count: count / 2
     println("{count}")
 ```
 
@@ -301,8 +300,8 @@ Output:
 5
 ```
 
-The supported compound operators are `+=`, `-=`, `*=`, `/=`, and `%=`. `+=`
-also concatenates strings. Chained assignment is not supported.
+Lone `=` and compound assignment operators are not binding or update syntax;
+`==` remains equality.
 
 ## Next
 

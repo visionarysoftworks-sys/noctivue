@@ -7,19 +7,20 @@ sidebar_position: 5
 # Control flow
 
 Noctivue's control flow is deliberately small: `if`/`else`, `while`, `loop`,
-`for`, and `match`. Conditions are always `Bool`.
+`for`, and value-producing `route`. Conditions are always `Bool`.
 
 ## `if` and `else`
 
 ```nv
-main():
-    let temperature = 18
+shift main():
+    let temperature: 18
     if temperature < 15:
         println("cold")
-    elif temperature < 22:
-        println("mild")
     else:
-        println("warm")
+        if temperature < 22:
+            println("mild")
+        else:
+            println("warm")
 ```
 
 Output:
@@ -28,9 +29,8 @@ Output:
 mild
 ```
 
-`elif` is an alias for `else if`. Conditions are checked from top to bottom;
-only the first matching branch runs, and the final `else` runs only when none
-of them match.
+Conditions are checked from top to bottom; only the first matching branch runs,
+and the final `else` runs only when none of them match.
 
 The condition must be a `Bool`. There is no truthiness:
 
@@ -40,25 +40,25 @@ if maybe_value:
     ...
 ```
 
-Use `match` or `??` to turn an `Option` into a decision.
+Use `route` or `??` to turn an `Option` into a decision.
 
 ### Compact `if`
 
 A single statement can sit on the same line as the condition:
 
 ```nv
-main():
-    let n = 5
+shift main():
+    let n: 5
     if n > 0: println("positive")
 ```
 
 When the `else` is also short, it can share the line:
 
 ```nv
-fn sign(n: Int) -> String:
+derive sign(n: Int) -> String:
     if n < 0: "negative" else: "non-negative"
 
-main():
+shift main():
     println(sign(-2))
     println(sign(4))
 ```
@@ -86,7 +86,7 @@ work directly.
 At the end of a function, an `if`/`else` can produce the return value:
 
 ```nv
-fn describe(n: Int) -> String:
+derive describe(n: Int) -> String:
     if n < 0:
         "negative"
     else:
@@ -95,7 +95,7 @@ fn describe(n: Int) -> String:
         else:
             "positive"
 
-main():
+shift main():
     println(describe(0))
     println(describe(-4))
 ```
@@ -107,23 +107,18 @@ zero
 negative
 ```
 
-It is not an expression you can assign. This is **not** supported today:
+An `if` expression can also be used to initialize a value:
 
 ```nv
-// Not valid
-let label = if x > 0: "positive" else: "non-positive"
+let label: if x > 0: "positive" else: "non-positive"
 ```
 
-Put the decision in a function that returns the value, or assign inside each
-branch. The [gaps page](/docs/reference/gaps) records this limit and the
-workarounds.
+Both branches must produce compatible values.
 
 ```nv
-main():
-    let x = 5
-    var label = "non-positive"
-    if x > 0:
-        label = "positive"
+shift main():
+    let x: 5
+    let label: if x > 0: "positive" else: "non-positive"
     println(label)
 ```
 
@@ -138,11 +133,11 @@ positive
 `while` repeats a block while its condition is `true`:
 
 ```nv
-main():
-    var n = 3
+shift main():
+    var n: 3
     while n > 0:
         println("{n}")
-        n -= 1
+        n: n - 1
     println("liftoff")
 ```
 
@@ -159,9 +154,9 @@ A compact `while` works for a single statement (wrap a condition that ends in a
 name in parentheses):
 
 ```nv
-main():
-    var i = 0
-    while i < 3: i += 1
+shift main():
+    var i: 0
+    while i < 3: i: i + 1
     println("{i}")
 ```
 
@@ -176,10 +171,10 @@ Output:
 `loop` repeats forever until a `break` leaves it:
 
 ```nv
-main():
-    var i = 0
+shift main():
+    var i: 0
     loop:
-        i = i + 1
+        i: i + 1
         if i == 3:
             break
     println("{i}")
@@ -200,7 +195,7 @@ top. Otherwise `while` is clearer.
 - `continue` skips to the next iteration.
 
 ```nv
-main():
+shift main():
     for n in 1..6:
         if n == 2:
             continue
@@ -226,7 +221,7 @@ run when `break` or `continue` leaves the current scope; see
 `for` walks a list or a range:
 
 ```nv
-main():
+shift main():
     for n in 1..4:
         print("{n}")
     println("")
@@ -249,7 +244,7 @@ The range `1..4` is exclusive; `1..=3` includes the end.
 is a range or a list literal:
 
 ```nv
-main():
+shift main():
     for n in 1..4: print("{n}")
     println("")
 ```
@@ -264,21 +259,20 @@ With a variable iterable (`for item in items: print(item)`), the inline form is
 rejected today; use an indented or braced block for more than one statement, or
 when iterating a variable.
 
-## Matching values
+## Routing values
 
-`match` chooses an arm based on the shape of a value. It is a statement, and
-each arm can be an inline expression or an indented block; you cannot assign a
-`match` to a variable yet. The full treatment lives in
-[Enums and matching](/docs/language/enums-and-match).
+`route` chooses the first row whose pattern fits and produces its result. The
+route must be exhaustive or end with `otherwise`. The full treatment lives in
+[States and routes](/docs/language/enums-and-match).
 
 ```nv
-fn label(n: Int) -> String:
-    match n:
+derive label(n: Int) -> String:
+    route n:
         0: "zero"
         x if x < 0: "negative"
-        _: "positive"
+        otherwise: "positive"
 
-main():
+shift main():
     println(label(0))
     println(label(-9))
     println(label(7))

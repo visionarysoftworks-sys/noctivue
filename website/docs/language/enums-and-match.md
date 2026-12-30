@@ -1,190 +1,80 @@
 ---
-title: Enums and matching
-description: Model choices with enums and destructure them with match.
+title: States and routes
+description: Model closed choices with states and handle them with exhaustive routes.
 sidebar_position: 9
 ---
 
-# Enums and matching
+# States and routes
 
-Enums describe a value that is one of several variants. Each variant can carry
-data or stand alone.
+`state` declares a closed set of alternatives. Variants belong to their state
+type and may carry named payloads:
 
 ```nv
-enum Shape:
-    Circle(Float)
-    Square(Float)
+state Shape:
+    Circle(radius: Float)
+    Square(side: Float)
     Unknown
 ```
 
-`Circle` and `Square` carry a `Float`. `Unknown` has no payload, so it is written
-without parentheses, both when constructing and when matching.
-
-## Constructing variants
+Construct a variant by qualifying its name and naming each payload:
 
 ```nv
-enum Shape:
-    Circle(Float)
-    Square(Float)
-    Unknown
+shift main():
+    let shape: Shape.Circle(radius: 2.0)
+    println("{area(shape)}")
 
-main():
-    let c = Circle(2.0)
-    match c:
-        Circle(r): println("circle with radius {r}")
-        _: println("another shape")
+derive area(shape: Shape) -> Float:
+    route shape:
+        Shape.Circle(radius: r): 3.14159 * r * r
+        Shape.Square(side: s): s * s
+        Shape.Unknown: 0.0
 ```
 
-Output:
+Every `route` row starts with a pattern and produces a value. A route is
+ordered and first-match: put specific cases before general ones. The compiler
+checks exhaustiveness; use a final `otherwise` row when the cases do not prove
+coverage.
 
-```text
-circle with radius 2
-```
+## Guards
 
-A variant with a payload is written `Circle(2.0)`. A variant without one is
-written as a bare name: `Unknown`.
-
-## Matching
-
-`match` chooses the first arm whose pattern fits. A payload variant binds its
-data to a name:
+Rows can include a `if` guard. The fallback handles values not covered by the
+guard:
 
 ```nv
-enum Shape:
-    Circle(Float)
-    Square(Float)
-    Unknown
-
-fn area(shape: Shape) -> Float:
-    match shape:
-        Circle(r): 3.0 * r * r
-        Square(a): a * a
-        Unknown: 0.0
-
-main():
-    println("{area(Circle(2.0))}")
-    println("{area(Square(3.0))}")
-    println("{area(Unknown)}")
-```
-
-Output:
-
-```text
-12
-9
-0
-```
-
-Each arm's expression becomes the function's return value because the `match` is
-the last statement in `area`.
-
-## Guards and wildcards
-
-An arm can add an `if` guard, and `_` matches anything:
-
-```nv
-fn classify(n: Int) -> String:
-    match n:
+derive classify(n: Int) -> String:
+    route n:
         0: "zero"
-        x if x < 0: "negative"
-        _: "positive"
-
-main():
-    println(classify(0))
-    println(classify(-5))
-    println(classify(8))
+        value if value < 0: "negative"
+        otherwise: "positive"
 ```
 
-Output:
+## Routes produce values
 
-```text
-zero
-negative
-positive
-```
-
-Arms are tried from top to bottom, so put the specific cases first.
-
-## `match` is a statement
-
-You cannot assign a `match` to a variable. This is not valid today:
+A route can be used as an expression, including in a binding:
 
 ```nv
-// Not valid
-let label = match shape:
-    Circle(r): "circle"
-    _: "other"
+state Status:
+    Ready
+    Failed(message: String)
+
+derive label(status: Status) -> String:
+    let result: route status:
+        Status.Ready: "ready"
+        Status.Failed(message: text): "failed: {text}"
+    result
 ```
 
-Use a function, or assign inside an indented arm block when the `match` is not
-the function's final statement. The [gaps page](/docs/reference/gaps) records
-this limit.
+Rows may contain indented blocks when a result needs multiple steps; the
+block's final expression is the row's value. `Option` and `Result` use the
+same qualified-variant syntax:
 
 ```nv
-enum Shape:
-    Circle(Float)
-    Square(Float)
-    Unknown
-
-fn label(shape: Shape) -> String:
-    match shape:
-        Circle(r): "circle"
-        Square(a): "square"
-        _: "other"
-
-main():
-    println(label(Circle(1.0)))
-    println(label(Unknown))
+Option[String]                 // Option.Some(value: text), Option.None
+Result[Int, String]            // Result.Ok(value: number), Result.Err(error: text)
 ```
 
-Output:
-
-```text
-circle
-other
-```
-
-## Inline expressions or indented blocks
-
-An arm can be an inline expression, as above, or an indented block when it needs
-several statements:
-
-```nv
-fn parse(n: Int) -> Result<Int, String>:
-    if n > 0:
-        Ok(n)
-    else:
-        Err("bad")
-
-main():
-    var total = 0
-    match parse(3):
-        Ok(value):
-            total = total + value
-        Err(message):
-            println("error: {message}")
-    println("total={total}")
-```
-
-Output:
-
-```text
-total=3
-```
-
-The inline form is for one expression. The indented form is for statements.
-Writing `Ok(value): total = total + value` on one line is not accepted.
-
-## `Option` and `Result` are enums
-
-The two most common enums are built in:
-
-```nv
-Option<Int>          // Some(Int) or None
-Result<Int, String>  // Ok(Int) or Err(String)
-```
-
-They match like any other enum. See
-[Options and results](/docs/language/options-and-results).
+See [Options and results](/docs/language/options-and-results) for propagation
+and recovery.
 
 ## Next
 

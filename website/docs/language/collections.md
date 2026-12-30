@@ -10,8 +10,8 @@ The core collection today is the **list**. Lists are written with square
 brackets and can hold values of one type.
 
 ```nv
-main():
-    let numbers = [3, 1, 2]
+shift main():
+    let numbers: [3, 1, 2]
     println("{numbers.length}")
     println("{numbers[0]}")
     println("{numbers[2]}")
@@ -33,10 +33,10 @@ The element type is inferred from the literal. Annotate when the list starts
 empty or when the type is the point:
 
 ```nv
-main():
-    let scores: [Int] = [90, 85, 77]
-    let names: [String] = ["Ada", "Grace"]
-    let empty: [Int] = []
+shift main():
+    let scores: [Int] <- [90, 85, 77]
+    let names: [String] <- ["Ada", "Grace"]
+    let empty: [Int] <- []
     println("{scores.length} {names.length} {empty.length}")
 ```
 
@@ -51,9 +51,9 @@ Output:
 Index assignment updates an existing slot:
 
 ```nv
-main():
-    let values = [10, 20, 30]
-    values[1] = 99
+shift main():
+    var values: [10, 20, 30]
+    values[1]: 99
     println("{values[0]} {values[1]} {values[2]}")
 ```
 
@@ -68,11 +68,11 @@ Output:
 `for` visits each element in order:
 
 ```nv
-main():
-    let values = [3, 5, 7]
-    var total = 0
+shift main():
+    let values: [3, 5, 7]
+    var total: 0
     for value in values:
-        total = total + value
+        total: total + value
     println("total={total}")
 ```
 
@@ -87,7 +87,7 @@ the colon works for a range or list literal (see
 [Control flow](/docs/language/control-flow)):
 
 ```nv
-main():
+shift main():
     for n in 1..4: print("{n}")
     println("")
 ```
@@ -104,7 +104,7 @@ form is rejected today.
 You can also iterate a list literal directly:
 
 ```nv
-main():
+shift main():
     for name in ["Ada", "Grace", "Linus"]:
         println("hello, {name}")
 ```
@@ -123,18 +123,18 @@ Lists hold user-defined values too. This is how most small data-oriented
 programs begin:
 
 ```nv
-struct Item:
+archetype Item:
     name: String
     price: Int
 
-main():
-    let items = [
-        Item { name: "tea", price: 3 },
-        Item { name: "cake", price: 5 }
+shift main():
+    let items: [
+        Item(name: "tea", price: 3),
+        Item(name: "cake", price: 5)
     ]
-    var total = 0
+    var total: 0
     for item in items:
-        total = total + item.price
+        total: total + item.price
     println("{items.length} items, total={total}")
 ```
 
@@ -149,8 +149,8 @@ Output:
 `push(value)` appends to a list declared with `var`:
 
 ```nv
-main():
-    var values = [1, 2]
+shift main():
+    var values: [1, 2]
     values.push(3)
     values.push(4)
     println("{values.length} {values[0]} {values[3]}")
@@ -171,12 +171,12 @@ declared with var`.
 A fixed array has the type `[T; N]` and stores exactly `N` values inline:
 
 ```nv
-main():
-    var xs: [Int; 3] = [1, 2, 3]
-    xs[1] = 9
-    var total = 0
+shift main():
+    var xs: [Int; 3] <- [1, 2, 3]
+    xs[1]: 9
+    var total: 0
     for x in xs:
-        total = total + x
+        total: total + x
     println("{xs[0]} {xs[1]} {xs[2]} {total} {sizeof(xs)}")
 ```
 
@@ -210,12 +210,12 @@ as `undefined name __list_map__` and `undefined name __list_sort__`. Write the
 loop explicitly instead:
 
 ```nv
-main():
-    let values = [1, 2, 3, 4]
-    var total = 0
+shift main():
+    let values: [1, 2, 3, 4]
+    var total: 0
     for n in values:
         if n % 2 == 0:
-            total = total + n
+            total: total + n
     println("even total={total}")
 ```
 

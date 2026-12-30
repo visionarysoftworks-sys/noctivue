@@ -50,7 +50,7 @@ archetype Point:
 
 // Closed sum data
 state Shape:
-    Circle(Float)
+    Circle(radius: Float)
     Unknown
 
 // Contract and implementation
@@ -82,42 +82,39 @@ import @date
 import @date as d
 ```
 
-`fn` and `struct` are optional in declarations:
+Declarations name their role explicitly:
 
 ```nv
-Point:
+archetype Point:
     x: Int
     y: Int
 
-distance(a: Point, b: Point) -> Int:
-    let dx = a.x - b.x
-    let dy = a.y - b.y
+derive distance(a: Point, b: Point) -> Int:
+    let dx: a.x - b.x
+    let dy: a.y - b.y
     dx * dx + dy * dy
 ```
-
-Prefer the explicit `fn` and `struct` forms in new code.
 
 Pointers, `defer`, and C interop use their own declarations:
 
 ```nv
-fn write(ptr: *mut Int, value: Int):
+shift write(ptr: *mut Int, value: Int):
     unsafe:
-        *ptr = value
+        *ptr: value
 
-fn cleanup():
+shift cleanup():
     defer println("done")
 
-#[repr(C)]
-struct Header:
+archetype Header:
+    layout: C
     kind: UInt8
     length: UInt32
     next: *const Header
 
-#[link(name = "kernel32")]
-extern "C" fn GetStdHandle(kind: Int) -> Int
-
-extern "C" export fn add(a: Int, b: Int) -> Int:
-    a + b
+ffi:
+    GetStdHandle(kind: Int) -> Int
+    derive add(a: Int, b: Int) -> Int:
+        a + b
 ```
 
 See [Pointers and unsafe](/docs/language/pointers-and-unsafe),
@@ -147,7 +144,7 @@ else:
         println("large")
 
 while count < 3:
-    count = count + 1
+    count: count + 1
 
 loop:
     break
@@ -162,18 +159,23 @@ route count:
     x if x < 0: println("negative")
     otherwise: println("many")
 
+derive area(shape: Shape) -> Float:
+    route shape:
+        Shape.Circle(radius: r): 3.14159 * r * r
+        Shape.Unknown: 0.0
+
 return "done"             // inside a function returning String
 break                     // inside a loop
 continue                  // inside a loop
 
 unsafe:                   // required for deref and foreign calls
-    let value = *ptr
+    let value: *ptr
 
 defer println("cleanup")  // runs when the current scope exits
 ```
 
-`match` is a statement, not an expression, and `if` cannot be assigned to a
-variable yet. See [What Noctivue can't do yet](/docs/reference/gaps).
+`route` is an exhaustive, value-producing expression. `if` also produces a
+value when all branches return compatible values.
 
 ## Expressions
 
@@ -210,8 +212,8 @@ sizeof(expr)               // byte size of the expression's type
 alignof(expr)              // alignment of the expression's type
 ```
 
-`if` and `match` are not expressions; put them at the end of a function to
-produce a return value, or assign inside branches/arms.
+`route` is an exhaustive, value-producing expression. `if` also produces a
+value when all branches return compatible values.
 
 ## Operators
 
@@ -233,11 +235,11 @@ From highest to lowest binding power:
 | 12 | `&&` |
 | 13 | `\|\|` |
 | 14 | `??` |
+| 15 | `|>` |
 
-Assignment is a statement, not an operator in that expression ladder.
-`+=`, `-=`, `*=`, `/=`, and `%=` update the current value; `+=` also supports
-string concatenation. Compound bitwise assignments (`|=`, `&=`, `^=`, `<<=`,
-`>>=`) are not accepted today.
+Assignment is a statement, not an operator in that expression ladder. A
+pipeline is left-associative and has the lowest binary precedence; it inserts
+the left value as the first argument of the call on its right.
 
 `as` casts bind at the same level as member access. Bitwise operators require
 integer operands.
@@ -258,57 +260,68 @@ Unit                        // no return value
 [Int]                       // list
 [Int; 3]                    // fixed-size array
 (Int, String)               // tuple
-Option<Int>                 // Some(Int) or None
-Result<Int, String>         // Ok(Int) or Err(String)
+Option[Int]                 // Option.Some(value: Int) or Option.None
+Result[Int, String]         // Result.Ok(value: Int) or Result.Err(error: String)
 (Int) -> Int                // function type
+\(Int, Int) -> Int           // multi-parameter function type
 *const Int                  // read-only raw pointer
 *mut Int                    // mutable raw pointer
-Adder                       // trait as a parameter type
+Adder                       // contract as a parameter type
 ```
 
-Annotate generics with `<T>` and bounds with `<T: Trait>`:
+Annotate generics with square brackets and inline bounds:
 
 ```nv
-struct Box<T>:
+archetype Box[T]:
     value: T
 
-trait Adder:
-    fn add(n: Int) -> Int
+contract Adder:
+    add(self: &Self, n: Int) -> Int
 
-fn bump<T: Adder>(a: T) -> Int:
+derive bump[T: Adder](a: T) -> Int:
     a.add(1)
+
+derive apply[Input, Output](
+    transform: (Input) -> Output,
+    value: Input
+) -> Output:
+    transform(value)
 ```
+
+Closures use `\parameters => body`; captures are explicit:
+`\[capture](parameters) => body`.
 
 Annotations are optional when the value determines the type:
 
 ```nv
-let count = 3
-let ratio: Float = 0.5
-let empty: [Int] = []
-let fixed: [Int; 3] = [1, 2, 3]
-let pair: (Int, String) = (1, "a")
-let maybe: Option<String> = None
-let raw: *const Int = null
+let count: 3
+let ratio: Float <- 0.5
+let empty: [Int] <- []
+let fixed: [Int; 3] <- [1, 2, 3]
+let pair: (Int, String) <- (1, "a")
+let maybe: Option[String] <- Option.None
+let raw: *const Int <- null
 ```
 
-`const` and `static` declarations always need a type annotation. `null` is
-assignable to raw pointer types only; use `Option<T>` for optional values.
+`const` may infer its type (`const VERSION: "1.0"`) or state a type and
+initializer (`const LIMIT: Int <- 100`). `static` requires a type. `null` is
+assignable to raw pointer types only; use `Option[T]` for optional values.
 
 ## Blocks and density
 
 A function expression can be minimal:
 
 ```nv
-main(): println("minimal")
+shift main(): println("minimal")
 ```
 
 A helper can be compact while `main` expands for room:
 
 ```nv
-fn double(n: Int) -> Int: n * 2
+derive double(n: Int) -> Int: n * 2
 
-main():
-    let value = 21
+shift main():
+    let value: 21
     println("{double(value)}")
 ```
 
@@ -316,7 +329,7 @@ Braces express the same block as indentation, and semicolons let a short block
 sit on one line:
 
 ```nv
-main(): { println("a"); println("b") }
+shift main(): { println("a"); println("b") }
 ```
 
 | Construct | Inline body | Indented block | Braces |
@@ -325,32 +338,28 @@ main(): { println("a"); println("b") }
 | `if` / `else` | yes | yes | yes |
 | `while` | yes | yes | yes |
 | `for` | ranges and list literals only | yes | yes |
-| `match` arm | expression | yes | — |
+| `route` row | expression | yes | yes |
 
-`match` is a statement, not an expression. `if` cannot be assigned to a
-variable. An inline `if`, `while`, or `for` body after a condition or iterable
-ending in a bare name needs care: parenthesize the condition for `if`/`while`,
-or use an indented block for `for`.
+`route` requires a final `otherwise` unless its cases are exhaustive. Use
+`otherwise` as the final row when no earlier pattern covers every case.
 
 ## Keywords
 
-These words are used by syntax you can write today:
+These words are reserved by the core syntax:
 
 ```
-as        break     const     continue  defer     else
-enum      export    extern    false     fn        for
-if        impl      import    in        let       loop
-match     null      return    static    struct    trait
-true      unsafe    var       while
+as        async     await     break     const     continue
+else      for       if        import    in        let
+loop      null      return    var       while
 ```
 
-`true`, `false`, and `null` are literals.
+`true`, `false`, and `null` are literals. Contextual role words include
+`alias`, `archetype`, `contract`, `extend`, `ffi`, `otherwise`, `private`,
+`route`, `shift`, and `state`.
 
-The lexer also reserves words for features outside the working surface today,
-including `actor`, `async`, `await`, `borrow`, `derive`, `macro`, `managed`,
-`native`, `operator`, `owned`, `protocol`, `reflect`, `spawn`, `task`, `type`,
-`unowned`, `use`, `weak`, `where`, and `yield`. Do not use them in ordinary
-programs; [What Noctivue can't do yet](/docs/reference/gaps) explains the gaps.
+The surface removes `fn`, `struct`, `enum`, `match`, `trait`, `impl`, and
+`export`; use the role words above instead. The spelling `derive` remains
+globally reserved.
 
 ## Built-in functions and operations
 
@@ -361,6 +370,11 @@ programs; [What Noctivue can't do yet](/docs/reference/gaps) explains the gaps.
 | `assert(condition, message)` | fail the run if the condition is false |
 | `sizeof(expr)` | byte size of the expression's type |
 | `alignof(expr)` | alignment of the expression's type |
+| `abs(value)` | absolute value |
+| `min(a, b)`, `max(a, b)` | smaller or larger numeric value |
+| `to_string(value)` | convert a value to a string |
+| `to_int(text)`, `to_float(text)` | parse text into an `Option` |
+| `panic(message)` | stop execution with a panic |
 | `list.length` | number of elements in a list |
 | `list.push(value)` | append to a list declared with `var` |
 | `string.length` | UTF-8 byte length of a string |

@@ -49,7 +49,7 @@ The generated `lib/main.nv` is:
 ```nv
 //! hello_app — created by `noct create`.
 
-main():
+shift main():
     println("Hello from hello_app!")
 ```
 
@@ -58,10 +58,10 @@ The generated `tests/main_test.nv` is:
 ```nv
 //! Smoke test for hello_app (run: noct run tests/main_test.nv or noct test).
 
-fn double(x: Int) -> Int:
+derive double(x: Int) -> Int:
     x * 2
 
-main():
+shift main():
     assert(double(21) == 42, "double works"); println("tests ok")
 ```
 
@@ -146,11 +146,11 @@ Edit `lib/main.nv`:
 ```nv
 //! hello_app — a tiny greeting with a name.
 
-fn greeting(name: String) -> String:
+derive greeting(name: String) -> String:
     "Hello, {name}!"
 
-main():
-    let audience = "Noctivue"
+shift main():
+    let audience: "Noctivue"
     println(greeting(audience))
 ```
 

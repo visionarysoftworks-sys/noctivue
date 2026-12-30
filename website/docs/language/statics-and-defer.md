@@ -11,14 +11,14 @@ schedules a statement to run when the current scope leaves.
 
 ## Constants
 
-`const NAME: Type = expression` declares a fixed value at file scope. The type
-annotation is required, and constant expressions can refer to other constants:
+`const NAME: Type <- expression` declares a fixed value at file scope. Constant
+expressions can refer to other constants; a type can be inferred when omitted:
 
 ```nv
-const BASE: Int = 4
-const DOUBLE: Int = BASE * 2
+const BASE: Int <- 4
+const DOUBLE: Int <- BASE * 2
 
-main():
+shift main():
     println("{BASE} {DOUBLE}")
 ```
 
@@ -31,22 +31,24 @@ Output:
 Forward references are allowed. Initializers must be constant expressions;
 ordinary function calls and dependency cycles are rejected.
 
-Writing `const LIMIT = 3` without `: Int` is rejected by the parser today.
+For example, `const LABEL: "limit"` infers its type from the initializer.
 
 ## Statics
 
-`static NAME: Type = expression` declares a global value. `static mut`
-declares one that functions may update. Both forms require a type annotation.
+`static NAME: Type <- expression` declares a global value. `static mut`
+declares mutable global state. Statics require a type annotation, and accessing
+`static mut` requires an `unsafe` block.
 
 ```nv
-const LIMIT: Int = 3
-static mut counter: Int = 0
+const LIMIT: Int <- 3
+static mut counter: Int <- 0
 
-fn next() -> Int:
-    counter = counter + 1
-    counter
+shift next() -> Int:
+    unsafe:
+        counter: counter + 1
+        counter
 
-main():
+shift main():
     println("{LIMIT} {next()} {next()} {counter}")
 ```
 
@@ -56,8 +58,8 @@ Output:
 3 1 2 2
 ```
 
-A `static mut` name is read and written like a variable inside functions; it
-does not need `var`. The value persists between calls.
+The mutable static persists between calls. Keep the unsafe access narrowly
+scoped and synchronize access when required by the platform.
 
 ## `defer`
 
@@ -67,12 +69,12 @@ on normal fallthrough, `return`, `break`, and `continue`. Inside a loop, each
 iteration's deferred statements run at the end of that iteration.
 
 ```nv
-fn greet():
+shift greet():
     defer println("one")
     defer println("two")
     println("body")
 
-main():
+shift main():
     greet()
     for n in 1..3:
         defer println("loop {n}")
@@ -94,11 +96,11 @@ loop 2
 A deferred statement also runs before a function returns its value:
 
 ```nv
-fn finish() -> Int:
+shift finish() -> Int:
     defer println("cleanup")
     return 7
 
-main():
+shift main():
     println("{finish()}")
 ```
 

@@ -14,10 +14,10 @@ the run and reports the message.
 `assert(condition, message)` checks that `condition` is `true`:
 
 ```nv
-fn add(a: Int, b: Int) -> Int:
+derive add(a: Int, b: Int) -> Int:
     a + b
 
-main():
+shift main():
     assert(add(2, 3) == 5, "adds small numbers")
     assert(add(-2, 2) == 0, "adds to zero")
     assert(add(0, 0) == 0, "adds zeros")
@@ -33,7 +33,7 @@ all checks passed
 If an assertion fails, the program stops:
 
 ```nv
-main(): assert(1 == 2, "one is not two")
+shift main(): assert(1 == 2, "one is not two")
 ```
 
 ```text
@@ -56,10 +56,10 @@ better than "assertion failed".
 ```nv
 //! Smoke test for hello_app (run: noct run tests/main_test.nv or noct test).
 
-fn double(x: Int) -> Int:
+derive double(x: Int) -> Int:
     x * 2
 
-main():
+shift main():
     assert(double(21) == 42, "double works"); println("tests ok")
 ```
 
@@ -96,26 +96,26 @@ Test files use the same language as the rest of the program:
 ```nv
 //! Tests for the basket total.
 
-struct Item:
+archetype Item:
     name: String
     price: Int
 
-fn total_of(items: [Item]) -> Int:
-    var total = 0
+derive total_of(items: [Item]) -> Int:
+    var total: 0
     for item in items:
-        total = total + item.price
+        total: total + item.price
     total
 
-main():
-    let empty: [Item] = []
+shift main():
+    let empty: [Item] <- []
     assert(total_of(empty) == 0, "empty basket is zero")
 
-    let one = [Item { name: "tea", price: 3 }]
+    let one: [Item(name: "tea", price: 3)]
     assert(total_of(one) == 3, "single item")
 
-    let two = [
-        Item { name: "tea", price: 3 },
-        Item { name: "cake", price: 5 }
+    let two: [
+        Item(name: "tea", price: 3),
+        Item(name: "cake", price: 5)
     ]
     assert(total_of(two) == 8, "two items")
     println("basket tests passed")

@@ -6,19 +6,19 @@ sidebar_position: 14
 
 # Generics and closures
 
-Two tools help you write a piece of logic once and reuse it with different
-values: type parameters and anonymous functions.
+Type parameters make a computation reusable across types. Closures let you
+write a function value where it is used.
 
 ## Generic functions
 
-Put a type parameter in angle brackets after the function name. Calls infer
-the type argument from the values you pass:
+Put type parameters in square brackets after the function name. Calls infer
+type arguments from the values you pass:
 
 ```nv
-fn identity<T>(x: T) -> T:
+derive identity[T](x: T) -> T:
     x
 
-main():
+shift main():
     println("{identity(2)} {identity("hi")}")
 ```
 
@@ -28,16 +28,16 @@ Output:
 2 hi
 ```
 
-## Generic structs
+## Generic archetypes
 
-Structs can carry type parameters too:
+Product data can carry type parameters too:
 
 ```nv
-struct Box<T>:
+archetype Box[T]:
     value: T
 
-main():
-    let boxed = Box { value: 5 }
+shift main():
+    let boxed: Box(value: 5)
     println("{boxed.value}")
 ```
 
@@ -49,12 +49,12 @@ Output:
 
 ## Closures
 
-A closure is an anonymous function written with vertical bars around its
-parameters:
+A closure is an anonymous function introduced with `\` and separated from its
+body by `=>`:
 
 ```nv
-main():
-    let add = |a, b| a + b
+shift main():
+    let add: \(a, b) => a + b
     println("{add(2, 3)}")
 ```
 
@@ -64,13 +64,10 @@ Output:
 5
 ```
 
-Closure parameters do not carry type annotations today: write `|x| x * 2`,
-not `|x: Int| x * 2`. The compiler learns the parameter types from how the
-closure is used.
+The compiler infers closure parameter types from how the closure is used.
+Closures may be explicitly typed when a function type is needed.
 
-A closure with no parameters is not written as `||` today, because `||` is
-the boolean-or operator. Use a named function when you have no arguments to
-take.
+A zero-parameter closure is written `() => expression`.
 
 ## Function values and captures
 
@@ -78,13 +75,13 @@ A closure can be passed wherever a function type is expected. It can also read
 values from the scope where it was created:
 
 ```nv
-fn apply(f: (Int) -> Int, x: Int) -> Int:
+derive apply(f: (Int) -> Int, x: Int) -> Int:
     f(x)
 
-main():
-    let base = 10
-    let add = |x| x + base
-    println("{add(5)} {apply(|n| n * 3, 4)}")
+shift main():
+    let base: 10
+    let add: \[base](x) => x + base
+    println("{add(5)} {apply(\n => n * 3, 4)}")
 ```
 
 Output:
@@ -93,14 +90,14 @@ Output:
 15 12
 ```
 
-A closure captures the **value** a name has when the closure is created. It
-does not observe later changes to the outer variable:
+A closure lists captured values explicitly. Mutable captures must use the
+appropriate borrow and follow the ownership rules:
 
 ```nv
-main():
-    var count = 1
-    let current = |unit| count
-    count = 5
+shift main():
+    var count: 1
+    let current: \[count](unit) => count
+    count: 5
     println("{current(0)} {count}")
 ```
 
@@ -110,20 +107,25 @@ Output:
 1 5
 ```
 
-Pass state as a parameter or return an updated value when you need it to
-change.
+The capture uses the value at closure creation. Use an explicit mutable
+reference capture only when shared mutation is intended.
 
-## Current limits
+## Function types and bounds
 
-- Zero-parameter closures (`|| expr`) are not parsed; use a named function.
-- Closure parameters are untyped; type annotations on parameters are rejected.
-- Captures are snapshots. Closures cannot share mutable captured state with
-  the enclosing scope yet.
-- Generics cover simple functions, structs, and trait bounds. Generic `impl`
-  blocks and dynamic dispatch are not part of the working surface yet; see
-  [Traits and impl](/docs/language/traits-and-impl) and
-  [What Noctivue can't do yet](/docs/reference/gaps).
+Function types can themselves use type parameters. Contracts express static
+capabilities, and an inline bound constrains a generic parameter:
+
+```nv
+contract Transform:
+    apply(self: &Self, value: Int) -> Int
+
+derive apply_twice[T: Transform](transform: &T, value: Int) -> Int:
+    transform.apply(transform.apply(value))
+```
+
+See [Contracts and extensions](/docs/language/traits-and-impl).
 
 ## Next
 
-Reuse behavior across types with [traits and impl](/docs/language/traits-and-impl).
+Reuse behavior across types with
+[contracts and extensions](/docs/language/traits-and-impl).
