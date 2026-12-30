@@ -83,7 +83,7 @@ derive squared_length(point: Point) -> Int:
 
 shift main():
     let point: Point <- Point { x: 3, y: 4 }
-    println(squared_length(point))
+    println("{squared_length(point)}")
 ```
 
 See the [syntax reference](https://noctivue-docs.netlify.app/docs/reference/syntax)
