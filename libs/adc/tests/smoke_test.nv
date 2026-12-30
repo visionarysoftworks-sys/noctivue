@@ -2,7 +2,7 @@
 
 import api
 
-fn main():
+shift main():
     assert(api::package_name() == "adc", "package name")
     assert(api::package_domain() != "", "domain is declared")
     assert(api::package_priority() != "", "priority is declared")
