@@ -38,4 +38,4 @@ jobs:
 
       - name: Run extension smoke tests
         working-directory: editors/vscode
-        run: npm test
+        run: xvfb-run --auto-servernum npm test
