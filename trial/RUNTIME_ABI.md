@@ -12,12 +12,17 @@ description. `I8` booleans use zero for false and nonzero for true. Functions
 returning `()` have no result. Trapping helpers terminate the process with the
 runtime trap exit code.
 
+Lists use a packed `[length, elements...]` record of 64-bit slots. `Option`
+and `Result` values use `[tag, payload]` records; for `Result`, tag zero is
+`Ok` and tag one is `Err`. Aggregate values cross function and runtime
+boundaries as pointers to these records.
+
 ## Imported symbols
 
 | Symbol | Cranelift signature | Contract |
 | --- | --- | --- |
 | `noctivue_rt_print` | `(i64) -> ()` | Write a string to stdout without a newline. |
-| `noctivue_rt_alloc` | `(i64) -> i64` | Return zeroed, 8-byte-aligned aggregate storage; allocations are not freed. |
+| `noctivue_rt_alloc` | `(i64) -> i64` | Return zeroed, 8-byte-aligned aggregate storage, released by runtime shutdown. |
 | `noctivue_rt_arc_alloc` | `(i64) -> i64` | Allocate an ARC header holding one machine-word payload with a strong count of one. |
 | `noctivue_rt_arc_retain` | `(i64) -> ()` | Add one strong reference to a live ARC handle; invalid handles terminate the process. |
 | `noctivue_rt_arc_load` | `(i64) -> i64` | Read the machine-word payload of a live ARC handle. |
@@ -33,9 +38,13 @@ runtime trap exit code.
 | `noctivue_rt_str_concat` | `(i64, i64) -> i64` | Concatenate two UTF-8 strings into a fresh string. |
 | `noctivue_rt_list_get` | `(i64, i64) -> i64` | Bounds-check and read one packed list slot; invalid indices trap. |
 | `noctivue_rt_string_char_at` | `(i64, i64) -> i32` | Read a Unicode scalar by character index; invalid indices trap. |
-| `noctivue_rt_list_append` | `(i64, i64) -> i64` | Copy a packed list and append one slot; allocations are not freed. |
+| `noctivue_rt_list_append` | `(i64, i64) -> i64` | Copy a packed list and append one slot; storage is released by runtime shutdown. |
 | `noctivue_rt_sleep_ms` | `(i64) -> ()` | Sleep for a non-negative number of milliseconds; negative input traps. |
+| `noctivue_rt_exit` | `(i64) -> ()` | Flush stdout and exit with a source-requested code in `0..=255`. |
+| `noctivue_rt_args` | `() -> i64` | Return the process arguments as a packed list of string pointers. |
 | `noctivue_rt_fs_exists` | `(i64) -> i8` | Test whether a filesystem path exists. |
+| `noctivue_rt_fs_read_bytes` | `(i64) -> i64` | Return `Result<List<Int>, String>` using the packed aggregate layouts above. |
+| `noctivue_rt_fs_write_bytes` | `(i64, i64) -> i64` | Write a packed `List<Int>` and return `Result<Unit, String>`; reject values outside `0..=255` before opening the file. |
 | `noctivue_rt_io_write` | `(i64) -> ()` | Write a string to stdout without a newline. |
 | `noctivue_rt_io_writeln` | `(i64) -> ()` | Write a string to stdout followed by a newline. |
 | `noctivue_rt_env_set` | `(i64, i64) -> ()` | Set a process environment variable from two strings. |

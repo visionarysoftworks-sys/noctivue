@@ -24,13 +24,10 @@
 //! real C-string boundary (for `strlen` et al.) is Step 4's concern and
 //! goes through explicit conversion functions, not through these helpers.
 //!
-//! Allocation here uses the Rust global allocator via `alloc`/`Layout`
-//! (this crate links std). Headers and their byte buffers are currently
-//! never freed — a leak by design for Step 1, recorded honestly: real
-//! lifetime management for native-mode strings arrives with the borrow
-//! checker (Step 3) and the freestanding profile (M6), not here.
+//! Native allocations are tracked by a process arena and released at
+//! shutdown. Individual values remain immutable handles until then.
 
-use std::alloc::{alloc, alloc_zeroed, Layout};
+use std::alloc::{alloc, alloc_zeroed, dealloc, Layout};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::slice;
@@ -78,11 +75,94 @@ struct NvArcHeader {
     value: u64,
 }
 
+#[derive(Default)]
+struct AllocationArena {
+    allocations: Vec<(usize, Layout)>,
+}
+
+impl AllocationArena {
+    fn allocate(&mut self, layout: Layout, zeroed: bool) -> *mut u8 {
+        let pointer = unsafe {
+            if zeroed {
+                alloc_zeroed(layout)
+            } else {
+                alloc(layout)
+            }
+        };
+        if !pointer.is_null() {
+            self.allocations.push((pointer as usize, layout));
+        }
+        pointer
+    }
+
+    fn release_all(&mut self) -> usize {
+        let allocations = std::mem::take(&mut self.allocations);
+        let count = allocations.len();
+        for (pointer, layout) in allocations {
+            unsafe { dealloc(pointer as *mut u8, layout) };
+        }
+        count
+    }
+
+    fn allocation_size(&self, pointer: *const u8) -> Option<usize> {
+        self.allocations
+            .iter()
+            .find_map(|(address, layout)| (*address == pointer as usize).then_some(layout.size()))
+    }
+}
+
 #[cfg(test)]
 static ARC_OBJECTS: AtomicUsize = AtomicUsize::new(0);
 
 static ARC_HANDLES: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 static STATIC_VALUES: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
+static RUNTIME_ARENA: OnceLock<Mutex<AllocationArena>> = OnceLock::new();
+
+fn runtime_arena() -> &'static Mutex<AllocationArena> {
+    RUNTIME_ARENA.get_or_init(|| Mutex::new(AllocationArena::default()))
+}
+
+fn allocate_tracked(layout: Layout, zeroed: bool) -> *mut u8 {
+    runtime_arena()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .allocate(layout, zeroed)
+}
+
+fn tracked_allocation_size(pointer: *const u8) -> Option<usize> {
+    runtime_arena()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .allocation_size(pointer)
+}
+
+/// Release all process-lifetime allocations and remaining managed ARC
+/// objects. Safe to call more than once.
+pub extern "C" fn noctivue_rt_shutdown() {
+    *static_values()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = HashMap::new();
+    let handles = {
+        let mut handles = arc_handles()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *handles)
+    };
+    for handle in &handles {
+        unsafe { drop(Box::from_raw(*handle as *mut NvArcHeader)) };
+    }
+    #[cfg(test)]
+    ARC_OBJECTS.fetch_sub(handles.len(), Ordering::Relaxed);
+    runtime_arena()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .release_all();
+}
+
+fn runtime_exit(code: i32) -> ! {
+    noctivue_rt_shutdown();
+    std::process::exit(code)
+}
 
 fn static_values() -> &'static Mutex<HashMap<u64, u64>> {
     STATIC_VALUES.get_or_init(|| Mutex::new(HashMap::new()))
@@ -96,8 +176,9 @@ pub extern "C" fn noctivue_rt_static_load(id: u64) -> u64 {
     match values.get(&id) {
         Some(value) => *value,
         None => {
+            drop(values);
             eprintln!("noctivue: static storage read before initialization");
-            std::process::exit(1);
+            runtime_exit(1);
         }
     }
 }
@@ -143,8 +224,9 @@ pub unsafe extern "C" fn noctivue_rt_arc_retain(handle: u64) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if header.is_null() || !handles.contains(&(header as usize)) {
+        drop(handles);
         eprintln!("noctivue: invalid ARC retain");
-        std::process::exit(1);
+        runtime_exit(1);
     }
     if (*header)
         .strong
@@ -153,8 +235,9 @@ pub unsafe extern "C" fn noctivue_rt_arc_retain(handle: u64) {
         })
         .is_err()
     {
+        drop(handles);
         eprintln!("noctivue: invalid ARC retain");
-        std::process::exit(1);
+        runtime_exit(1);
     }
 }
 
@@ -169,8 +252,9 @@ pub unsafe extern "C" fn noctivue_rt_arc_load(handle: u64) -> u64 {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if header.is_null() || !handles.contains(&(header as usize)) {
+        drop(handles);
         eprintln!("noctivue: invalid ARC load");
-        std::process::exit(1);
+        runtime_exit(1);
     }
     (*header).value
 }
@@ -186,8 +270,9 @@ pub unsafe extern "C" fn noctivue_rt_arc_release(handle: u64) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if header.is_null() || !handles.contains(&(header as usize)) {
+        drop(handles);
         eprintln!("noctivue: invalid ARC release");
-        std::process::exit(1);
+        runtime_exit(1);
     }
     let previous = (*header)
         .strong
@@ -195,8 +280,9 @@ pub unsafe extern "C" fn noctivue_rt_arc_release(handle: u64) {
             count.checked_sub(1)
         });
     let Ok(previous) = previous else {
+        drop(handles);
         eprintln!("noctivue: ARC reference count underflow");
-        std::process::exit(1);
+        runtime_exit(1);
     };
     if previous == 1 {
         handles.remove(&(header as usize));
@@ -210,12 +296,23 @@ pub unsafe extern "C" fn noctivue_rt_arc_release(handle: u64) {
 /// Allocate a header pointing at `bytes` (which are copied into a fresh
 /// heap buffer owned by the header). Returns the header pointer.
 unsafe fn alloc_str(bytes: &[u8]) -> *mut u8 {
-    let header = alloc(header_layout()) as *mut (*const u8, usize);
+    let header = allocate_tracked(header_layout(), false) as *mut (*const u8, usize);
+    if header.is_null() {
+        eprintln!("noctivue: runtime error: string allocation failed");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
     let buf = if bytes.is_empty() {
         std::ptr::null()
     } else {
-        let layout = Layout::from_size_align(bytes.len(), 1).expect("string buffer layout");
-        let dst = alloc(layout);
+        let Ok(layout) = Layout::from_size_align(bytes.len(), 1) else {
+            eprintln!("noctivue: runtime error: string allocation size overflow");
+            runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+        };
+        let dst = allocate_tracked(layout, false);
+        if dst.is_null() {
+            eprintln!("noctivue: runtime error: string allocation failed");
+            runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+        }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
         dst as *const u8
     };
@@ -320,7 +417,7 @@ pub unsafe extern "C" fn noctivue_rt_string_to_cstr(header: *const u8) -> *mut u
     let Ok(layout) = Layout::from_size_align(allocation_len, 1) else {
         return std::ptr::null_mut();
     };
-    let allocation = alloc(layout);
+    let allocation = allocate_tracked(layout, false);
     if allocation.is_null() {
         return allocation;
     }
@@ -436,7 +533,7 @@ pub unsafe extern "C" fn noctivue_rt_panic(str_header: *const u8, exit_code: i32
     } else {
         eprintln!("noctivue: runtime error: {s}");
     }
-    std::process::exit(exit_code);
+    runtime_exit(exit_code);
 }
 
 /// `noctivue_rt_div_by_zero() -> !` — zero-argument convenience trap for
@@ -455,7 +552,7 @@ pub unsafe extern "C" fn noctivue_rt_panic(str_header: *const u8, exit_code: i32
 #[no_mangle]
 pub extern "C" fn noctivue_rt_div_by_zero() -> ! {
     eprintln!("noctivue: runtime error: division by zero");
-    std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
 }
 
 /// Checked integer division for native code: the Cranelift backend has
@@ -519,12 +616,20 @@ pub extern "C" fn noctivue_rt_frem(a: f64, b: f64) -> f64 {
 }
 
 /// `noctivue_rt_alloc(bytes)` — zeroed record allocation backing
-/// aggregate construction in native code. Headers and records are
-/// never freed (leak by design, see module docs).
+/// aggregate construction in native code. The returned pointer remains
+/// valid until `noctivue_rt_shutdown`.
 #[no_mangle]
 pub extern "C" fn noctivue_rt_alloc(bytes: usize) -> *mut u8 {
-    let layout = Layout::from_size_align(bytes.max(8), 8).expect("alloc layout");
-    unsafe { alloc_zeroed(layout) }
+    let Ok(layout) = Layout::from_size_align(bytes.max(8), 8) else {
+        eprintln!("noctivue: runtime error: allocation size overflow");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let pointer = allocate_tracked(layout, true);
+    if pointer.is_null() {
+        eprintln!("noctivue: runtime error: allocation failed");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
+    pointer
 }
 
 /// `noctivue_rt_list_get(list, idx)` — bounds-checked element read
@@ -540,7 +645,7 @@ pub unsafe extern "C" fn noctivue_rt_list_get(list: *const u8, idx: i64) -> i64 
     let len = *(list as *const i64);
     if idx < 0 || idx >= len {
         eprintln!("noctivue: runtime error: list index out of bounds");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     }
     *(list as *const i64).add(1 + idx as usize)
 }
@@ -555,7 +660,7 @@ pub unsafe extern "C" fn noctivue_rt_list_get(list: *const u8, idx: i64) -> i64 
 pub unsafe extern "C" fn noctivue_rt_string_char_at(header: *const u8, idx: i64) -> u32 {
     let trap = |message: &str| -> ! {
         eprintln!("noctivue: runtime error: {message}");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     };
     if header.is_null() {
         trap("string index on a null header");
@@ -587,16 +692,16 @@ pub unsafe extern "C" fn noctivue_rt_string_char_at(header: *const u8, idx: i64)
 pub unsafe extern "C" fn noctivue_rt_list_append(list: *const u8, value: i64) -> *mut u8 {
     if list.is_null() {
         eprintln!("noctivue: runtime error: cannot append to a null list");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     }
     let len = *(list as *const i64);
     let Some(new_len) = len.checked_add(1) else {
         eprintln!("noctivue: runtime error: list length overflow");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     };
     if len < 0 {
         eprintln!("noctivue: runtime error: invalid list length");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     }
     let Some(bytes) = new_len
         .checked_add(1)
@@ -608,12 +713,12 @@ pub unsafe extern "C" fn noctivue_rt_list_append(list: *const u8, value: i64) ->
         })
     else {
         eprintln!("noctivue: runtime error: list allocation size overflow");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     };
     let appended = noctivue_rt_alloc(bytes);
     if appended.is_null() {
         eprintln!("noctivue: runtime error: list allocation failed");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     }
     std::ptr::copy_nonoverlapping(list, appended, bytes - std::mem::size_of::<i64>());
     *(appended as *mut i64) = new_len;
@@ -647,17 +752,14 @@ pub unsafe extern "C" fn noctivue_rt_strlen(ptr: *const u8) -> i64 {
     len
 }
 
-// ── Phase 5/M4 host-IO scalar builtins ─────────────────────────────────────
-// One `extern "C"` entry per scalar-shaped interpreter builtin (see
-// `compiler/src/nir/instr.rs`'s Host I/O section): blocking sleep,
-// file existence, stdout writes, process-environment mutation,
-// stderr log lines, and the Unit-shaped http-server route table ops.
+// ── Phase 5/M4 host-I/O builtins ────────────────────────────────────────────
+// Scalar-shaped operations use direct runtime calls; binary file operations
+// return native list/result records matching the compiler's aggregate ABI.
 // Each mirrors `interp/src/lib.rs`'s `eval_builtin` arm exactly
 // (messages, byte counts, blocking behavior); the interpreter is the
-// oracle. Result/Option/List-returning builtins (db_*, fs_read/write,
-// env_get, http_send, http_server_listen, …) have no native value
-// representation yet (Step 3 boundary) and stay loud `UnsupportedInstr`
-// failures in the Cranelift backend — never stubs here.
+// oracle. Result/Option/List-returning builtins need explicit aggregate
+// layouts at the compiler/runtime boundary; binary file I/O uses the NIR
+// list/result layout documented below.
 
 /// `noctivue_rt_sleep_ms(ms: I64)` — block the calling thread for `ms`
 /// milliseconds. Traps loudly on negative input with the interpreter's
@@ -681,13 +783,13 @@ pub extern "C" fn noctivue_rt_exit(code: i64) -> ! {
     let mut stdout = std::io::stdout();
     if let Err(error) = std::io::Write::flush(&mut stdout) {
         eprintln!("runtime error: failed to flush stdout: {error}");
-        std::process::exit(1);
+        runtime_exit(1);
     }
     if !(0..=255).contains(&code) {
         eprintln!("runtime error: exit code {code} is outside 0..=255");
-        std::process::exit(1);
+        runtime_exit(1);
     }
-    std::process::exit(code as i32)
+    runtime_exit(code as i32)
 }
 
 /// Return the command-line arguments after the executable as a packed
@@ -697,7 +799,7 @@ pub extern "C" fn noctivue_rt_args() -> *mut u8 {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let Ok(len) = i64::try_from(args.len()) else {
         eprintln!("noctivue: runtime error: argument count overflow");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     };
     let Some(bytes) = args
         .len()
@@ -705,12 +807,12 @@ pub extern "C" fn noctivue_rt_args() -> *mut u8 {
         .and_then(|slots| slots.checked_mul(std::mem::size_of::<i64>()))
     else {
         eprintln!("noctivue: runtime error: argument list size overflow");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     };
     let list = noctivue_rt_alloc(bytes);
     if list.is_null() {
         eprintln!("noctivue: runtime error: argument list allocation failed");
-        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     }
     unsafe {
         let slots = list.cast::<i64>();
@@ -732,6 +834,96 @@ pub extern "C" fn noctivue_rt_args() -> *mut u8 {
 pub unsafe extern "C" fn noctivue_rt_fs_exists(path: *const u8) -> u8 {
     let p = read_str(path);
     u8::from(std::path::Path::new(p).exists())
+}
+
+unsafe fn alloc_result(tag: i64, payload: i64) -> *mut u8 {
+    let result = noctivue_rt_alloc(16);
+    let slots = result.cast::<i64>();
+    *slots = tag;
+    *slots.add(1) = payload;
+    result
+}
+
+unsafe fn alloc_error_result(message: &str) -> *mut u8 {
+    let message = alloc_str(message.as_bytes());
+    alloc_result(1, message as i64)
+}
+
+/// Read a file and return the native NIR representation of
+/// `Result<List<Int>, String>`: a result record `[tag, payload]` containing
+/// a list record `[len, byte0, ...]` on success.
+///
+/// # Safety
+/// `path` must be a header pointer produced by this module's constructors.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_fs_read_bytes(path: *const u8) -> *mut u8 {
+    let path = read_str(path);
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => return alloc_error_result(&error.to_string()),
+    };
+    let Some(allocation_size) = bytes
+        .len()
+        .checked_add(1)
+        .and_then(|slots| slots.checked_mul(std::mem::size_of::<i64>()))
+    else {
+        return alloc_error_result("fs_read_bytes: file is too large");
+    };
+    let list = noctivue_rt_alloc(allocation_size);
+    let slots = list.cast::<i64>();
+    *slots = bytes.len() as i64;
+    for (index, byte) in bytes.iter().enumerate() {
+        *slots.add(index + 1) = i64::from(*byte);
+    }
+    alloc_result(0, list as i64)
+}
+
+/// Write a native NIR `List<Int>` to disk, returning
+/// `Result<Unit, String>`. The full list is range-checked before the file is
+/// opened, so an invalid byte never leaves a truncated or partial file.
+///
+/// # Safety
+/// `path` must be a string header and `list` a `[len, element...]` record
+/// produced by this runtime's native aggregate ABI.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_fs_write_bytes(path: *const u8, list: *const u8) -> *mut u8 {
+    let Some(allocation_size) = tracked_allocation_size(list) else {
+        return alloc_error_result("fs_write_bytes: expected path String and [Int]");
+    };
+    if allocation_size < std::mem::size_of::<i64>() {
+        return alloc_error_result("fs_write_bytes: invalid byte list record");
+    }
+    let len = *(list.cast::<i64>());
+    let Ok(len) = usize::try_from(len) else {
+        return alloc_error_result("fs_write_bytes: invalid byte list length");
+    };
+    let Some(record_size) = len
+        .checked_add(1)
+        .and_then(|slots| slots.checked_mul(std::mem::size_of::<i64>()))
+    else {
+        return alloc_error_result("fs_write_bytes: invalid byte list length");
+    };
+    if record_size > allocation_size {
+        return alloc_error_result("fs_write_bytes: invalid byte list record");
+    }
+    let mut bytes = Vec::new();
+    if bytes.try_reserve_exact(len).is_err() {
+        return alloc_error_result("fs_write_bytes: byte list is too large");
+    }
+    let values = list.cast::<i64>().add(1);
+    for index in 0..len {
+        let value = *values.add(index);
+        let Ok(byte) = u8::try_from(value) else {
+            return alloc_error_result(&format!(
+                "fs_write_bytes: element at index {index} is not an Int in 0..=255"
+            ));
+        };
+        bytes.push(byte);
+    }
+    match std::fs::write(read_str(path), bytes) {
+        Ok(()) => alloc_result(0, 0),
+        Err(error) => alloc_error_result(&error.to_string()),
+    }
 }
 
 /// `noctivue_rt_io_write(str: I64)` — stdout, no trailing newline
@@ -951,11 +1143,19 @@ pub unsafe extern "C" fn noctivue_rt_string_push(s: i64, c: i64) -> *mut u8 {
     };
     let mut encoded = [0u8; 4];
     let encoded = ch.encode_utf8(&mut encoded).as_bytes();
-    let new_len = len
-        .checked_add(encoded.len())
-        .expect("string length overflow");
-    let layout = Layout::from_size_align(new_len, 1).expect("string buffer layout");
-    let dst = alloc(layout);
+    let Some(new_len) = len.checked_add(encoded.len()) else {
+        eprintln!("noctivue: runtime error: string length overflow");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let Ok(layout) = Layout::from_size_align(new_len, 1) else {
+        eprintln!("noctivue: runtime error: string allocation size overflow");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let dst = allocate_tracked(layout, false);
+    if dst.is_null() {
+        eprintln!("noctivue: runtime error: string allocation failed");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
     if data.is_null() || len == 0 {
         std::ptr::write_bytes(dst, 0, new_len);
     } else {
@@ -1017,6 +1217,27 @@ pub extern "C" fn noctivue_rt_http_server_serve(_server: i64) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    static HOSTIO_TEST_ID: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn allocation_arena_releases_storage_and_can_be_reused() {
+        let mut arena = AllocationArena::default();
+        let layout = Layout::from_size_align(24, 8).expect("valid test layout");
+        let allocation = arena.allocate(layout, true);
+        assert!(!allocation.is_null());
+        unsafe {
+            assert_eq!(*(allocation as *const u64), 0);
+            *(allocation as *mut u64) = 42;
+            assert_eq!(*(allocation as *const u64), 42);
+        }
+        assert_eq!(arena.release_all(), 1);
+        assert!(arena.allocations.is_empty());
+
+        assert!(!arena.allocate(layout, false).is_null());
+        assert_eq!(arena.release_all(), 1);
+    }
 
     #[test]
     fn arc_retain_keeps_payload_alive_until_the_last_release() {
@@ -1180,6 +1401,88 @@ mod tests {
             let gone = alloc_str(dir.join("absent.txt").to_string_lossy().as_bytes());
             assert_eq!(noctivue_rt_fs_exists(gone), 0);
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn hostio_binary_read_write_use_nir_list_and_result_layouts() {
+        let id = HOSTIO_TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("noctivue-rt-bytes-{}-{id}.bin", std::process::id()));
+        let path_str = path.to_string_lossy();
+        unsafe {
+            let path_header = alloc_str(path_str.as_bytes());
+            let list = noctivue_rt_alloc(40);
+            let slots = list.cast::<i64>();
+            *slots = 4;
+            *slots.add(1) = 0;
+            *slots.add(2) = 127;
+            *slots.add(3) = 128;
+            *slots.add(4) = 255;
+
+            let write_result = noctivue_rt_fs_write_bytes(path_header, list).cast::<i64>();
+            assert_eq!(*write_result, 0);
+            assert_eq!(*write_result.add(1), 0);
+            assert_eq!(std::fs::read(&path).unwrap(), [0, 127, 128, 255]);
+
+            let read_result = noctivue_rt_fs_read_bytes(path_header).cast::<i64>();
+            assert_eq!(*read_result, 0);
+            let read_list = (*read_result.add(1)) as *const i64;
+            assert_eq!(*read_list, 4);
+            assert_eq!(
+                std::slice::from_raw_parts(read_list.add(1), 4),
+                [0, 127, 128, 255]
+            );
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn hostio_binary_write_rejects_out_of_range_values_before_file_creation() {
+        let id = HOSTIO_TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "noctivue-rt-invalid-bytes-{}-{id}.bin",
+            std::process::id()
+        ));
+        let path_str = path.to_string_lossy();
+        unsafe {
+            let path_header = alloc_str(path_str.as_bytes());
+            let list = noctivue_rt_alloc(24);
+            let slots = list.cast::<i64>();
+            *slots = 2;
+            *slots.add(1) = 7;
+            *slots.add(2) = 256;
+
+            let result = noctivue_rt_fs_write_bytes(path_header, list).cast::<i64>();
+            assert_eq!(*result, 1);
+            assert_eq!(
+                read_str((*result.add(1)) as *const u8),
+                "fs_write_bytes: element at index 1 is not an Int in 0..=255"
+            );
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn hostio_binary_write_rejects_a_list_length_beyond_its_record() {
+        let id = HOSTIO_TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "noctivue-rt-truncated-bytes-{}-{id}.bin",
+            std::process::id()
+        ));
+        let path_str = path.to_string_lossy();
+        unsafe {
+            let path_header = alloc_str(path_str.as_bytes());
+            let list = noctivue_rt_alloc(8);
+            *(list.cast::<i64>()) = 2;
+
+            let result = noctivue_rt_fs_write_bytes(path_header, list).cast::<i64>();
+            assert_eq!(*result, 1);
+            assert_eq!(
+                read_str((*result.add(1)) as *const u8),
+                "fs_write_bytes: invalid byte list record"
+            );
+            assert!(!path.exists());
         }
     }
 

@@ -1038,6 +1038,27 @@ impl<'a> FunctionEmitter<'a> {
                 self.store(*dst, "i64", &value);
                 Ok(())
             }
+            Instr::FsReadBytes { dst, path } => {
+                let (_, path) = self.load(*path)?;
+                let result = self.temp();
+                self.line(format!(
+                    "  {result} = call i64 {}(i64 {path})",
+                    llvm_name("noctivue_rt_fs_read_bytes")
+                ));
+                self.store(*dst, "i64", &result);
+                Ok(())
+            }
+            Instr::FsWriteBytes { dst, path, bytes } => {
+                let (_, path) = self.load(*path)?;
+                let (_, bytes) = self.load(*bytes)?;
+                let result = self.temp();
+                self.line(format!(
+                    "  {result} = call i64 {}(i64 {path}, i64 {bytes})",
+                    llvm_name("noctivue_rt_fs_write_bytes")
+                ));
+                self.store(*dst, "i64", &result);
+                Ok(())
+            }
             Instr::ListIndex {
                 dst,
                 src,
@@ -2482,6 +2503,15 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::ProcessArgs { dst } => {
                     types.insert(*dst, Ty::List(Box::new(Ty::String)));
                 }
+                Instr::FsReadBytes { dst, .. } => {
+                    types.insert(
+                        *dst,
+                        Ty::Result(Box::new(Ty::List(Box::new(Ty::Int))), Box::new(Ty::String)),
+                    );
+                }
+                Instr::FsWriteBytes { dst, .. } => {
+                    types.insert(*dst, Ty::Result(Box::new(Ty::Unit), Box::new(Ty::String)));
+                }
                 Instr::ListIndex { dst, src, ty, .. } => {
                     if matches!(ty.inner, Ty::Unknown) {
                         if let Some(Ty::List(element_ty)) = types.get(src) {
@@ -2660,6 +2690,8 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::ListIndex { .. }
             | Instr::ListAppend { .. }
             | Instr::ProcessArgs { .. }
+            | Instr::FsReadBytes { .. }
+            | Instr::FsWriteBytes { .. }
             | Instr::Print { .. }
             | Instr::ProcessExit { .. }
             | Instr::Phi { .. }

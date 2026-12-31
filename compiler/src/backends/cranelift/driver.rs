@@ -58,13 +58,14 @@ use super::abi::{
     NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN, NOCTIVUE_RT_ARGS,
     NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM,
     NOCTIVUE_RT_CHECKED_UDIV, NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_EXIT,
-    NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_HTTP_SERVER_REGISTER,
-    NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE, NOCTIVUE_RT_IO_WRITELN,
-    NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC,
-    NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD, NOCTIVUE_RT_STATIC_STORE,
-    NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT,
-    NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT,
-    NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
+    NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_FS_READ_BYTES, NOCTIVUE_RT_FS_WRITE_BYTES,
+    NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
+    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
+    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD,
+    NOCTIVUE_RT_STATIC_STORE, NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ,
+    NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR,
+    NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS,
+    RUNTIME_IMPORTS,
 };
 use super::lower::{
     cast_value, clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr,
@@ -150,6 +151,8 @@ pub struct RtIds {
     pub exit: ClifFuncId,
     pub args: ClifFuncId,
     pub fs_exists: ClifFuncId,
+    pub fs_read_bytes: ClifFuncId,
+    pub fs_write_bytes: ClifFuncId,
     pub io_write: ClifFuncId,
     pub io_writeln: ClifFuncId,
     pub env_set: ClifFuncId,
@@ -613,6 +616,8 @@ fn declare_runtime_imports(
         exit: get(NOCTIVUE_RT_EXIT),
         args: get(NOCTIVUE_RT_ARGS),
         fs_exists: get(NOCTIVUE_RT_FS_EXISTS),
+        fs_read_bytes: get(NOCTIVUE_RT_FS_READ_BYTES),
+        fs_write_bytes: get(NOCTIVUE_RT_FS_WRITE_BYTES),
         io_write: get(NOCTIVUE_RT_IO_WRITE),
         io_writeln: get(NOCTIVUE_RT_IO_WRITELN),
         env_set: get(NOCTIVUE_RT_ENV_SET),
@@ -711,6 +716,8 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::ProcessArgs { .. }
         | Instr::ProcessExit { .. }
         | Instr::FsExists { .. }
+        | Instr::FsReadBytes { .. }
+        | Instr::FsWriteBytes { .. }
         | Instr::IoWrite { .. }
         | Instr::IoWriteLn { .. }
         | Instr::EnvSet { .. }
@@ -1123,6 +1130,15 @@ fn collect_value_types(
                 Instr::ProcessArgs { dst } => {
                     types.insert(*dst, Ty::List(Box::new(Ty::String)));
                 }
+                Instr::FsReadBytes { dst, .. } => {
+                    types.insert(
+                        *dst,
+                        Ty::Result(Box::new(Ty::List(Box::new(Ty::Int))), Box::new(Ty::String)),
+                    );
+                }
+                Instr::FsWriteBytes { dst, .. } => {
+                    types.insert(*dst, Ty::Result(Box::new(Ty::Unit), Box::new(Ty::String)));
+                }
                 Instr::FsExists { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
                 }
@@ -1394,6 +1410,12 @@ fn compile_function(
             exit: Some(obj_module.declare_func_in_func(rt_ids.exit, &mut ctx.func)),
             args: Some(obj_module.declare_func_in_func(rt_ids.args, &mut ctx.func)),
             fs_exists: Some(obj_module.declare_func_in_func(rt_ids.fs_exists, &mut ctx.func)),
+            fs_read_bytes: Some(
+                obj_module.declare_func_in_func(rt_ids.fs_read_bytes, &mut ctx.func),
+            ),
+            fs_write_bytes: Some(
+                obj_module.declare_func_in_func(rt_ids.fs_write_bytes, &mut ctx.func),
+            ),
             io_write: Some(obj_module.declare_func_in_func(rt_ids.io_write, &mut ctx.func)),
             io_writeln: Some(obj_module.declare_func_in_func(rt_ids.io_writeln, &mut ctx.func)),
             env_set: Some(obj_module.declare_func_in_func(rt_ids.env_set, &mut ctx.func)),

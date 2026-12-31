@@ -2387,6 +2387,7 @@ fn write_shim(
                   if let Err(error) = runtime_native::gui_native::clear_android_app() {\n\
                       eprintln!(\"Noctivue Android cleanup failed ({error})\");\n\
                   }\n\
+                  runtime_native::noctivue_rt_shutdown();\n\
               }\n",
         )?;
     } else {
@@ -2399,12 +2400,15 @@ fn write_shim(
                   let mut stdout = std::io::stdout();\n\
                   if let Err(error) = std::io::Write::flush(&mut stdout) {\n\
                       eprintln!(\"runtime error: failed to flush stdout: {error}\");\n\
+                      runtime_native::noctivue_rt_shutdown();\n\
                       std::process::exit(1);\n\
                   }\n\
                   if !(0..=255).contains(&status) {\n\
                       eprintln!(\"runtime error: main exit code {status} is outside 0..=255\");\n\
+                      runtime_native::noctivue_rt_shutdown();\n\
                       std::process::exit(1);\n\
                   }\n\
+                  runtime_native::noctivue_rt_shutdown();\n\
                   std::process::exit(status as i32);\n\
               }\n",
         )?;
@@ -2735,6 +2739,7 @@ mod tests {
             "RuntimeRoot(runtime_native::gui_native::noctivue_gui_monotonic_time_ms as *const ()),"
         ));
         assert!(main.contains("std::hint::black_box(&ROOT_GUI_RUNTIME);"));
+        assert!(main.contains("runtime_native::noctivue_rt_shutdown();"));
         std::fs::remove_dir_all(staging).unwrap();
     }
 

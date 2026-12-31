@@ -74,6 +74,10 @@ pub const NOCTIVUE_RT_ARGS: &str = "noctivue_rt_args";
 
 /// `noctivue_rt_fs_exists(path: I64) -> I8` (`0` = false).
 pub const NOCTIVUE_RT_FS_EXISTS: &str = "noctivue_rt_fs_exists";
+/// `noctivue_rt_fs_read_bytes(path: I64) -> I64` — packed `Result<[Int], String>`.
+pub const NOCTIVUE_RT_FS_READ_BYTES: &str = "noctivue_rt_fs_read_bytes";
+/// `noctivue_rt_fs_write_bytes(path: I64, bytes: I64) -> I64` — packed `Result<Unit, String>`.
+pub const NOCTIVUE_RT_FS_WRITE_BYTES: &str = "noctivue_rt_fs_write_bytes";
 
 /// `noctivue_rt_io_write(str: I64)` — stdout, no newline.
 pub const NOCTIVUE_RT_IO_WRITE: &str = "noctivue_rt_io_write";
@@ -221,6 +225,16 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_EXIT, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ARGS, &[], &[clif_types::I64]),
     (NOCTIVUE_RT_FS_EXISTS, &[clif_types::I64], &[clif_types::I8]),
+    (
+        NOCTIVUE_RT_FS_READ_BYTES,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_FS_WRITE_BYTES,
+        &[clif_types::I64, clif_types::I64],
+        &[clif_types::I64],
+    ),
     (NOCTIVUE_RT_IO_WRITE, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_IO_WRITELN, &[clif_types::I64], &[]),
     (

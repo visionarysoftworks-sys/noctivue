@@ -60,6 +60,20 @@ fn emits_result_with_empty_list_payload() {
 }
 
 #[test]
+fn emits_native_binary_io_with_list_and_result_aggregate_values() {
+    let module = lower(
+        "main():\n    match fs_write_bytes(\"fixture.bin\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"fixture.bin\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for native binary file I/O");
+
+    assert!(ir.contains("call i64 @noctivue_rt_fs_write_bytes(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_fs_read_bytes(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_list_get"));
+}
+
+#[test]
 fn deduplicates_identical_external_function_declarations() {
     let mut module = lower(
         "extern \"C\" fn external_value(value: Int) -> Int\n\nmain():\n    unsafe:\n        let value = external_value(1)\n",

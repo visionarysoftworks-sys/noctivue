@@ -401,10 +401,10 @@ pub enum Instr {
         contents: ValueId,
     },
     /// `%dst = fs_read_bytes %path` — read a file as byte-valued Ints.
-    /// VM-only (returns `Result<[Int], String>`).
+    /// Returns `Result<[Int], String>` using the native aggregate ABI.
     FsReadBytes { dst: ValueId, path: ValueId },
     /// `%dst = fs_write_bytes %path, %bytes` — write byte-valued Ints.
-    /// Values outside `0..=255` return `Err`; VM-only.
+    /// Values outside `0..=255` return `Err`.
     FsWriteBytes {
         dst: ValueId,
         path: ValueId,

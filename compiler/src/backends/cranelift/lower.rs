@@ -162,6 +162,8 @@ pub struct RtRefs {
     pub exit: Option<FuncRef>,
     pub args: Option<FuncRef>,
     pub fs_exists: Option<FuncRef>,
+    pub fs_read_bytes: Option<FuncRef>,
+    pub fs_write_bytes: Option<FuncRef>,
     pub io_write: Option<FuncRef>,
     pub io_writeln: Option<FuncRef>,
     pub env_set: Option<FuncRef>,
@@ -202,6 +204,8 @@ impl Default for RtRefs {
             exit: None,
             args: None,
             fs_exists: None,
+            fs_read_bytes: None,
+            fs_write_bytes: None,
             io_write: None,
             io_writeln: None,
             env_set: None,
@@ -1402,6 +1406,17 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let v = call_one(builder, ctx.rt.fs_exists, &[p]);
             ctx.set(builder, *dst, v);
         }
+        Instr::FsReadBytes { dst, path } => {
+            let p = ctx.get(builder, *path);
+            let result = call_one(builder, ctx.rt.fs_read_bytes, &[p]);
+            ctx.set(builder, *dst, result);
+        }
+        Instr::FsWriteBytes { dst, path, bytes } => {
+            let p = ctx.get(builder, *path);
+            let list = ctx.get(builder, *bytes);
+            let result = call_one(builder, ctx.rt.fs_write_bytes, &[p, list]);
+            ctx.set(builder, *dst, result);
+        }
         Instr::IoWrite { src } => {
             let s = ctx.get(builder, *src);
             call(builder, ctx.rt.io_write, &[s]);
@@ -1458,8 +1473,6 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         | Instr::TaskCancel { .. }
         | Instr::FsRead { .. }
         | Instr::FsWrite { .. }
-        | Instr::FsReadBytes { .. }
-        | Instr::FsWriteBytes { .. }
         | Instr::FsListDir { .. }
         | Instr::FsModifiedMillis { .. }
         | Instr::EnvGet { .. }

@@ -68,6 +68,54 @@ fn native_list_lowering() {
 }
 
 #[test]
+fn native_binary_file_io_runs_on_available_backends() {
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!(
+        "noctivue-native-binary-{}-{id}.bin",
+        std::process::id()
+    ));
+    let path = path.to_string_lossy().replace('\\', "/");
+    let invalid_path = format!("{path}.invalid");
+    let source = format!(
+        "main():\n    match fs_write_bytes(\"{path}\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"{path}\"):\n                Ok(bytes):\n                    print(\"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\")\n                Err(e):\n                    print(\"read:{{e}}\")\n        Err(e):\n            print(\"write:{{e}}\")\n    match fs_write_bytes(\"{invalid_path}\", [256]):\n        Ok(_):\n            print(\":unexpected\")\n        Err(e):\n            let exists = fs_exists(\"{invalid_path}\")\n            print(\":err:{{exists}}:{{e}}\")\n"
+    );
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM binary I/O regression: clang is unavailable");
+            continue;
+        }
+        let output = build_and_run_with_backend(
+            &format!("native_binary_io_{backend}"),
+            &source,
+            Some(backend),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{backend}] binary I/O exit: {:?}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "4:0:127:128:255:err:false:fs_write_bytes: element at index 0 is not an Int in 0..=255",
+            "[{backend}] binary I/O output"
+        );
+    }
+
+    let _ = std::fs::remove_file(std::env::temp_dir().join(format!(
+        "noctivue-native-binary-{}-{id}.bin",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_file(format!("{path}.invalid"));
+}
+
+#[test]
 fn native_build_links_multiple_source_files() {
     let _guard = BUILD_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);

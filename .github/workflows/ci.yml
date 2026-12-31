@@ -9,6 +9,27 @@ on:
   pull_request:
 
 jobs:
+  # TEMPORARY: remove after the native binary-I/O LLVM run is verified.
+  native-binary-io-llvm-temp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+          clang --version
+
+      - name: Run native binary I/O test with Cranelift and LLVM
+        run: >
+          cargo test -p noct-cli --test native_build
+          native_binary_file_io_runs_on_available_backends
+          -- --exact --nocapture
+
   differential-release-gate:
     runs-on: ubuntu-latest
     steps:

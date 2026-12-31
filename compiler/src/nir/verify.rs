@@ -277,6 +277,13 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         } => (*dst, Ty::List(Box::new(element_ty.inner.clone()))),
         Instr::ProcessArgs { dst } => (*dst, Ty::List(Box::new(Ty::String))),
         Instr::FsExists { dst, .. } => (*dst, Ty::Bool),
+        Instr::FsReadBytes { dst, .. } => (
+            *dst,
+            Ty::Result(Box::new(Ty::List(Box::new(Ty::Int))), Box::new(Ty::String)),
+        ),
+        Instr::FsWriteBytes { dst, .. } => {
+            (*dst, Ty::Result(Box::new(Ty::Unit), Box::new(Ty::String)))
+        }
         Instr::TimeMonoMs { dst }
         | Instr::TimeUnixMs { dst }
         | Instr::RngSeed { dst, .. }
