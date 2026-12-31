@@ -61,7 +61,7 @@ fn typecheck_source_module(source: &str) -> (hir::Module, DiagnosticSink) {
 }
 
 #[test]
-fn ui_binds_fail_explicitly_until_runtime_lowering_exists() {
+fn ui_binds_fail_explicitly_until_a_render_host_is_connected() {
     let source = r#"import @ui
 model Counter:
     value: 0
@@ -91,8 +91,8 @@ bind CounterView(Counter):
     assert!(
         ui_errors
             .iter()
-            .any(|diagnostic| diagnostic.message.contains("not yet lowered")),
-        "expected explicit UI lowering diagnostic"
+            .any(|diagnostic| diagnostic.message.contains("no executable render host")),
+        "expected explicit render-host diagnostic"
     );
 }
 

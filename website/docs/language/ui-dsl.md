@@ -11,7 +11,7 @@ keywords. Import `@ui` in each file that declares a model, pulse, surface, or
 bind, or uses a UI component.
 
 ```nv
-// Not supported today: UI runtime lowering is tracked by E0210.
+// CLI execution remains gated by E0210 until a render host is connected.
 import @ui
 
 model Counter:
@@ -35,10 +35,12 @@ The compiler parses and type-checks provider declarations, including
 component properties, children, event payloads, and captures. The formatter,
 language server, and editor understand these forms. Unbound `surface`
 definitions can be checked as declarative library content, but are not emitted
-as runtime values. **A `bind` is not yet lowered to executable UI nodes:** a
-file with a `bind` fails closed with E0210 rather than building or running a
-no-op UI. Examples on this page document the approved API contract; they are
-not executable evidence.
+as runtime values. **A `bind` has no connected render host yet:** a file with
+a `bind` fails closed with E0210 rather than building or running a
+no-op UI. The interpreter can evaluate a bind into a host-neutral tree and
+dispatch staged model events for runtime tests, but that path is not yet
+connected to the CLI or a renderer. Examples on this page document the
+approved API contract; they are not yet runnable UI applications.
 
 ## Declaration roles
 
@@ -97,7 +99,7 @@ surfaces rather than built-in syntax.
 values and unique within that list.
 
 ```nv
-// Not supported today: UI runtime lowering is tracked by E0210.
+// CLI execution remains gated by E0210 until a render host is connected.
 lazy_column:
     for item in items key item.id:
         text(value: item.name)
@@ -108,10 +110,10 @@ declare captures explicitly: `&mut model` for transactional model writes, or
 `copy expression as local` for a copied `Copy` value. A component accepts at
 most one handler per event at a call site.
 
-The UI provider's approved transaction contract serializes handlers, commits
-model writes atomically, rolls them back on failure, and recomputes affected
-pulses once after a successful commit. These runtime guarantees remain gated
-on executable UI lowering.
+The interpreter runtime foundation serializes event dispatch, stages mutable
+model captures, rolls them back on handler failure, and rebuilds keyed row
+captures after commit. A connected render host and dependency-tracked,
+incremental pulse recomputation remain outstanding, so E0210 stays enabled.
 
 For the complete provider and lifecycle contract, see the
 [`trial/noctivue_ui_dsl_spec.md`](https://github.com/visionarysoftworks-sys/noctivue/blob/language-redesign-implementation-20261229/trial/noctivue_ui_dsl_spec.md)

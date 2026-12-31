@@ -1929,10 +1929,8 @@ impl<'s> TypeChecker<'s> {
                 continue;
             }
             self.sink.emit(
-                Diagnostic::error(format!(
-                    "UI `{role}` declarations are typed but not yet lowered to executable UI nodes"
-                ))
-                .with_span(span.clone(), "requires UI provider lowering")
+                Diagnostic::error("UI `bind` declarations have no executable render host yet")
+                .with_span(span.clone(), "requires a connected UI runtime and renderer")
                 .with_code("E0210"),
             );
         }
