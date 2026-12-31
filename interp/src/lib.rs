@@ -518,6 +518,43 @@ fn validate_ui_property_coercion(
     )))
 }
 
+fn validate_ui_select_options(
+    value: &Value,
+    context: &str,
+) -> std::result::Result<(), RuntimeError> {
+    let Value::List(options) = value else {
+        return Err(RuntimeError::Panic(format!(
+            "UI {context} must be a list of Choice values"
+        )));
+    };
+    let mut ids = HashSet::with_capacity(options.len());
+    for option in options {
+        let Value::Struct { name, fields } = option else {
+            return Err(RuntimeError::Panic(format!(
+                "UI {context} must contain Choice values with String `id` and `label` fields"
+            )));
+        };
+        let (Some(Value::String(id)), Some(Value::String(_))) =
+            (fields.get("id"), fields.get("label"))
+        else {
+            return Err(RuntimeError::Panic(format!(
+                "UI {context} must contain Choice values with String `id` and `label` fields"
+            )));
+        };
+        if name != "Choice" || fields.len() != 2 {
+            return Err(RuntimeError::Panic(format!(
+                "UI {context} must contain Choice values with String `id` and `label` fields"
+            )));
+        }
+        if !ids.insert(id.as_str()) {
+            return Err(RuntimeError::Panic(format!(
+                "UI {context} contains duplicate Choice ID `{id}`"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_ui_event_payload(value: &Value, ty: &hir::Ty) -> std::result::Result<(), RuntimeError> {
     let matches_record = |expected: &str| match value {
         Value::Struct { name, fields } if name == expected => Some(fields),
@@ -1733,6 +1770,12 @@ impl Interpreter {
                             validate_ui_property_coercion(
                                 &value,
                                 coercion,
+                                &format!("property `{name}.{}`", property.name),
+                            )?;
+                        }
+                        if name == "select" && property.name == "options" {
+                            validate_ui_select_options(
+                                &value,
                                 &format!("property `{name}.{}`", property.name),
                             )?;
                         }
@@ -6687,6 +6730,72 @@ bind View(Assets):
         assert!(matches!(
             session.mount().nodes[1].properties.get("source"),
             Some(Value::String(path)) if path == "assets/logo.png"
+        ));
+    }
+
+    #[test]
+    fn ui_mount_rejects_duplicate_ids_in_dynamic_select_options() {
+        let source = r#"import @ui
+model Form:
+    selected: String <- "same"
+    options: List[Choice] <- [
+        Choice(id: "same", label: "First"),
+        Choice(id: "same", label: "Second")
+    ]
+surface View(form: Form):
+    select(value: form.selected, options: form.options, label: "Choose")
+bind View(Form):
+    window("Invalid")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI property `select.options` contains duplicate Choice ID `same`")
+        ));
+    }
+
+    #[test]
+    fn ui_mount_accepts_unique_dynamic_select_options() {
+        let source = r#"import @ui
+model Form:
+    selected: String <- "first"
+    options: List[Choice] <- [
+        Choice(id: "first", label: "First"),
+        Choice(id: "second", label: "Second")
+    ]
+surface View(form: Form):
+    select(value: form.selected, options: form.options, label: "Choose")
+bind View(Form):
+    window("Ready")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let interpreter = Interpreter::new();
+        let session = interpreter
+            .mount_ui_bind(&module, 0, &mut sink)
+            .expect("unique dynamic choice IDs should mount");
+        assert!(matches!(
+            session.mount().nodes[0].properties.get("options"),
+            Some(Value::List(options)) if options.len() == 2
         ));
     }
 
