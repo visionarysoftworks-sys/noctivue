@@ -21,6 +21,7 @@ impl StateVersion {
 ///
 /// The UI event loop owns this store. Handlers stage writes through
 /// [`ModelTransaction`] and publish all of them with one version increment.
+#[derive(Debug)]
 pub struct ModelState {
     fields: Vec<u64>,
     version: StateVersion,
@@ -52,24 +53,36 @@ impl ModelState {
         &mut self,
         handler: impl FnOnce(&mut ModelTransaction<'_>) -> Result<(), E>,
     ) -> Result<StateVersion, TransactionFailure<E>> {
+        let ((), writes, version) = self.stage(handler)?;
+        self.commit(version, writes);
+        Ok(version)
+    }
+
+    fn stage<E, R>(
+        &self,
+        handler: impl FnOnce(&mut ModelTransaction<'_>) -> Result<R, E>,
+    ) -> Result<(R, BTreeMap<usize, u64>, StateVersion), TransactionFailure<E>> {
         let next_version = self
             .version
             .0
             .checked_add(1)
             .ok_or(TransactionFailure::VersionExhausted)?;
-        let writes = {
+        let (result, writes) = {
             let mut transaction = ModelTransaction {
                 fields: &self.fields,
                 writes: BTreeMap::new(),
             };
-            handler(&mut transaction).map_err(TransactionFailure::Handler)?;
-            transaction.writes
+            let result = handler(&mut transaction).map_err(TransactionFailure::Handler)?;
+            (result, transaction.writes)
         };
+        Ok((result, writes, StateVersion(next_version)))
+    }
+
+    fn commit(&mut self, version: StateVersion, writes: BTreeMap<usize, u64>) {
         for (slot, value) in writes {
             self.fields[slot] = value;
         }
-        self.version = StateVersion(next_version);
-        Ok(self.version)
+        self.version = version;
     }
 }
 
@@ -234,11 +247,20 @@ impl Reconciler {
         current: &[RetainedNode],
         next: &[NodeDescription],
     ) -> Result<Vec<RetainedNode>, ReconcileError> {
+        let (result, next_node_id) = self.prepare(current, next)?;
+        self.next_node_id = next_node_id;
+        Ok(result)
+    }
+
+    fn prepare(
+        &self,
+        current: &[RetainedNode],
+        next: &[NodeDescription],
+    ) -> Result<(Vec<RetainedNode>, Option<u64>), ReconcileError> {
         validate_sibling_keys(next)?;
         let mut next_node_id = self.next_node_id;
         let result = reconcile_level(current, next, &mut next_node_id)?;
-        self.next_node_id = next_node_id;
-        Ok(result)
+        Ok((result, next_node_id))
     }
 }
 
@@ -297,6 +319,72 @@ fn reconcile_level(
             })
         })
         .collect()
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UiTransactionFailure<E> {
+    Handler(E),
+    Reconcile(ReconcileError),
+    VersionExhausted,
+}
+
+impl<E: fmt::Display> fmt::Display for UiTransactionFailure<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Handler(error) => write!(f, "UI model handler failed: {error}"),
+            Self::Reconcile(error) => write!(f, "UI tree reconciliation failed: {error}"),
+            Self::VersionExhausted => f.write_str("UI state version is exhausted"),
+        }
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for UiTransactionFailure<E> {}
+
+/// Coordinates a model write set and its next retained tree as one commit.
+#[derive(Debug)]
+pub struct UiRuntimeState {
+    model: ModelState,
+    reconciler: Reconciler,
+    tree: Vec<RetainedNode>,
+}
+
+impl UiRuntimeState {
+    pub fn new(model_fields: Vec<u64>) -> Self {
+        Self {
+            model: ModelState::new(model_fields),
+            reconciler: Reconciler::default(),
+            tree: Vec::new(),
+        }
+    }
+
+    pub fn model(&self) -> &ModelState {
+        &self.model
+    }
+
+    pub fn tree(&self) -> &[RetainedNode] {
+        &self.tree
+    }
+
+    /// Commits staged model writes and the reconciled tree under one version.
+    pub fn transact<E>(
+        &mut self,
+        handler: impl FnOnce(&mut ModelTransaction<'_>) -> Result<Vec<NodeDescription>, E>,
+    ) -> Result<StateVersion, UiTransactionFailure<E>> {
+        let (description, writes, version) =
+            self.model.stage(handler).map_err(|error| match error {
+                TransactionFailure::Handler(error) => UiTransactionFailure::Handler(error),
+                TransactionFailure::VersionExhausted => UiTransactionFailure::VersionExhausted,
+            })?;
+        let (tree, next_node_id) = self
+            .reconciler
+            .prepare(&self.tree, &description)
+            .map_err(UiTransactionFailure::Reconcile)?;
+
+        self.model.commit(version, writes);
+        self.tree = tree;
+        self.reconciler.next_node_id = next_node_id;
+        Ok(version)
+    }
 }
 
 /// Supplies monotonic timestamps in nanoseconds for request-to-vsync tracing.
@@ -790,6 +878,54 @@ mod tests {
 
         assert_ne!(next[0].id(), first[0].id());
         assert_eq!(next[0].id().generation(), 1);
+    }
+
+    #[test]
+    fn runtime_transaction_commits_model_and_tree_under_one_version() {
+        let mut runtime = UiRuntimeState::new(vec![4]);
+        let version = runtime
+            .transact(|transaction| {
+                transaction.write(0, 9)?;
+                let value = transaction.read(0)?;
+                Ok::<_, ModelAccessError>(vec![node(
+                    "text",
+                    None,
+                    BTreeMap::from([("value".to_string(), value)]),
+                    vec![],
+                )])
+            })
+            .unwrap();
+
+        assert_eq!(version.get(), 1);
+        assert_eq!(runtime.model().version(), version);
+        assert_eq!(runtime.model().read(0), Ok(9));
+        assert_eq!(runtime.tree()[0].properties()["value"], 9);
+    }
+
+    #[test]
+    fn runtime_tree_failure_rolls_back_model_and_does_not_consume_node_ids() {
+        let mut runtime = UiRuntimeState::new(vec![4]);
+        let duplicate_keys = vec![keyed_row(3, 1), keyed_row(3, 2)];
+        let failed = runtime.transact(|transaction| {
+            transaction.write(0, 9)?;
+            Ok::<_, ModelAccessError>(vec![node("column", None, BTreeMap::new(), duplicate_keys)])
+        });
+
+        assert_eq!(
+            failed,
+            Err(UiTransactionFailure::Reconcile(
+                ReconcileError::DuplicateSiblingKey(NodeKey::Int(3))
+            ))
+        );
+        assert_eq!(runtime.model().version().get(), 0);
+        assert_eq!(runtime.model().read(0), Ok(4));
+        assert!(runtime.tree().is_empty());
+
+        runtime
+            .transact(|_| Ok::<_, ()>(vec![node("text", None, BTreeMap::new(), vec![])]))
+            .unwrap();
+        assert_eq!(runtime.model().version().get(), 1);
+        assert_eq!(runtime.tree()[0].id().value(), 1);
     }
 
     #[test]
