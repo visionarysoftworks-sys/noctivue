@@ -77,7 +77,7 @@ fn native_binary_file_io_runs_on_available_backends() {
     let path = path.to_string_lossy().replace('\\', "/");
     let invalid_path = format!("{path}.invalid");
     let source = format!(
-        "main():\n    match fs_write_bytes(\"{path}\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"{path}\"):\n                Ok(bytes):\n                    print(\"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\")\n                Err(e):\n                    print(\"read:{{e}}\")\n        Err(e):\n            print(\"write:{{e}}\")\n    match fs_write_bytes(\"{invalid_path}\", [256]):\n        Ok(_):\n            print(\":unexpected\")\n        Err(e):\n            let exists = fs_exists(\"{invalid_path}\")\n            print(\":err:{{exists}}:{{e}}\")\n"
+        "main():\n    match fs_write_bytes(\"{path}\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"{path}\"):\n                Ok(bytes):\n                    print(\"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\")\n                Err(e):\n                    print(\"read:{{e}}\")\n        Err(e):\n            print(\"write:{{e}}\")\n    match fs_write_bytes(\"{invalid_path}\", [256]):\n        Ok(_):\n            print(\":unexpected\")\n        Err(e):\n            print(\":err:{{e}}\")\n"
     );
     let clang_available = Command::new("clang")
         .arg("--version")
@@ -103,8 +103,12 @@ fn native_binary_file_io_runs_on_available_backends() {
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "4:0:127:128:255:err:false:fs_write_bytes: element at index 0 is not an Int in 0..=255",
+            "4:0:127:128:255:err:fs_write_bytes: element at index 0 is not an Int in 0..=255",
             "[{backend}] binary I/O output"
+        );
+        assert!(
+            !std::path::Path::new(&invalid_path).exists(),
+            "[{backend}] invalid byte list created a file"
         );
     }
 
