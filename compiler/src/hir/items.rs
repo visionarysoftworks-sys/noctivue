@@ -183,6 +183,43 @@ pub enum UiValueCoercion {
     AssetRef,
 }
 
+impl UiValueCoercion {
+    pub fn is_valid(self, value: &str) -> bool {
+        match self {
+            Self::IconName => {
+                let bytes = value.as_bytes();
+                if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_lowercase() {
+                    return false;
+                }
+
+                let mut previous_separator = false;
+                for (index, byte) in bytes.iter().enumerate() {
+                    if byte.is_ascii_lowercase() || byte.is_ascii_digit() {
+                        previous_separator = false;
+                    } else if matches!(*byte, b'.' | b'-' | b'_')
+                        && !previous_separator
+                        && index + 1 < bytes.len()
+                    {
+                        previous_separator = true;
+                    } else {
+                        return false;
+                    }
+                }
+                true
+            }
+            Self::AssetRef => {
+                !value.is_empty()
+                    && !value.starts_with('/')
+                    && !value.starts_with('\\')
+                    && !value.contains(':')
+                    && !value
+                        .split(|character| character == '/' || character == '\\')
+                        .any(|part| part == "..")
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UiEvent {
     pub name: String,

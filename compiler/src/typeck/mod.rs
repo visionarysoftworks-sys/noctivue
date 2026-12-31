@@ -3680,11 +3680,7 @@ impl<'s> TypeChecker<'s> {
         }?;
 
         if let TypedExprKind::StringLit(value) = &value.kind {
-            let valid = match coercion {
-                hir::items::UiValueCoercion::IconName => valid_ui_icon_name(value),
-                hir::items::UiValueCoercion::AssetRef => valid_ui_asset_ref(value),
-            };
-            if !valid {
+            if !coercion.is_valid(value) {
                 let message = match coercion {
                     hir::items::UiValueCoercion::IconName => {
                         "icon name is invalid under the registered icon ID rules"
@@ -7410,38 +7406,6 @@ fn ui_property_type_name(property: UiPropertyType) -> &'static str {
 
 fn ui_token_member_exists(family: &str, member: &str) -> bool {
     ui_token_members(family).contains(&member)
-}
-
-fn valid_ui_icon_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_lowercase() {
-        return false;
-    }
-
-    let mut previous_separator = false;
-    for (index, byte) in bytes.iter().enumerate() {
-        if byte.is_ascii_lowercase() || byte.is_ascii_digit() {
-            previous_separator = false;
-        } else if matches!(*byte, b'.' | b'-' | b'_')
-            && !previous_separator
-            && index + 1 < bytes.len()
-        {
-            previous_separator = true;
-        } else {
-            return false;
-        }
-    }
-    true
-}
-
-fn valid_ui_asset_ref(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.starts_with('\\')
-        && !path.contains(':')
-        && !path
-            .split(|character| character == '/' || character == '\\')
-            .any(|part| part == "..")
 }
 
 fn ui_stmt_span(stmt: &Stmt) -> Span {

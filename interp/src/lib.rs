@@ -497,6 +497,27 @@ fn validate_ui_finite_float(value: &Value, context: &str) -> std::result::Result
     Ok(())
 }
 
+fn validate_ui_property_coercion(
+    value: &Value,
+    coercion: hir::items::UiValueCoercion,
+    context: &str,
+) -> std::result::Result<(), RuntimeError> {
+    let valid = matches!(value, Value::String(value) if coercion.is_valid(value));
+    if valid {
+        return Ok(());
+    }
+
+    let constraint = match coercion {
+        hir::items::UiValueCoercion::IconName => "registered icon ID rules",
+        hir::items::UiValueCoercion::AssetRef => {
+            "relative asset path rules (no absolute paths or parent traversal)"
+        }
+    };
+    Err(RuntimeError::Panic(format!(
+        "UI {context} is invalid under {constraint}"
+    )))
+}
+
 fn validate_ui_event_payload(value: &Value, ty: &hir::Ty) -> std::result::Result<(), RuntimeError> {
     let matches_record = |expected: &str| match value {
         Value::Struct { name, fields } if name == expected => Some(fields),
@@ -1708,6 +1729,13 @@ impl Interpreter {
                     let mut evaluated_properties = BTreeMap::new();
                     for property in properties {
                         let value = self.eval_expr(&property.value, scope, sink)?;
+                        if let Some(coercion) = property.coercion {
+                            validate_ui_property_coercion(
+                                &value,
+                                coercion,
+                                &format!("property `{name}.{}`", property.name),
+                            )?;
+                        }
                         validate_ui_finite_float(
                             &value,
                             &format!("property `{name}.{}`", property.name),
@@ -6567,6 +6595,98 @@ bind View(Empty):
             result,
             Err(RuntimeError::Panic(message))
                 if message.contains("UI window width must be finite")
+        ));
+    }
+
+    #[test]
+    fn ui_mount_rejects_invalid_dynamic_icon_names() {
+        let source = r#"import @ui
+model Assets:
+    icon_name: String <- "Uppercase"
+surface View(assets: Assets):
+    icon(name: assets.icon_name)
+bind View(Assets):
+    window("Invalid")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI property `icon.name` is invalid")
+        ));
+    }
+
+    #[test]
+    fn ui_mount_rejects_dynamic_asset_parent_traversal() {
+        let source = r#"import @ui
+model Assets:
+    logo_path: String <- "../private/logo.png"
+surface View(assets: Assets):
+    image(source: assets.logo_path, alt: "Logo")
+bind View(Assets):
+    window("Invalid")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI property `image.source` is invalid")
+        ));
+    }
+
+    #[test]
+    fn ui_mount_accepts_valid_dynamic_icon_and_asset_values() {
+        let source = r#"import @ui
+model Assets:
+    icon_name: String <- "search"
+    logo_path: String <- "assets/logo.png"
+surface View(assets: Assets):
+    icon(name: assets.icon_name)
+    image(source: assets.logo_path, alt: "Logo")
+bind View(Assets):
+    window("Ready")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let interpreter = Interpreter::new();
+        let session = interpreter
+            .mount_ui_bind(&module, 0, &mut sink)
+            .expect("valid dynamic resources should mount");
+        assert!(matches!(
+            session.mount().nodes[0].properties.get("name"),
+            Some(Value::String(name)) if name == "search"
+        ));
+        assert!(matches!(
+            session.mount().nodes[1].properties.get("source"),
+            Some(Value::String(path)) if path == "assets/logo.png"
         ));
     }
 
