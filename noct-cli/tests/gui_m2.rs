@@ -71,7 +71,7 @@ fn ui_m2_standard_library_contract_runs() {
 }
 
 #[test]
-fn ui_dsl_without_runtime_lowering_fails_before_emitting_an_artifact() {
+fn ui_dsl_without_render_host_fails_before_emitting_an_artifact() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
     let source =
@@ -114,11 +114,14 @@ bind CounterView(Counter):
         Some(1),
         "unlowered UI DSL must fail the native build:\n{stderr}"
     );
+    let normalized_stderr = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        stderr.contains("E0210")
-            && stderr.contains("not yet")
-            && stderr.contains("executable UI nodes"),
-        "build should report the explicit UI lowering diagnostic:\n{stderr}"
+        normalized_stderr.contains("E0210")
+            && normalized_stderr.contains("no executable render")
+            && normalized_stderr.contains("host yet")
+            && normalized_stderr.contains("requires a connected UI")
+            && normalized_stderr.contains("runtime and renderer"),
+        "build should report the explicit render-host diagnostic:\n{stderr}"
     );
     assert!(
         !stderr.contains("E0201"),
