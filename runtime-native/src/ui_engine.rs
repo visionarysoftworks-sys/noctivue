@@ -151,6 +151,49 @@ pub enum NodeKey {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct UiFloat(u64);
+
+impl UiFloat {
+    pub fn new(value: f64) -> Result<Self, UiFloatError> {
+        if !value.is_finite() {
+            return Err(UiFloatError::NonFinite);
+        }
+        Ok(Self(if value == 0.0 { 0 } else { value.to_bits() }))
+    }
+
+    pub fn get(self) -> f64 {
+        f64::from_bits(self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiFloatError {
+    NonFinite,
+}
+
+impl fmt::Display for UiFloatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NonFinite => f.write_str("UI numeric values must be finite"),
+        }
+    }
+}
+
+impl std::error::Error for UiFloatError {}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UiValue {
+    Bool(bool),
+    Int(i64),
+    UInt(u64),
+    Float(UiFloat),
+    String(String),
+    List(Vec<UiValue>),
+    Record(BTreeMap<String, UiValue>),
+    Token { family: String, name: String },
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct NodeId {
     value: u64,
     generation: u64,
@@ -171,8 +214,7 @@ impl NodeId {
 pub struct NodeDescription {
     pub component: String,
     pub key: Option<NodeKey>,
-    /// Property values use the native ABI word representation.
-    pub properties: BTreeMap<String, u64>,
+    pub properties: BTreeMap<String, UiValue>,
     pub children: Vec<NodeDescription>,
 }
 
@@ -182,7 +224,7 @@ pub struct RetainedNode {
     id: NodeId,
     component: String,
     key: Option<NodeKey>,
-    properties: BTreeMap<String, u64>,
+    properties: BTreeMap<String, UiValue>,
     children: Vec<RetainedNode>,
 }
 
@@ -199,7 +241,7 @@ impl RetainedNode {
         self.key.as_ref()
     }
 
-    pub fn properties(&self) -> &BTreeMap<String, u64> {
+    pub fn properties(&self) -> &BTreeMap<String, UiValue> {
         &self.properties
     }
 
@@ -875,7 +917,7 @@ mod tests {
     fn node(
         component: &str,
         key: Option<NodeKey>,
-        properties: BTreeMap<String, u64>,
+        properties: BTreeMap<String, UiValue>,
         children: Vec<NodeDescription>,
     ) -> NodeDescription {
         NodeDescription {
@@ -886,11 +928,11 @@ mod tests {
         }
     }
 
-    fn keyed_row(key: i64, label: u64) -> NodeDescription {
+    fn keyed_row(key: i64, label: i64) -> NodeDescription {
         node(
             "row",
             Some(NodeKey::Int(key)),
-            BTreeMap::from([("label".to_string(), label)]),
+            BTreeMap::from([("label".to_string(), UiValue::Int(label))]),
             vec![node("text", None, BTreeMap::new(), vec![])],
         )
     }
@@ -931,7 +973,7 @@ mod tests {
         assert_eq!(children[0].key(), Some(&NodeKey::Int(2)));
         assert_eq!(children[0].id(), second_row);
         assert_eq!(children[0].children()[0].id(), second_row_text);
-        assert_eq!(children[0].properties()["label"], 21);
+        assert_eq!(children[0].properties()["label"], UiValue::Int(21));
         assert_ne!(children[1].id(), first_row);
         assert_eq!(children[2].id(), first_row);
     }
@@ -970,6 +1012,59 @@ mod tests {
         assert_eq!(result.changes.removed, vec![removed_row, removed_text]);
         assert_eq!(result.changes.moved, vec![retained_row]);
         assert_eq!(result.changes.updated, vec![root, retained_row]);
+    }
+
+    #[test]
+    fn ui_values_preserve_nested_properties_and_reconcile_updates() {
+        let value = UiValue::Record(BTreeMap::from([
+            ("label".to_string(), UiValue::String("First".to_string())),
+            (
+                "spacing".to_string(),
+                UiValue::Token {
+                    family: "Space".to_string(),
+                    name: "Large".to_string(),
+                },
+            ),
+        ]));
+        let first = node(
+            "card",
+            None,
+            BTreeMap::from([("content".to_string(), value.clone())]),
+            vec![],
+        );
+        let mut reconciler = Reconciler::default();
+        let retained = reconciler.reconcile(&[], &[first.clone()]).unwrap();
+        assert_eq!(retained[0].properties()["content"], value);
+
+        let changed = node(
+            "card",
+            None,
+            BTreeMap::from([(
+                "content".to_string(),
+                UiValue::Record(BTreeMap::from([(
+                    "label".to_string(),
+                    UiValue::String("Second".to_string()),
+                )])),
+            )]),
+            vec![],
+        );
+        let result = reconciler.reconcile_report(&retained, &[changed]).unwrap();
+        assert_eq!(result.changes.updated, vec![retained[0].id()]);
+        assert_eq!(
+            result.tree[0].properties()["content"],
+            UiValue::Record(BTreeMap::from([(
+                "label".to_string(),
+                UiValue::String("Second".to_string()),
+            )]))
+        );
+    }
+
+    #[test]
+    fn ui_float_rejects_non_finite_values_and_normalizes_zero() {
+        assert_eq!(UiFloat::new(f64::NAN), Err(UiFloatError::NonFinite));
+        assert_eq!(UiFloat::new(f64::INFINITY), Err(UiFloatError::NonFinite));
+        assert_eq!(UiFloat::new(-0.0), UiFloat::new(0.0));
+        assert_eq!(UiFloat::new(1.25).unwrap().get(), 1.25);
     }
 
     #[test]
@@ -1013,7 +1108,7 @@ mod tests {
                 Ok::<_, ModelAccessError>(vec![node(
                     "text",
                     None,
-                    BTreeMap::from([("value".to_string(), value)]),
+                    BTreeMap::from([("value".to_string(), UiValue::UInt(value))]),
                     vec![],
                 )])
             })
@@ -1022,7 +1117,7 @@ mod tests {
         assert_eq!(commit.version.get(), 1);
         assert_eq!(runtime.model().version(), commit.version);
         assert_eq!(runtime.model().read(0), Ok(9));
-        assert_eq!(runtime.tree()[0].properties()["value"], 9);
+        assert_eq!(runtime.tree()[0].properties()["value"], UiValue::UInt(9));
         assert_eq!(commit.changes.created.len(), 1);
     }
 
