@@ -6413,6 +6413,8 @@ model Catalog:
     entries: List[Entry] <- [Entry(id: 1, label: "first"), Entry(id: 2, label: "second")]
     selected_id: Int <- 0
     query: String <- ""
+pulse selected_id(catalog: Catalog) -> Int:
+    catalog.selected_id
 surface View(catalog: Catalog):
     lazy_column(gap: Space.Small):
         for entry in catalog.entries key entry.id:
@@ -6421,6 +6423,7 @@ surface View(catalog: Catalog):
                 button(label: "Select"):
                     on tap [&mut catalog, copy entry.id as id](_event):
                         catalog.selected_id: id
+    text(value: "Selected: {selected_id(catalog)}")
     text_field(value: catalog.query, label: "Query"):
         on change [&mut catalog](change):
             catalog.query: change.value
@@ -6450,7 +6453,7 @@ bind View(Catalog):
         assert!(matches!(mount.title, Some(Value::String(ref title)) if title == "Catalog"));
         assert!(matches!(mount.width, Some(Value::Float(width)) if width == 800.0));
         assert!(matches!(mount.height, Some(Value::Float(height)) if height == 600.0));
-        assert_eq!(mount.nodes.len(), 2);
+        assert_eq!(mount.nodes.len(), 3);
         assert_eq!(mount.nodes[0].component, "lazy_column");
         assert!(matches!(
             mount.nodes[0].properties.get("gap"),
@@ -6472,10 +6475,15 @@ bind View(Catalog):
             select.events[0].captures.get("id"),
             Some(Value::Int(1))
         ));
-        assert_eq!(mount.nodes[1].component, "text_field");
-        assert_eq!(mount.nodes[1].events.len(), 1);
+        assert_eq!(mount.nodes[1].component, "text");
         assert!(matches!(
-            mount.nodes[1].events[0].captures.get("catalog"),
+            mount.nodes[1].properties.get("value"),
+            Some(Value::String(value)) if value == "Selected: 0"
+        ));
+        assert_eq!(mount.nodes[2].component, "text_field");
+        assert_eq!(mount.nodes[2].events.len(), 1);
+        assert!(matches!(
+            mount.nodes[2].events[0].captures.get("catalog"),
             Some(Value::Struct { name, .. }) if name == "Catalog"
         ));
 
@@ -6496,6 +6504,10 @@ bind View(Catalog):
             panic!("expected updated model");
         };
         assert!(matches!(fields.get("selected_id"), Some(Value::Int(1))));
+        assert!(matches!(
+            session.mount().nodes[1].properties.get("value"),
+            Some(Value::String(value)) if value == "Selected: 1"
+        ));
 
         session
             .dispatch(
@@ -6512,6 +6524,10 @@ bind View(Catalog):
             panic!("expected updated model after second row event");
         };
         assert!(matches!(fields.get("selected_id"), Some(Value::Int(2))));
+        assert!(matches!(
+            session.mount().nodes[1].properties.get("value"),
+            Some(Value::String(value)) if value == "Selected: 2"
+        ));
         assert_eq!(session.state_version(), 2);
     }
 
