@@ -8,7 +8,7 @@ densities. A one-line script and a fully expanded module are the same language,
 the same syntax tree, and the same runtime.
 
 ```nv
-main(): println("Hello, Noctivue!")
+shift main(): println("Hello, Noctivue!")
 ```
 
 Noctivue is pre-1.0 (`noct 0.0.1`). The compiler, interpreter, runtime, standard
@@ -45,7 +45,7 @@ The toolchain binary is `target/release/noct` (`noct.exe` on Windows):
 Create `hello.nv`:
 
 ```nv
-main():
+shift main():
     println("Hello, Noctivue!")
 ```
 
@@ -82,7 +82,7 @@ derive squared_length(point: Point) -> Int:
     point.x * point.x + point.y * point.y
 
 shift main():
-    let point: Point <- Point { x: 3, y: 4 }
+    let point: Point <- Point(x: 3, y: 4)
     println("{squared_length(point)}")
 ```
 

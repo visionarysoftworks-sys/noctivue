@@ -41,7 +41,7 @@ derive squared_length(point: Point) -> Int:
     point.x * point.x + point.y * point.y
 
 shift main():
-    let point: Point <- Point { x: 3, y: 4 }
+    let point: Point <- Point(x: 3, y: 4)
     println("{squared_length(point)}")
 ```
 

@@ -36,7 +36,7 @@ derive add(a: Int, b: Int) -> Int:
 shift announce(message: String):
     println(message)
 
-// Generic function and generic struct
+// Generic function and generic archetype
 derive identity[Type](x: Type) -> Type:
     x
 
@@ -64,7 +64,7 @@ extend Counter with Adder:
 // Constants and statics (type annotation required)
 const LIMIT: Int <- 100
 static VERSION: Int <- 1
-static mut hits: Int <- 0
+static hits: Int <- 0
 
 // Public by default
 derive shout(text: String) -> String:

@@ -245,7 +245,7 @@ Noctivue does not enforce naming, but the project's style guide recommends:
 
 Top-level constants use `const NAME: Type <- value` (or an inferred constant
 such as `const VERSION: "1.0"`). Mutable globals use
-`static mut NAME: Type <- value`; see
+`static NAME: Type <- value`; see
 [Statics, constants, and defer](/docs/language/statics-and-defer).
 
 ## Next

@@ -50,8 +50,8 @@ derive bump[T: Adder](value: &T) -> Int:
 ```
 
 A contract can also be used as a parameter type. Generic bounds use static
-dispatch; the initial contract system does not include trait objects,
-associated types, or specialization.
+dispatch; the initial contract system does not include dynamic contract
+objects, associated types, or specialization.
 
 ## Coherence
 

@@ -1,6 +1,7 @@
 ---
-title: Structs
-description: Group named fields into a Noctivue struct, then construct, read, and update it.
+title: Archetypes
+description: Group named fields into a Noctivue archetype, then construct, read,
+  and update it.
 sidebar_position: 8
 ---
 
@@ -17,7 +18,7 @@ archetype Point:
 
 Each field has a name and a type.
 
-## Constructing a struct
+## Constructing an archetype
 
 Create a value by naming the type and supplying every field:
 
@@ -65,9 +66,9 @@ start: 0
 now: 5
 ```
 
-## Passing and returning structs
+## Passing and returning archetypes
 
-Structs are ordinary values. Functions can take them and return them:
+Archetypes are ordinary values. Functions can take them and return them:
 
 ```nv
 archetype Rectangle:
@@ -94,9 +95,9 @@ small=12 large=30
 
 `grown` builds and returns a new `Rectangle`; the original `small` is unchanged.
 
-## Structs in lists
+## Archetypes in lists
 
-Structs become useful quickly when combined with lists:
+Archetypes become useful quickly when combined with lists:
 
 ```nv
 archetype Item:
@@ -157,7 +158,7 @@ contract declarations, extensions, and bounds.
 - **One extension per type/contract pair.** Extensions use static dispatch and
   must not overlap.
 
-Free functions that take the struct as a parameter are always the safe
+Free functions that take the archetype as a parameter are always the safe
 fallback:
 
 ```nv

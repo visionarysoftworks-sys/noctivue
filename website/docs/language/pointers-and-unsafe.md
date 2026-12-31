@@ -107,8 +107,8 @@ Output on a 64-bit target:
 8 1 4
 ```
 
-Sizes depend on the target. Layout also includes padding, for example a struct
-of `UInt8` followed by `UInt32` and a pointer:
+Sizes depend on the target. Layout also includes padding, for example an
+archetype of `UInt8` followed by `UInt32` and a pointer:
 
 ```nv
 archetype Header:

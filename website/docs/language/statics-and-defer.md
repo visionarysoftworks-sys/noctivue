@@ -35,13 +35,12 @@ For example, `const LABEL: "limit"` infers its type from the initializer.
 
 ## Statics
 
-`static NAME: Type <- expression` declares a global value. `static mut`
-declares mutable global state. Statics require a type annotation, and accessing
-`static mut` requires an `unsafe` block.
+`static NAME: Type <- expression` declares mutable global state. Statics require
+a type annotation, and every access requires an `unsafe` block.
 
 ```nv
 const LIMIT: Int <- 3
-static mut counter: Int <- 0
+static counter: Int <- 0
 
 shift next() -> Int:
     unsafe:

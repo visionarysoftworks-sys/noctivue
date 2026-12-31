@@ -200,9 +200,9 @@ current build:
 
 ```nv
 // Does not produce a usable list today
-let doubled = values.map(|n| n * 2)
-let evens = values.filter(|n| n % 2 == 0)
-values.sort(|a, b| a - b)
+let doubled: values.map(\n => n * 2)
+let evens: values.filter(\n => n % 2 == 0)
+values.sort(\(a, b) => a - b)
 ```
 
 These calls parse and pass the checker, but fail at run time with errors such
