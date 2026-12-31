@@ -1,0 +1,41 @@
+name: temporary Noctivue VS Code checks
+
+on:
+  push:
+    branches:
+      - language-redesign-implementation-20261229
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Install extension dependencies
+        working-directory: editors/vscode
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: editors/vscode
+        run: npm run check
+
+      - name: Lint
+        working-directory: editors/vscode
+        run: npm run lint
+
+      - name: Audit syntax theme
+        working-directory: editors/vscode
+        run: npm run audit-theme
+
+      - name: Run extension smoke tests
+        working-directory: editors/vscode
+        run: npm test
