@@ -3,7 +3,7 @@
 //! Platform adapters request invalidations and forward vsync callbacks; the
 //! scheduler coalesces work and requires each active frame to finish or fail.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::time::Instant;
 
@@ -208,6 +208,20 @@ impl RetainedNode {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ReconcileChanges {
+    pub created: Vec<NodeId>,
+    pub removed: Vec<NodeId>,
+    pub updated: Vec<NodeId>,
+    pub moved: Vec<NodeId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReconcileResult {
+    pub tree: Vec<RetainedNode>,
+    pub changes: ReconcileChanges,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReconcileError {
     DuplicateSiblingKey(NodeKey),
@@ -247,9 +261,21 @@ impl Reconciler {
         current: &[RetainedNode],
         next: &[NodeDescription],
     ) -> Result<Vec<RetainedNode>, ReconcileError> {
+        Ok(self.reconcile_report(current, next)?.tree)
+    }
+
+    pub fn reconcile_report(
+        &mut self,
+        current: &[RetainedNode],
+        next: &[NodeDescription],
+    ) -> Result<ReconcileResult, ReconcileError> {
         let (result, next_node_id) = self.prepare(current, next)?;
+        let changes = compare_trees(current, &result);
         self.next_node_id = next_node_id;
-        Ok(result)
+        Ok(ReconcileResult {
+            tree: result,
+            changes,
+        })
     }
 
     fn prepare(
@@ -262,6 +288,60 @@ impl Reconciler {
         let result = reconcile_level(current, next, &mut next_node_id)?;
         Ok((result, next_node_id))
     }
+}
+
+fn compare_trees(current: &[RetainedNode], next: &[RetainedNode]) -> ReconcileChanges {
+    type Location<'a> = (Option<NodeId>, usize, &'a RetainedNode);
+
+    fn collect<'a>(
+        nodes: &'a [RetainedNode],
+        parent: Option<NodeId>,
+        locations: &mut Vec<(Option<NodeId>, usize, &'a RetainedNode)>,
+    ) {
+        for (index, node) in nodes.iter().enumerate() {
+            locations.push((parent, index, node));
+            collect(&node.children, Some(node.id), locations);
+        }
+    }
+
+    let mut previous = Vec::new();
+    let mut current_locations = Vec::new();
+    collect(current, None, &mut previous);
+    collect(next, None, &mut current_locations);
+    let previous_by_id: HashMap<NodeId, Location<'_>> = previous
+        .iter()
+        .map(|(parent, index, node)| (node.id, (*parent, *index, *node)))
+        .collect();
+    let current_by_id: HashMap<NodeId, Location<'_>> = current_locations
+        .iter()
+        .map(|(parent, index, node)| (node.id, (*parent, *index, *node)))
+        .collect();
+    let mut changes = ReconcileChanges::default();
+
+    for (parent, index, node) in current_locations {
+        let Some((old_parent, old_index, old_node)) = previous_by_id.get(&node.id) else {
+            changes.created.push(node.id);
+            continue;
+        };
+        if parent != *old_parent || index != *old_index {
+            changes.moved.push(node.id);
+        }
+        let old_children = old_node.children.iter().map(|child| child.id);
+        let new_children = node.children.iter().map(|child| child.id);
+        if node.component != old_node.component
+            || node.key != old_node.key
+            || node.properties != old_node.properties
+            || !old_children.eq(new_children)
+        {
+            changes.updated.push(node.id);
+        }
+    }
+    for (_, _, node) in &previous {
+        if !current_by_id.contains_key(&node.id) {
+            changes.removed.push(node.id);
+        }
+    }
+    changes
 }
 
 fn validate_sibling_keys(nodes: &[NodeDescription]) -> Result<(), ReconcileError> {
@@ -340,6 +420,12 @@ impl<E: fmt::Display> fmt::Display for UiTransactionFailure<E> {
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for UiTransactionFailure<E> {}
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UiCommit {
+    pub version: StateVersion,
+    pub changes: ReconcileChanges,
+}
+
 /// Coordinates a model write set and its next retained tree as one commit.
 #[derive(Debug)]
 pub struct UiRuntimeState {
@@ -369,7 +455,7 @@ impl UiRuntimeState {
     pub fn transact<E>(
         &mut self,
         handler: impl FnOnce(&mut ModelTransaction<'_>) -> Result<Vec<NodeDescription>, E>,
-    ) -> Result<StateVersion, UiTransactionFailure<E>> {
+    ) -> Result<UiCommit, UiTransactionFailure<E>> {
         let (description, writes, version) =
             self.model.stage(handler).map_err(|error| match error {
                 TransactionFailure::Handler(error) => UiTransactionFailure::Handler(error),
@@ -379,11 +465,12 @@ impl UiRuntimeState {
             .reconciler
             .prepare(&self.tree, &description)
             .map_err(UiTransactionFailure::Reconcile)?;
+        let changes = compare_trees(&self.tree, &tree);
 
         self.model.commit(version, writes);
         self.tree = tree;
         self.reconciler.next_node_id = next_node_id;
-        Ok(version)
+        Ok(UiCommit { version, changes })
     }
 }
 
@@ -850,6 +937,42 @@ mod tests {
     }
 
     #[test]
+    fn reconciliation_reports_moved_updated_and_removed_nodes() {
+        let mut reconciler = Reconciler::default();
+        let first = reconciler
+            .reconcile(
+                &[],
+                &[node(
+                    "column",
+                    None,
+                    BTreeMap::new(),
+                    vec![keyed_row(1, 10), keyed_row(2, 20)],
+                )],
+            )
+            .unwrap();
+        let removed_row = first[0].children()[0].id();
+        let removed_text = first[0].children()[0].children()[0].id();
+        let retained_row = first[0].children()[1].id();
+        let root = first[0].id();
+
+        let result = reconciler
+            .reconcile_report(
+                &first,
+                &[node(
+                    "column",
+                    None,
+                    BTreeMap::new(),
+                    vec![keyed_row(2, 21)],
+                )],
+            )
+            .unwrap();
+
+        assert_eq!(result.changes.removed, vec![removed_row, removed_text]);
+        assert_eq!(result.changes.moved, vec![retained_row]);
+        assert_eq!(result.changes.updated, vec![root, retained_row]);
+    }
+
+    #[test]
     fn duplicate_keys_reject_nested_tree_without_consuming_identity() {
         let duplicate_rows = vec![keyed_row(7, 1), keyed_row(7, 2)];
         let description = [node("column", None, BTreeMap::new(), duplicate_rows)];
@@ -883,7 +1006,7 @@ mod tests {
     #[test]
     fn runtime_transaction_commits_model_and_tree_under_one_version() {
         let mut runtime = UiRuntimeState::new(vec![4]);
-        let version = runtime
+        let commit = runtime
             .transact(|transaction| {
                 transaction.write(0, 9)?;
                 let value = transaction.read(0)?;
@@ -896,10 +1019,11 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(version.get(), 1);
-        assert_eq!(runtime.model().version(), version);
+        assert_eq!(commit.version.get(), 1);
+        assert_eq!(runtime.model().version(), commit.version);
         assert_eq!(runtime.model().read(0), Ok(9));
         assert_eq!(runtime.tree()[0].properties()["value"], 9);
+        assert_eq!(commit.changes.created.len(), 1);
     }
 
     #[test]
