@@ -359,6 +359,17 @@ pub enum Value {
     Pointer(Arc<Mutex<Value>>),
 }
 
+/// Result of a UI event transaction. Rejected handler results contain the
+/// handler's error value and do not publish any mutable captures.
+#[derive(Debug, Clone)]
+pub enum UiEventOutcome {
+    Committed(HashMap<String, Value>),
+    Rejected {
+        error: Value,
+        captures: HashMap<String, Value>,
+    },
+}
+
 fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
     match (value, ty) {
         (
@@ -1340,6 +1351,87 @@ impl Interpreter {
             name: model.name.clone(),
             fields,
         })
+    }
+
+    /// Execute a synchronous UI handler against staged mutable captures.
+    ///
+    /// `captures` supplies values captured when the handler was constructed;
+    /// a successful `Unit` or `Ok(())` result publishes all mutable captures
+    /// together, while a returned `Err` leaves the supplied values unchanged.
+    pub fn run_ui_event_transaction(
+        &mut self,
+        event: &hir::items::UiEvent,
+        captures: HashMap<String, Value>,
+        payload: Option<Value>,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<UiEventOutcome, RuntimeError> {
+        let mut scope = ScopeStack::new(self.root_scope.clone());
+        let mut staged = HashMap::new();
+        let mut mutable_captures = HashMap::new();
+        for capture in &event.captures {
+            let value = captures
+                .get(&capture.name)
+                .cloned()
+                .ok_or_else(|| RuntimeError::Undefined(capture.name.clone()))?;
+            match capture.mode {
+                compiler::ast::CaptureMode::Mutable => {
+                    let pointer = Arc::new(Mutex::new(value.clone()));
+                    scope.define(capture.name.clone(), Value::Pointer(pointer.clone()));
+                    mutable_captures.insert(capture.name.clone(), pointer);
+                }
+                compiler::ast::CaptureMode::Shared => {
+                    scope.define(
+                        capture.name.clone(),
+                        Value::Pointer(Arc::new(Mutex::new(value.clone()))),
+                    );
+                }
+                compiler::ast::CaptureMode::Value => {
+                    scope.define(capture.name.clone(), value.clone());
+                }
+            }
+            staged.insert(capture.name.clone(), value);
+        }
+
+        match (&event.parameter, payload) {
+            (Some((name, _)), Some(value)) => scope.define(name.clone(), value),
+            (Some((name, _)), None) => return Err(RuntimeError::Undefined(name.clone())),
+            (None, Some(_)) => {
+                return Err(RuntimeError::Panic(
+                    "UI event received an unexpected payload".to_string(),
+                ));
+            }
+            (None, None) => {}
+        }
+
+        let result = match self.eval_body(&event.body, &mut scope, sink) {
+            Ok(value) | Err(RuntimeError::EarlyReturn(value)) => value,
+            Err(error) => return Err(error),
+        };
+        match (&event.result_ty, result) {
+            (hir::Ty::Unit, Value::Unit) => {}
+            (hir::Ty::Result(ok_ty, _), Value::Result(Ok(value)))
+                if **ok_ty == hir::Ty::Unit && matches!(*value, Value::Unit) => {}
+            (hir::Ty::Result(ok_ty, _), Value::Result(Err(error))) if **ok_ty == hir::Ty::Unit => {
+                return Ok(UiEventOutcome::Rejected {
+                    error: *error,
+                    captures: staged,
+                });
+            }
+            (expected, actual) => {
+                return Err(RuntimeError::Panic(format!(
+                    "UI event returned {actual}, incompatible with `{expected}`"
+                )));
+            }
+        }
+
+        for (name, pointer) in mutable_captures {
+            let value = pointer
+                .lock()
+                .map_err(|_| RuntimeError::Panic("UI capture lock poisoned".to_string()))?
+                .clone();
+            staged.insert(name, value);
+        }
+        Ok(UiEventOutcome::Committed(staged))
     }
 
     /// Build the private interpreter a spawned task runs on: the
@@ -3929,13 +4021,33 @@ impl Interpreter {
                 Ok(())
             }
             TypedExprKind::Member { object, field } => {
-                // Evaluate the object to get the struct, mutate the field,
-                // then write it back via Ident assignment.
-                let mut obj = self.eval_expr(object, scope, sink)?;
-                if let Value::Struct { fields, .. } = &mut obj {
-                    fields.insert(field.clone(), value);
+                let obj = self.eval_expr(object, scope, sink)?;
+                match obj {
+                    Value::Pointer(pointer) => {
+                        let mut pointed = pointer.lock().map_err(|_| {
+                            RuntimeError::Panic("mutable capture lock poisoned".to_string())
+                        })?;
+                        match &mut *pointed {
+                            Value::Struct { fields, .. } => {
+                                fields.insert(field.clone(), value);
+                                Ok(())
+                            }
+                            _ => Err(RuntimeError::Panic(
+                                "member assignment through a mutable capture requires a struct"
+                                    .to_string(),
+                            )),
+                        }
+                    }
+                    mut obj @ Value::Struct { .. } => {
+                        if let Value::Struct { fields, .. } = &mut obj {
+                            fields.insert(field.clone(), value);
+                        }
+                        self.eval_assign(object, obj, scope, sink)
+                    }
+                    _ => Err(RuntimeError::Panic(
+                        "member assignment requires a struct".to_string(),
+                    )),
                 }
-                self.eval_assign(object, obj, scope, sink)
             }
             TypedExprKind::Index { object, index } => {
                 let idx = self.eval_expr(index, scope, sink)?;
@@ -5816,6 +5928,76 @@ model Counter:
             Some(Value::String(label)) if label == "Count"
         ));
         assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+    }
+
+    #[test]
+    fn ui_event_transaction_commits_mutable_captures_and_rolls_back_rejections() {
+        let source = r#"import @ui
+enum UiError:
+    Failed
+model Counter:
+    value: Int <- 1
+surface CounterView(counter: Counter):
+    button(label: "Increment"):
+        on tap [&mut counter](_event):
+            counter.value: counter.value + 1
+    button(label: "Reject"):
+        on tap [&mut counter](_event):
+            counter.value: counter.value + 10
+            return Err(UiError.Failed)
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(
+            !sink.has_errors(),
+            "UI event source should typecheck: {:#?}",
+            sink.diagnostics()
+        );
+
+        let mut interp = Interpreter::new();
+        let model = interp
+            .instantiate_ui_model(&module, "Counter", &mut sink)
+            .expect("model should instantiate");
+        let events: Vec<_> = module.ui_surfaces[0]
+            .body
+            .iter()
+            .filter_map(|node| match node {
+                hir::items::UiNode::Component { events, .. } => events.first(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events.len(), 2);
+        let payload = || Value::Struct {
+            name: "TapEvent".to_string(),
+            fields: HashMap::new(),
+        };
+        let captures = HashMap::from([("counter".to_string(), model)]);
+
+        let UiEventOutcome::Committed(captures) = interp
+            .run_ui_event_transaction(events[0], captures, Some(payload()), &mut sink)
+            .expect("successful handler should commit")
+        else {
+            panic!("successful handler was rejected");
+        };
+        let Value::Struct { fields, .. } = &captures["counter"] else {
+            panic!("expected committed model value");
+        };
+        assert!(matches!(fields.get("value"), Some(Value::Int(2))));
+
+        let UiEventOutcome::Rejected { error, captures } = interp
+            .run_ui_event_transaction(events[1], captures, Some(payload()), &mut sink)
+            .expect("returned Err should roll back")
+        else {
+            panic!("failing handler unexpectedly committed");
+        };
+        assert!(matches!(error, Value::Enum { ref variant, .. } if variant == "Failed"));
+        let Value::Struct { fields, .. } = &captures["counter"] else {
+            panic!("expected rolled-back model value");
+        };
+        assert!(matches!(fields.get("value"), Some(Value::Int(2))));
     }
 
     #[test]
