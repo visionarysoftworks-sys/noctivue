@@ -6543,6 +6543,34 @@ bind View(Empty):
     }
 
     #[test]
+    fn ui_mount_rejects_non_finite_window_dimensions() {
+        let source = r#"import @ui
+model Empty:
+    value: Int <- 0
+surface View(empty: Empty):
+    text(value: "Ready")
+bind View(Empty):
+    window("Invalid", width: 1.0 / 0.0)
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI window width must be finite")
+        ));
+    }
+
+    #[test]
     fn ui_bind_expands_keyed_rows_and_captures_current_row_values() {
         let source = r#"import @ui
 archetype Entry:
