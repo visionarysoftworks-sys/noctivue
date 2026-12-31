@@ -28,7 +28,14 @@ function writeWorkspaceSettings(extensionDevelopmentPath: string, workspacePath:
   fs.mkdirSync(settingsDir, { recursive: true });
   fs.writeFileSync(
     path.join(settingsDir, 'settings.json'),
-    `${JSON.stringify({ 'noctivue.lsp.serverPath': serverPath }, null, 2)}\n`
+    `${JSON.stringify(
+      {
+        'noctivue.lsp.serverPath': serverPath,
+        'noctivue.lsp.enabled': Boolean(serverPath)
+      },
+      null,
+      2
+    )}\n`
   );
   console.log(
     serverPath
