@@ -335,6 +335,8 @@ pub extern "C" fn noctivue_gui_animation_destroy(id: i32) -> i32 {
 mod tests {
     use super::*;
 
+    static FFI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn scheduler_reports_only_incomplete_animations_as_active() {
         let mut registry = HashMap::new();
@@ -374,6 +376,7 @@ mod tests {
 
     #[test]
     fn ffi_validates_and_releases_animation_handles() {
+        let _guard = FFI_TEST_LOCK.lock().expect("animation FFI test lock");
         let id = noctivue_gui_animation_create(1.0, 5.0, 100, 0, 0);
         assert!(id > 0);
         assert_eq!(noctivue_gui_animation_is_valid(id), 1);
@@ -400,6 +403,7 @@ mod tests {
 
     #[test]
     fn bezier_animation_is_monotonic_and_ends_on_target() {
+        let _guard = FFI_TEST_LOCK.lock().expect("animation FFI test lock");
         let id = noctivue_gui_animation_create_bezier(0.0, 100.0, 1000, 0.42, 0.0, 0.58, 1.0, 0);
         assert!(id > 0);
         let mut last = -1.0;
@@ -443,6 +447,7 @@ mod tests {
 
     #[test]
     fn spring_starts_at_origin_and_validates_input() {
+        let _guard = FFI_TEST_LOCK.lock().expect("animation FFI test lock");
         let id = noctivue_gui_animation_create_spring(10.0, 50.0, 400.0, 0.5, 0);
         assert!(id > 0);
         assert_eq!(noctivue_gui_animation_value(id), 10.0);
@@ -458,6 +463,7 @@ mod tests {
 
     #[test]
     fn preset_easing_codes_accepted_and_unknown_rejected() {
+        let _guard = FFI_TEST_LOCK.lock().expect("animation FFI test lock");
         for code in 0..=7 {
             let id = noctivue_gui_animation_create(0.0, 1.0, 100, code, 0);
             assert!(id > 0, "code {code}");
