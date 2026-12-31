@@ -490,9 +490,7 @@ fn validate_ui_diagnostics(sink: &DiagnosticSink) -> std::result::Result<(), Run
 
 fn validate_ui_finite_float(value: &Value, context: &str) -> std::result::Result<(), RuntimeError> {
     if matches!(value, Value::Float(number) if !number.is_finite()) {
-        return Err(RuntimeError::Panic(format!(
-            "UI {context} must be finite"
-        )));
+        return Err(RuntimeError::Panic(format!("UI {context} must be finite")));
     }
     Ok(())
 }
@@ -6601,8 +6599,7 @@ bind View(Empty):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
@@ -6629,8 +6626,7 @@ bind View(Empty):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
@@ -6657,8 +6653,7 @@ bind View(Assets):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
@@ -6685,8 +6680,7 @@ bind View(Assets):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
@@ -6715,8 +6709,7 @@ bind View(Assets):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let interpreter = Interpreter::new();
@@ -6753,8 +6746,7 @@ bind View(Form):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
@@ -6785,8 +6777,7 @@ bind View(Form):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let interpreter = Interpreter::new();
@@ -6824,8 +6815,7 @@ bind View(Form):
         let program = compiler::resolver::resolve(program, &mut sink);
         let module = typecheck(program, &mut sink);
         assert!(sink.diagnostics().iter().all(|diagnostic| {
-            diagnostic.severity != Severity::Error
-                || diagnostic.code.as_deref() == Some("E0210")
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
         }));
 
         let interpreter = Interpreter::new();
@@ -6837,10 +6827,7 @@ bind View(Form):
             0,
             Some(Value::Struct {
                 name: "ChangeEvent".to_string(),
-                fields: HashMap::from([(
-                    "value".to_string(),
-                    Value::String("second".to_string()),
-                )]),
+                fields: HashMap::from([("value".to_string(), Value::String("second".to_string()))]),
             }),
             &mut sink,
         );
