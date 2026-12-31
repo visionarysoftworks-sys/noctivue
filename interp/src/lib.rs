@@ -543,11 +543,20 @@ fn validate_ui_event_payload(value: &Value, ty: &hir::Ty) -> std::result::Result
 
 fn ui_payload_value_matches(value: &Value, ty: &hir::Ty) -> bool {
     match (value, ty) {
-        (Value::Bool(_), hir::Ty::Bool)
-        | (Value::Int(_), hir::Ty::Int | hir::Ty::Int8 | hir::Ty::Int16 | hir::Ty::Int32)
-        | (Value::Int(_), hir::Ty::UInt | hir::Ty::UInt8 | hir::Ty::UInt16 | hir::Ty::UInt32)
-        | (Value::String(_), hir::Ty::String) => true,
-        (Value::Float(value), hir::Ty::Float | hir::Ty::Float32) => value.is_finite(),
+        (Value::Bool(_), hir::Ty::Bool) | (Value::String(_), hir::Ty::String) => true,
+        (Value::Int(value), ty) if ty.is_integer() => {
+            let width = ty.integer_width().expect("integer type has a width");
+            let value = i128::from(*value);
+            if ty.is_signed_integer() {
+                let min = -(1i128 << (width - 1));
+                let max = (1i128 << (width - 1)) - 1;
+                (min..=max).contains(&value)
+            } else {
+                value >= 0 && value < (1i128 << width)
+            }
+        }
+        (Value::Float(value), hir::Ty::Float) => value.is_finite(),
+        (Value::Float(value), hir::Ty::Float32) => value.is_finite() && (*value as f32).is_finite(),
         (Value::Char(_), hir::Ty::Char) => true,
         (Value::Struct { name, .. }, hir::Ty::Named(expected, _)) => name == expected,
         _ => false,
@@ -6470,6 +6479,18 @@ surface CounterView(counter: Counter):
             panic!("expected rolled-back model value");
         };
         assert!(matches!(fields.get("value"), Some(Value::Int(2))));
+    }
+
+    #[test]
+    fn ui_event_payload_validation_checks_numeric_ranges() {
+        assert!(ui_payload_value_matches(&Value::Int(127), &hir::Ty::Int8));
+        assert!(!ui_payload_value_matches(&Value::Int(128), &hir::Ty::Int8));
+        assert!(!ui_payload_value_matches(&Value::Int(-1), &hir::Ty::UInt8));
+        assert!(ui_payload_value_matches(&Value::Int(255), &hir::Ty::UInt8));
+        assert!(!ui_payload_value_matches(
+            &Value::Float(f64::MAX),
+            &hir::Ty::Float32
+        ));
     }
 
     #[test]
