@@ -7,6 +7,130 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Instant;
 
+/// Monotonic version of a committed model state.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct StateVersion(u64);
+
+impl StateVersion {
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Fixed-layout model fields stored as native ABI machine-word values.
+///
+/// The UI event loop owns this store. Handlers stage writes through
+/// [`ModelTransaction`] and publish all of them with one version increment.
+pub struct ModelState {
+    fields: Vec<u64>,
+    version: StateVersion,
+}
+
+impl ModelState {
+    pub fn new(fields: Vec<u64>) -> Self {
+        Self {
+            fields,
+            version: StateVersion(0),
+        }
+    }
+
+    pub fn version(&self) -> StateVersion {
+        self.version
+    }
+
+    pub fn read(&self, slot: usize) -> Result<u64, ModelAccessError> {
+        self.fields
+            .get(slot)
+            .copied()
+            .ok_or(ModelAccessError::InvalidSlot(slot))
+    }
+
+    /// Runs one synchronous handler against a transaction-local write set.
+    /// Handler errors and unwinds leave committed fields and version unchanged;
+    /// effects performed outside this model store are not rolled back.
+    pub fn transact<E>(
+        &mut self,
+        handler: impl FnOnce(&mut ModelTransaction<'_>) -> Result<(), E>,
+    ) -> Result<StateVersion, TransactionFailure<E>> {
+        let next_version = self
+            .version
+            .0
+            .checked_add(1)
+            .ok_or(TransactionFailure::VersionExhausted)?;
+        let writes = {
+            let mut transaction = ModelTransaction {
+                fields: &self.fields,
+                writes: BTreeMap::new(),
+            };
+            handler(&mut transaction).map_err(TransactionFailure::Handler)?;
+            transaction.writes
+        };
+        for (slot, value) in writes {
+            self.fields[slot] = value;
+        }
+        self.version = StateVersion(next_version);
+        Ok(self.version)
+    }
+}
+
+/// A handler-local view of committed fields plus its staged writes.
+pub struct ModelTransaction<'a> {
+    fields: &'a [u64],
+    writes: BTreeMap<usize, u64>,
+}
+
+impl ModelTransaction<'_> {
+    pub fn read(&self, slot: usize) -> Result<u64, ModelAccessError> {
+        if let Some(value) = self.writes.get(&slot) {
+            return Ok(*value);
+        }
+        self.fields
+            .get(slot)
+            .copied()
+            .ok_or(ModelAccessError::InvalidSlot(slot))
+    }
+
+    pub fn write(&mut self, slot: usize, value: u64) -> Result<(), ModelAccessError> {
+        if slot >= self.fields.len() {
+            return Err(ModelAccessError::InvalidSlot(slot));
+        }
+        self.writes.insert(slot, value);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModelAccessError {
+    InvalidSlot(usize),
+}
+
+impl fmt::Display for ModelAccessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSlot(slot) => write!(f, "UI model has no field slot {slot}"),
+        }
+    }
+}
+
+impl std::error::Error for ModelAccessError {}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TransactionFailure<E> {
+    Handler(E),
+    VersionExhausted,
+}
+
+impl<E: fmt::Display> fmt::Display for TransactionFailure<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Handler(error) => write!(f, "UI model handler failed: {error}"),
+            Self::VersionExhausted => f.write_str("UI model state version is exhausted"),
+        }
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for TransactionFailure<E> {}
+
 /// Supplies monotonic timestamps in nanoseconds for request-to-vsync tracing.
 pub trait FrameClock {
     fn now_ns(&self) -> u64;
@@ -404,6 +528,88 @@ impl<C: FrameClock> FrameScheduler<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_transactions_stage_reads_and_commit_together() {
+        let mut model = ModelState::new(vec![10, 20]);
+        let version = model
+            .transact(|transaction| {
+                transaction.write(0, transaction.read(1)? + 1)?;
+                transaction.write(1, 99)?;
+                assert_eq!(transaction.read(0)?, 21);
+                assert_eq!(transaction.read(1)?, 99);
+                Ok::<_, ModelAccessError>(())
+            })
+            .unwrap();
+
+        assert_eq!(version.get(), 1);
+        assert_eq!(model.version(), version);
+        assert_eq!(model.read(0), Ok(21));
+        assert_eq!(model.read(1), Ok(99));
+    }
+
+    #[test]
+    fn failed_model_transaction_rolls_back_every_write() {
+        let mut model = ModelState::new(vec![10, 20]);
+        let result = model.transact(|transaction| {
+            transaction.write(0, 30).unwrap();
+            transaction.write(1, 40).unwrap();
+            Err::<(), _>("rejected")
+        });
+
+        assert_eq!(result, Err(TransactionFailure::Handler("rejected")));
+        assert_eq!(model.version().get(), 0);
+        assert_eq!(model.read(0), Ok(10));
+        assert_eq!(model.read(1), Ok(20));
+    }
+
+    #[test]
+    fn invalid_model_slot_rolls_back_the_transaction() {
+        let mut model = ModelState::new(vec![10]);
+        let result = model.transact(|transaction| {
+            transaction.write(0, 30)?;
+            transaction.write(1, 40)
+        });
+
+        assert_eq!(
+            result,
+            Err(TransactionFailure::Handler(ModelAccessError::InvalidSlot(
+                1
+            )))
+        );
+        assert_eq!(model.version().get(), 0);
+        assert_eq!(model.read(0), Ok(10));
+    }
+
+    #[test]
+    fn panicking_model_transaction_does_not_publish_staged_writes() {
+        let mut model = ModelState::new(vec![10]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = model.transact::<()>(|transaction| {
+                transaction.write(0, 30).unwrap();
+                panic!("handler panic");
+            });
+        }));
+
+        assert!(result.is_err());
+        assert_eq!(model.version().get(), 0);
+        assert_eq!(model.read(0), Ok(10));
+    }
+
+    #[test]
+    fn exhausted_model_version_rejects_handler_before_running_it() {
+        let mut model = ModelState::new(vec![10]);
+        model.version = StateVersion(u64::MAX);
+        let mut ran = false;
+        let result = model.transact(|_| {
+            ran = true;
+            Ok::<_, ()>(())
+        });
+
+        assert_eq!(result, Err(TransactionFailure::VersionExhausted));
+        assert!(!ran);
+        assert_eq!(model.read(0), Ok(10));
+    }
 
     fn finish_frame(scheduler: &mut FrameScheduler, token: FrameToken) -> FrameOutcome {
         for phase in [
