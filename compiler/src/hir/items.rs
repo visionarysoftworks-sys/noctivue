@@ -189,6 +189,7 @@ pub struct UiEvent {
     pub parameter: Option<(String, Ty)>,
     pub captures: Vec<UiCapture>,
     pub body: Vec<TypedStmt>,
+    pub result_ty: Ty,
     pub span: Span,
 }
 

@@ -629,6 +629,122 @@ surface View(form: Form):
 }
 
 #[test]
+fn ui_event_handlers_record_unit_and_fallible_result_types() {
+    let (module, sink) = typecheck_source_module(
+        r#"import @ui
+enum UiError:
+    Failed
+surface View:
+    button(label: "Unit"):
+        on tap [](_event):
+            let ignored = 1
+    button(label: "Fallible"):
+        on tap [](_event):
+            return Ok(no_op())
+    button(label: "Failure"):
+        on tap [](_event):
+            return Err(UiError.Failed)
+fn no_op() -> Unit:
+    let ignored = 1
+"#,
+    );
+    assert!(
+        sink.diagnostics().is_empty(),
+        "valid UI event results should typecheck: {:?}",
+        sink.diagnostics()
+    );
+    let event_types: Vec<_> = module.ui_surfaces[0]
+        .body
+        .iter()
+        .filter_map(|node| match node {
+            hir::items::UiNode::Component { events, .. } => {
+                events.first().map(|event| event.result_ty.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        event_types,
+        vec![
+            Ty::Unit,
+            Ty::Result(
+                Box::new(Ty::Unit),
+                Box::new(Ty::Named("UiError".into(), Vec::new()))
+            ),
+            Ty::Result(
+                Box::new(Ty::Unit),
+                Box::new(Ty::Named("UiError".into(), Vec::new()))
+            ),
+        ]
+    );
+}
+
+#[test]
+fn ui_event_handlers_reject_results_outside_the_ui_error_contract() {
+    let invalid_ok = typecheck_source(
+        r#"import @ui
+surface View:
+    button(label: "Invalid"):
+        on tap [](_event):
+            return Ok("not unit")
+"#,
+    );
+    let invalid_error = typecheck_source(
+        r#"import @ui
+enum OtherError:
+    Failed
+surface View:
+    button(label: "Invalid"):
+        on tap [](_event):
+            return Err(OtherError.Failed)
+"#,
+    );
+    assert!(
+        invalid_ok.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic
+                    .message
+                    .contains("`Unit` or `Result[Unit, UiError]`")
+        }),
+        "expected the UI event result contract diagnostic: {:?}",
+        invalid_ok.diagnostics()
+    );
+    assert!(
+        invalid_error.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic
+                    .message
+                    .contains("`Unit` or `Result[Unit, UiError]`")
+        }),
+        "expected the UI event error type contract diagnostic: {:?}",
+        invalid_error.diagnostics()
+    );
+}
+
+#[test]
+fn ui_event_handlers_reject_mixed_fallthrough_and_result_paths() {
+    let sink = typecheck_source(
+        r#"import @ui
+enum UiError:
+    Failed
+surface View:
+    button(label: "Mixed"):
+        on tap [](_event):
+            if true:
+                return Err(UiError.Failed)
+"#,
+    );
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic.message.contains("same result type")
+        }),
+        "expected the handler's implicit Unit path to be checked: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn ui_event_handlers_only_access_explicitly_captured_values() {
     let sink = typecheck_source(
         r#"import @ui

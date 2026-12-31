@@ -3868,7 +3868,7 @@ impl<'s> TypeChecker<'s> {
                 ),
             );
         }
-        let mut event_env = LocalEnv::new(&[], &Ty::Unit);
+        let mut event_env = LocalEnv::new(&[], &Ty::Unknown);
         let mut names = HashSet::new();
         let mut typed_captures = Vec::new();
         for capture in &handler.captures {
@@ -3993,11 +3993,64 @@ impl<'s> TypeChecker<'s> {
         let body = self.check_block(&handler.body, &mut event_env);
         self.current_effect = previous_effect;
         self.loop_depth = previous_loop_depth;
+        let mut returned_types = Vec::new();
+        collect_ui_event_return_types(&body, &mut returned_types);
+        if returned_types.is_empty() {
+            returned_types.push(
+                body.last()
+                    .filter(|stmt| matches!(stmt.kind, TypedStmtKind::Expr(_)))
+                    .map(|stmt| stmt.ty.clone())
+                    .filter(|ty| matches!(ty, Ty::Result(_, _)))
+                    .unwrap_or(Ty::Unit),
+            );
+        } else if ui_event_stmts_fall_through(&body) {
+            returned_types.push(Ty::Unit);
+        }
+        let mut normalized_result = None;
+        for inferred_result_ty in returned_types {
+            let result = match inferred_result_ty {
+                Ty::Unit => Some(Ty::Unit),
+                Ty::Result(ok, err)
+                    if (ok.as_ref() == &Ty::Unit || ok.as_ref().is_unknown())
+                        && (matches!(err.as_ref(), Ty::Named(name, args) if name == "UiError" && args.is_empty())
+                            || err.as_ref().is_unknown()) =>
+                {
+                    Some(Ty::Result(
+                        Box::new(Ty::Unit),
+                        Box::new(Ty::Named("UiError".into(), Vec::new())),
+                    ))
+                }
+                _ => None,
+            };
+            if let Some(result) = result {
+                if normalized_result
+                    .as_ref()
+                    .is_some_and(|existing| existing != &result)
+                {
+                    self.emit_ui_error(
+                        &handler.span,
+                        "all event handler return paths must use the same result type",
+                    );
+                    normalized_result = Some(Ty::Error);
+                    break;
+                }
+                normalized_result = Some(result);
+            } else {
+                self.emit_ui_error(
+                    &handler.span,
+                    "event handlers must return `Unit` or `Result[Unit, UiError]`",
+                );
+                normalized_result = Some(Ty::Error);
+                break;
+            }
+        }
+        let result_ty = normalized_result.unwrap_or(Ty::Unit);
         Some(hir::items::UiEvent {
             name: handler.event.clone(),
             parameter,
             captures: typed_captures,
             body,
+            result_ty,
             span: handler.span.clone(),
         })
     }
@@ -7424,6 +7477,61 @@ fn ui_stmt_span(stmt: &Stmt) -> Span {
 
 fn ui_block_has_await(block: &Block) -> bool {
     block.stmts.iter().any(ui_stmt_has_await)
+}
+
+fn collect_ui_event_return_types(stmts: &[TypedStmt], types: &mut Vec<Ty>) {
+    for stmt in stmts {
+        match &stmt.kind {
+            TypedStmtKind::Return(value) => {
+                types.push(value.as_ref().map_or(Ty::Unit, |expr| expr.ty.clone()));
+            }
+            TypedStmtKind::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_ui_event_return_types(then_body, types);
+                if let Some(else_body) = else_body {
+                    collect_ui_event_return_types(else_body, types);
+                }
+            }
+            TypedStmtKind::While { body, .. }
+            | TypedStmtKind::Loop { body }
+            | TypedStmtKind::For { body, .. }
+            | TypedStmtKind::Unsafe(body)
+            | TypedStmtKind::TaskGroup(body) => collect_ui_event_return_types(body, types),
+            TypedStmtKind::Match { arms, .. } => {
+                for arm in arms {
+                    collect_ui_event_return_types(&arm.body, types);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn ui_event_stmts_fall_through(stmts: &[TypedStmt]) -> bool {
+    for stmt in stmts {
+        let falls_through = match &stmt.kind {
+            TypedStmtKind::Return(_) => false,
+            TypedStmtKind::If {
+                then_body,
+                else_body: Some(else_body),
+                ..
+            } => {
+                ui_event_stmts_fall_through(then_body)
+                    || ui_event_stmts_fall_through(else_body)
+            }
+            TypedStmtKind::Match { arms, .. } if !arms.is_empty() => arms
+                .iter()
+                .any(|arm| ui_event_stmts_fall_through(&arm.body)),
+            _ => true,
+        };
+        if !falls_through {
+            return false;
+        }
+    }
+    true
 }
 
 fn ui_stmt_has_await(stmt: &Stmt) -> bool {
