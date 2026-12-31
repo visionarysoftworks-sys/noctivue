@@ -68,6 +68,102 @@ fn arithmetic_call_print_and_interp() {
 }
 
 #[test]
+fn contract_extend_method_call_lowers_to_native_code() {
+    compile_source_to_object(
+        "contract-extend-method",
+        r#"
+contract Show:
+    show(self: Int) -> Int
+
+extend Int with Show:
+    show(self: Int) -> Int:
+        self + 1
+
+derive describe(value: Int) -> Int:
+    value.show()
+
+main():
+    let result = describe(41)
+"#,
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
+fn contract_extend_borrowed_struct_field_access_lowers_to_native_code() {
+    compile_source_to_object(
+        "contract-extend-borrowed-struct",
+        r#"
+contract Value:
+    value(self: &Self) -> Int
+
+archetype Point:
+    x: Int
+
+extend Point with Value:
+    value(self: &Point) -> Int:
+        self.x
+
+derive describe(point: Point) -> Int:
+    point.value()
+
+main():
+    let point = Point { x: 41 }
+    let result = describe(point)
+"#,
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
+fn closure_parameter_types_are_inferred_and_unsupported_closures_do_not_panic() {
+    let source = r#"
+main():
+    let base = 40
+    let callback = \[base](value: Int) => base + value
+    let result = callback(2)
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parser::parse(&tokens, &mut sink);
+    let program = resolver::resolve(program, &mut sink);
+    let module = typeck::typecheck(program, &mut sink);
+    assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+    let nir = compiler::nir::lowering::lower(module);
+    let closure = nir
+        .functions
+        .iter()
+        .find(|function| function.name.starts_with("__closure_"))
+        .expect("closure lowering should synthesize a function");
+    assert_eq!(
+        closure
+            .sig
+            .params
+            .iter()
+            .map(|param| param.inner.clone())
+            .collect::<Vec<_>>(),
+        vec![compiler::hir::types::Ty::Int, compiler::hir::types::Ty::Int]
+    );
+
+    let error = backends::compile(BackendKind::Cranelift, &nir, &BackendOptions::default())
+        .expect_err("Cranelift does not yet lower closure construction");
+    assert!(
+        error.message.contains("closure_new"),
+        "expected a clean unsupported-instruction error, got: {}",
+        error.message
+    );
+}
+
+#[test]
+fn non_capturing_closure_lowers_to_native_function_pointer() {
+    compile_source_to_object(
+        "non_capturing_closure",
+        "main():\n    let callback = \\[](value: Int) => value + 1\n    let result = callback(41)\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
 fn int_division_and_int_return() {
     // Exercises: checked_sdiv (NOT a bare sdiv — see lower.rs's Div arm),
     // Sub, and a non-Unit main (I64 Cranelift return).

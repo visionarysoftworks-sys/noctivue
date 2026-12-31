@@ -2069,11 +2069,20 @@ impl LoweringContext {
 
         let func_id = self.module.new_func_id();
         let synthetic_name = format!("__closure_{}", func_id.0);
-        let mut param_tys = Vec::new();
-        param_tys.extend(captures.iter().map(|(_, _, ty)| ty.clone()));
-        param_tys.extend(params.iter().map(|_| NirTy::new(Ty::Unknown, self.mode)));
+        let closure_param_tys = match &ty {
+            Ty::Fn(param_tys, _) if param_tys.len() == params.len() => param_tys.clone(),
+            _ => vec![Ty::Unknown; params.len()],
+        };
+        let mut signature_params = Vec::new();
+        signature_params.extend(captures.iter().map(|(_, _, ty)| ty.clone()));
+        signature_params.extend(
+            closure_param_tys
+                .iter()
+                .cloned()
+                .map(|ty| NirTy::new(ty, self.mode)),
+        );
         let ret_ty = NirTy::new(body.ty.clone(), self.mode);
-        let sig = FuncSig::new(param_tys, ret_ty, self.mode);
+        let sig = FuncSig::new(signature_params, ret_ty, self.mode);
 
         let mut closure_block = crate::nir::module::Block::new(self.module.new_block_id());
         let old_locals = self.local_values.clone();
@@ -2088,11 +2097,11 @@ impl LoweringContext {
             closure_block.params.push((dst, ty.clone()));
             self.local_values.insert(name.clone(), dst);
         }
-        for (index, param) in params.iter().enumerate() {
+        for (index, (param, param_ty)) in params.iter().zip(&closure_param_tys).enumerate() {
             let dst = ValueId((captures.len() + index) as u32);
             closure_block
                 .params
-                .push((dst, NirTy::new(Ty::Unknown, self.mode)));
+                .push((dst, NirTy::new(param_ty.clone(), self.mode)));
             self.local_values.insert(param.clone(), dst);
         }
         self.next_local_index = (captures.len() + params.len()) as u32;

@@ -731,9 +731,52 @@ impl<'a> FunctionEmitter<'a> {
                 self.store(*dst, "ptr", target);
                 Ok(())
             }
+            Instr::ClosureNew {
+                dst,
+                func,
+                captured,
+                ty,
+            } => {
+                if !captured.is_empty() || !matches!(ty.inner, Ty::Fn(_, _)) {
+                    return Err(llvm_error(
+                        "capturing closures are not yet supported by the LLVM backend",
+                    ));
+                }
+                let target = self.function_names.get(func).ok_or_else(|| {
+                    llvm_error(format!("closure references unknown function {func}"))
+                })?;
+                self.store(*dst, "ptr", target);
+                Ok(())
+            }
             Instr::Move { dst, src } => {
                 let (ty, value) = self.load(*src)?;
                 self.store(*dst, &ty, &value);
+                Ok(())
+            }
+            Instr::StackAlloc { dst, ty } => {
+                let value_ty = llvm_ty(&ty.inner)?;
+                let address = self.temp();
+                self.line(format!("  {address} = alloca {value_ty}"));
+                self.store(*dst, "ptr", &address);
+                Ok(())
+            }
+            Instr::Load { dst, src, ty } => {
+                let (_, pointer) = self.load(*src)?;
+                let value_ty = llvm_ty(&ty.inner)?;
+                let value = self.temp();
+                self.line(format!("  {value} = load {value_ty}, ptr {pointer}"));
+                self.store(*dst, value_ty, &value);
+                Ok(())
+            }
+            Instr::Store { val, ptr } => {
+                let value_ty = llvm_ty(
+                    self.types
+                        .get(val)
+                        .ok_or_else(|| llvm_error(format!("value {val} has no inferred type")))?,
+                )?;
+                let (_, value) = self.load(*val)?;
+                let (_, pointer) = self.load(*ptr)?;
+                self.line(format!("  store {value_ty} {value}, ptr {pointer}"));
                 Ok(())
             }
             Instr::HeapAlloc { dst, src, .. } => {
@@ -1665,7 +1708,23 @@ impl<'a> FunctionEmitter<'a> {
             .get(&object_id)
             .ok_or_else(|| llvm_error(format!("value {object_id} has no inferred type")))?;
         let (_, object) = self.load(object_id)?;
-        match object_ty {
+        let field_object_ty = match object_ty {
+            Ty::Reference(inner, _) => {
+                let value_ty = llvm_ty(inner)?;
+                let address = self.temp();
+                self.line(format!("  {address} = load {value_ty}, ptr {object}"));
+                let pointer = if value_ty == "ptr" {
+                    address
+                } else {
+                    self.pointer(&address)
+                };
+                (inner.as_ref(), pointer)
+            }
+            Ty::Pointer(inner, _) => (inner.as_ref(), object),
+            other => (other, self.pointer(&object)),
+        };
+        let (field_object_ty, pointer) = field_object_ty;
+        match field_object_ty {
             Ty::Named(name, _) => {
                 let layout = self
                     .struct_fields
@@ -1682,7 +1741,6 @@ impl<'a> FunctionEmitter<'a> {
                         "field `{field}` of `{name}` has type `{field_ty}`, not `{result_ty}`"
                     )));
                 }
-                let pointer = self.pointer(&object);
                 let address = self.struct_field_address(name, &layout, field, &pointer)?;
                 let llvm_ty = llvm_ty(result_ty)?;
                 let value = self.temp();
@@ -1703,7 +1761,6 @@ impl<'a> FunctionEmitter<'a> {
                         element_tys[index]
                     )));
                 }
-                let pointer = self.pointer(&object);
                 let address = self.offset_pointer(&pointer, ((index + 1) * 8) as u64);
                 let packed = self.temp();
                 self.line(format!("  {packed} = load i64, ptr {address}"));
@@ -2365,6 +2422,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::FuncRef { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
+                Instr::ClosureNew { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
                 Instr::CallIndirect { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
@@ -2373,6 +2433,12 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 | Instr::FieldGet { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::StackAlloc { dst, ty } => {
+                    types.insert(*dst, Ty::Pointer(Box::new(ty.inner.clone()), false));
+                }
+                Instr::Load { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::ArcId { dst, .. } => {
@@ -2540,6 +2606,10 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::Call { .. }
             | Instr::FuncRef { .. }
             | Instr::CallIndirect { .. }
+            | Instr::ClosureNew { .. }
+            | Instr::StackAlloc { .. }
+            | Instr::Load { .. }
+            | Instr::Store { .. }
             | Instr::StructNew { .. }
             | Instr::EnumTag { .. }
             | Instr::EnumPayload { .. }
@@ -2773,7 +2843,12 @@ fn llvm_aggregate_issue(
                 ))
             }
         },
-        Instr::FieldGet { obj, field, ty, .. } => match types.get(obj) {
+        Instr::FieldGet { obj, field, ty, .. } => match types.get(obj).map(|object_ty| {
+            match object_ty {
+                Ty::Reference(inner, _) | Ty::Pointer(inner, _) => inner.as_ref(),
+                other => other,
+            }
+        }) {
             Some(Ty::Named(name, _)) => (name, field, Some(&ty.inner)),
             Some(Ty::Tuple(items)) => {
                 let Some(index) = field.parse::<usize>().ok().filter(|i| *i < items.len()) else {

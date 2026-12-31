@@ -18,7 +18,7 @@
 
 use cranelift_codegen::ir::{
     types as clif_types, AbiParam, FuncRef, GlobalValue, InstBuilder, MemFlagsData, Signature,
-    Type as ClifType, Value as ClifValue,
+    StackSlotData, StackSlotKind, Type as ClifType, Value as ClifValue,
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, Variable};
@@ -503,6 +503,21 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let value = builder.ins().func_addr(ctx.pointer_type, fref);
             ctx.set(builder, *dst, value);
         }
+        Instr::ClosureNew {
+            dst,
+            func,
+            captured,
+            ty,
+        } => {
+            if !captured.is_empty() || !matches!(ty.inner, Ty::Fn(_, _)) {
+                return false;
+            }
+            let Some(fref) = ctx.funcrefs.get(func).copied() else {
+                return false;
+            };
+            let value = builder.ins().func_addr(ctx.pointer_type, fref);
+            ctx.set(builder, *dst, value);
+        }
 
         // Slot overwrite, no instruction emitted: `Move { dst, src }`
         // redefines slot `dst` to `src`'s current value (see the struct
@@ -513,6 +528,41 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::Move { dst, src } => {
             let s = ctx.get(builder, *src);
             ctx.set(builder, *dst, s);
+        }
+
+        Instr::StackAlloc { dst, ty } => {
+            let Some(value_ty) = clif_type_for_opt_with_pointer(&ty.inner, ctx.pointer_type) else {
+                return false;
+            };
+            let slot_size = value_ty.bytes().max(1);
+            let slot = builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                slot_size,
+                slot_size.trailing_zeros() as u8,
+            ));
+            let pointer = builder.ins().stack_addr(ctx.pointer_type, slot, 0);
+            ctx.set(builder, *dst, pointer);
+        }
+        Instr::Load { dst, src, ty } => {
+            let Some(value_ty) = clif_type_for_opt_with_pointer(&ty.inner, ctx.pointer_type) else {
+                return false;
+            };
+            let pointer = ctx.get(builder, *src);
+            let value = builder
+                .ins()
+                .load(value_ty, MemFlagsData::new(), pointer, 0);
+            ctx.set(builder, *dst, value);
+        }
+        Instr::Store { val, ptr } => {
+            let Some(value_ty) = ctx.value_types.get(val) else {
+                return false;
+            };
+            if clif_type_for_opt_with_pointer(value_ty, ctx.pointer_type).is_none() {
+                return false;
+            }
+            let value = ctx.get(builder, *val);
+            let pointer = ctx.get(builder, *ptr);
+            builder.ins().store(MemFlagsData::new(), value, pointer, 0);
         }
 
         Instr::HeapAlloc { dst, src, .. } => {
@@ -996,10 +1046,25 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             field,
             ty,
         } => {
-            let Some(object_ty) = ctx.value_types.get(obj) else {
+            let Some(object_ty) = ctx.value_types.get(obj).cloned() else {
                 return false;
             };
-            let ptr = ctx.get(builder, *obj);
+            let mut ptr = ctx.get(builder, *obj);
+            let object_ty = match &object_ty {
+                Ty::Reference(inner, _) => {
+                    let Some(reference_ty) =
+                        clif_type_for_opt_with_pointer(inner, ctx.pointer_type)
+                    else {
+                        return false;
+                    };
+                    ptr = builder
+                        .ins()
+                        .load(reference_ty, MemFlagsData::new(), ptr, 0);
+                    inner.as_ref()
+                }
+                Ty::Pointer(inner, _) => inner.as_ref(),
+                other => other,
+            };
             match object_ty {
                 Ty::Named(name, _) => {
                     let Some(layout) = ctx.struct_fields.get(name) else {
@@ -1379,15 +1444,11 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         | Instr::EnvGet { .. }
         | Instr::ConfigGet { .. }
         | Instr::DotenvLoad { .. }
-        | Instr::StackAlloc { .. }
-        | Instr::Load { .. }
-        | Instr::Store { .. }
         | Instr::Branch { .. }
         | Instr::CondBranch { .. }
         | Instr::Switch { .. }
         | Instr::Phi { .. }
         | Instr::Unreachable
-        | Instr::ClosureNew { .. }
         | Instr::ClosureCall { .. }
         | Instr::WeakCreate { .. }
         | Instr::WeakLoad { .. }
@@ -1408,21 +1469,19 @@ pub fn signature_for(
     sig: &crate::nir::types::FuncSig,
     call_conv: CallConv,
     pointer_type: ClifType,
-) -> Signature {
+) -> Result<Signature, String> {
     let mut s = Signature::new(call_conv);
     for p in &sig.params {
-        s.params.push(AbiParam::new(clif_type_for_with_pointer(
-            &p.inner,
-            pointer_type,
-        )));
+        let ty = clif_type_for_opt_with_pointer(&p.inner, pointer_type)
+            .ok_or_else(|| format!("unsupported parameter type `{}`", p.inner))?;
+        s.params.push(AbiParam::new(ty));
     }
     if !matches!(sig.ret.inner, Ty::Unit) {
-        s.returns.push(AbiParam::new(clif_type_for_with_pointer(
-            &sig.ret.inner,
-            pointer_type,
-        )));
+        let ty = clif_type_for_opt_with_pointer(&sig.ret.inner, pointer_type)
+            .ok_or_else(|| format!("unsupported return type `{}`", sig.ret.inner))?;
+        s.returns.push(AbiParam::new(ty));
     }
-    s
+    Ok(s)
 }
 
 #[cfg(test)]
@@ -1441,8 +1500,24 @@ mod tests {
             ),
             CallConv::Fast,
             clif_types::I32,
-        );
+        )
+        .expect("pointer types are supported");
         assert_eq!(signature.params[0].value_type, clif_types::I32);
         assert_eq!(signature.returns[0].value_type, clif_types::I32);
+    }
+
+    #[test]
+    fn unresolved_signature_types_return_an_error_instead_of_panicking() {
+        let error = signature_for(
+            &FuncSig::new(
+                vec![NirTy::native(Ty::Unknown)],
+                NirTy::native(Ty::Unit),
+                Mode::Native,
+            ),
+            CallConv::Fast,
+            clif_types::I64,
+        )
+        .expect_err("an unresolved parameter type cannot be lowered");
+        assert!(error.contains("unsupported parameter type"));
     }
 }

@@ -70,6 +70,103 @@ fn native_list_lowering() {
 }
 
 #[test]
+fn native_contract_extend_borrowed_struct_method() {
+    let source = "contract Value:\n    value(self: &Self) -> Int\n\narchetype Point:\n    x: Int\n\nextend Point with Value:\n    value(self: &Point) -> Int:\n        self.x\n\nderive describe(point: Point) -> Int:\n    point.value()\n\nmain():\n    let point = Point { x: 41 }\n    let answer = describe(point)\n    print(\"{answer}\")\n";
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM contract/extend regression: clang is unavailable");
+            continue;
+        }
+        let output = build_and_run_with_backend(
+            &format!("native_contract_extend_{backend}"),
+            source,
+            Some(backend),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{backend}] contract/extend exit: {:?}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "41",
+            "[{backend}] contract/extend stdout"
+        );
+    }
+}
+
+#[test]
+fn native_mutable_reference_updates_scalar_storage() {
+    let source = "fn increment(value: &mut Int32) -> Int32:\n    *value = *value + 1\n    *value\n\nmain():\n    var count: Int32 = 41\n    let result = increment(&mut count)\n    print(\"{result}:{count}\")\n";
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM mutable-reference regression: clang is unavailable");
+            continue;
+        }
+
+        let output = build_and_run_with_backend(
+            &format!("native_mutable_reference_{backend}"),
+            source,
+            Some(backend),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{backend}] mutable-reference exit: {:?}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "42:42",
+            "[{backend}] mutable-reference stdout"
+        );
+    }
+}
+
+#[test]
+fn native_non_capturing_closure_runs_on_available_backends() {
+    let source = "main():\n    let callback = \\[](value: Int) => value + 1\n    let result = callback(41)\n    print(\"{result}\")\n";
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM closure regression: clang is unavailable");
+            continue;
+        }
+        let output =
+            build_and_run_with_backend(&format!("native_closure_{backend}"), source, Some(backend));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{backend}] closure exit: {:?}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "42",
+            "[{backend}] closure stdout"
+        );
+    }
+}
+
+#[test]
 fn native_mutable_statics_keep_state_across_calls() {
     let output = build_and_run(
         "native_mutable_statics",
@@ -345,11 +442,19 @@ fn write_case(name: &str, source: &str) -> (PathBuf, PathBuf) {
 /// Cleans up the temp dir (source + binary); the shared cargo target
 /// cache is intentionally kept for the next case.
 fn build_and_run(name: &str, source: &str) -> Output {
+    build_and_run_with_backend(name, source, None)
+}
+
+fn build_and_run_with_backend(name: &str, source: &str, backend: Option<&str>) -> Output {
     let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (src, exe) = write_case(name, source);
     let build = run_with_timeout({
         let mut c = Command::new(noct_bin());
-        c.arg("build").arg(&src).arg("-o").arg(&exe);
+        c.arg("build");
+        if let Some(backend) = backend {
+            c.args(["--backend", backend]);
+        }
+        c.arg(&src).arg("-o").arg(&exe);
         c
     });
     assert!(

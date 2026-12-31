@@ -256,6 +256,14 @@ fn compile_object_bytes(
         .map_err(|e| CompileError::Cranelift(e.to_string()))?;
     let call_conv = isa.default_call_conv();
     let pointer_type = isa.pointer_type();
+    let native_signature = |function: &crate::nir::module::NirFunction| {
+        signature_for(&function.sig, call_conv, pointer_type).map_err(|reason| {
+            CompileError::UnsupportedInstr {
+                function: function.name.clone(),
+                instr: reason,
+            }
+        })
+    };
 
     let object_builder = ObjectBuilder::new(
         isa,
@@ -300,7 +308,7 @@ fn compile_object_bytes(
         let (sym, sig, linkage) = if nir_func.is_extern {
             (
                 nir_func.name.clone(),
-                signature_for(&nir_func.sig, call_conv, pointer_type),
+                native_signature(nir_func)?,
                 Linkage::Import,
             )
         } else if is_entry {
@@ -312,13 +320,13 @@ fn compile_object_bytes(
         } else if nir_func.is_exported {
             (
                 nir_func.name.clone(),
-                signature_for(&nir_func.sig, call_conv, pointer_type),
+                native_signature(nir_func)?,
                 Linkage::Export,
             )
         } else {
             (
                 nir_func.name.clone(),
-                signature_for(&nir_func.sig, call_conv, pointer_type),
+                native_signature(nir_func)?,
                 Linkage::Local,
             )
         };
@@ -423,6 +431,11 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
         let value_types = collect_value_types(function, &function.name)?;
         let value_is_scalar =
             |value: &ValueId| value_types.get(value).is_some_and(|ty| scalar_type(ty));
+        let value_is_native = |value: &ValueId| {
+            value_types
+                .get(value)
+                .is_some_and(|ty| scalar_type(ty) || matches!(ty, Ty::Fn(_, _)))
+        };
         for block in &function.blocks {
             for instruction in block.instrs.iter().chain(block.terminator.iter()) {
                 let accepted = match instruction {
@@ -452,7 +465,7 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
                     Instr::Not { src, .. } => {
                         value_types.get(src).is_some_and(|ty| ty == &Ty::Bool)
                     }
-                    Instr::Move { src, .. } => value_is_scalar(src),
+                    Instr::Move { src, .. } => value_is_native(src),
                     Instr::StackAlloc { ty, .. } | Instr::Load { ty, .. } => {
                         ty.mode == crate::nir::types::Mode::Native && scalar_type(&ty.inner)
                     }
@@ -478,6 +491,44 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
                             && args.len() == callee.sig.params.len()
                             && args.iter().all(value_is_scalar)
                     }),
+                    Instr::ClosureNew {
+                        func, captured, ty, ..
+                    } => {
+                        captured.is_empty()
+                            && ty.mode == crate::nir::types::Mode::Native
+                            && matches!(
+                                &ty.inner,
+                                Ty::Fn(params, result)
+                                    if module.get_function_by_id(*func).is_some_and(|callee| {
+                                        !callee.is_extern
+                                            && callee.sig.params.len() == params.len()
+                                            && callee.sig.params.iter().zip(params).all(
+                                                |(actual, expected)| actual.inner == *expected
+                                            )
+                                            && callee.sig.ret.inner == **result
+                                    })
+                            )
+                    }
+                    Instr::CallIndirect {
+                        func_ptr,
+                        args,
+                        ret_ty,
+                        ..
+                    } => value_types
+                        .get(func_ptr)
+                        .is_some_and(|func_ty| match func_ty {
+                            Ty::Fn(params, result) => {
+                                params.len() == args.len()
+                                    && params
+                                        .iter()
+                                        .zip(args)
+                                        .all(|(param, arg)| value_types.get(arg) == Some(param))
+                                    && result.as_ref() == &ret_ty.inner
+                                    && args.iter().all(value_is_scalar)
+                                    && scalar_type(&ret_ty.inner)
+                            }
+                            _ => false,
+                        }),
                     _ => false,
                 };
                 if !accepted {
@@ -634,6 +685,10 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::ToString { .. }
         | Instr::Call { .. }
         | Instr::CallIndirect { .. }
+        | Instr::ClosureNew { .. }
+        | Instr::StackAlloc { .. }
+        | Instr::Load { .. }
+        | Instr::Store { .. }
         | Instr::HeapAlloc { .. }
         | Instr::ArcRetain { .. }
         | Instr::ArcLoad { .. }
@@ -767,6 +822,7 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                         | Ty::String
                         | Ty::Unit
                         | Ty::Pointer(_, _)
+                        | Ty::Reference(_, _)
                         | Ty::Fn(_, _)
                         | Ty::Named(_, _)
                         | Ty::List(_)
@@ -983,13 +1039,20 @@ fn collect_value_types(
                 }
                 Instr::HeapAlloc { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
+                | Instr::Load { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
+                }
+                Instr::StackAlloc { dst, ty } => {
+                    types.insert(*dst, Ty::Pointer(Box::new(ty.inner.clone()), false));
                 }
                 Instr::ArcId { dst, .. } => {
                     types.insert(*dst, Ty::Int);
                 }
                 Instr::FuncRef { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::ClosureNew { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::CallIndirect { dst, ret_ty, .. } => {
@@ -1203,7 +1266,12 @@ fn compile_function(
         }
         Signature::new(call_conv)
     } else {
-        signature_for(&nir_func.sig, call_conv, pointer_type)
+        signature_for(&nir_func.sig, call_conv, pointer_type).map_err(|reason| {
+            CompileError::UnsupportedInstr {
+                function: nir_func.name.clone(),
+                instr: reason,
+            }
+        })?
     };
 
     let mut ctx = Context::new();
