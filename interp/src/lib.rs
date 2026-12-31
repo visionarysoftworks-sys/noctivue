@@ -1830,6 +1830,17 @@ impl Interpreter {
                                 ))
                             })?;
                         let value = self.eval_expr(&property.value, scope, sink)?;
+                        if let Some(coercion) = property.coercion {
+                            validate_ui_property_coercion(
+                                &value,
+                                coercion,
+                                &format!("surface `{name}` argument `{parameter}`"),
+                            )?;
+                        }
+                        validate_ui_finite_float(
+                            &value,
+                            &format!("surface `{name}` argument `{parameter}`"),
+                        )?;
                         nested_scope.define(parameter.clone(), value);
                     }
                     output.extend(self.eval_ui_nodes(
@@ -6661,6 +6672,35 @@ bind View(Assets):
             result,
             Err(RuntimeError::Panic(message))
                 if message.contains("UI property `icon.name` is invalid")
+        ));
+    }
+
+    #[test]
+    fn ui_mount_validates_resource_coercions_at_surface_boundaries() {
+        let source = r#"import @ui
+model Assets:
+    icon_name: String <- "Uppercase"
+surface IconView(name: IconName):
+    icon(name: name)
+surface View(assets: Assets):
+    IconView(name: assets.icon_name)
+bind View(Assets):
+    window("Invalid")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI surface `IconView` argument `name` is invalid")
         ));
     }
 
