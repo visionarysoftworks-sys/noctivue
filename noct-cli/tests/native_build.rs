@@ -70,6 +70,69 @@ fn native_list_lowering() {
 }
 
 #[test]
+fn native_build_links_multiple_source_files() {
+    let _guard = BUILD_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-native-multifile-{}-{id}",
+        std::process::id()
+    ));
+    let support = dir.join("support");
+    std::fs::create_dir_all(&support).expect("create support module directory");
+    let library = support.join("math.nv");
+    let entry = dir.join("main.nv");
+    std::fs::write(&library, "derive add(a: Int, b: Int) -> Int:\n    a + b\n")
+        .expect("write library source");
+    std::fs::write(
+        &entry,
+        "import support::math as math\n\nmain():\n    print(\"{math.add(20, 22)}\")\n",
+    )
+    .expect("write entry source");
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM multi-file native build: clang is unavailable");
+            continue;
+        }
+        let executable = dir.join(format!("multi-{backend}{}", std::env::consts::EXE_SUFFIX));
+        let build = run_with_timeout({
+            let mut command = Command::new(noct_bin());
+            command
+                .args(["build", "--backend", backend])
+                .arg(&entry)
+                .arg("-o")
+                .arg(&executable);
+            command
+        });
+        assert!(
+            build.status.success(),
+            "[{backend}] multi-file build failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr)
+        );
+
+        let run = run_with_timeout(Command::new(&executable));
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "[{backend}] multi-file executable failed:\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "42",
+            "[{backend}] multi-file stdout"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn native_contract_extend_borrowed_struct_method() {
     let source = "contract Value:\n    value(self: &Self) -> Int\n\narchetype Point:\n    x: Int\n\nextend Point with Value:\n    value(self: &Point) -> Int:\n        self.x\n\nderive describe(point: Point) -> Int:\n    point.value()\n\nmain():\n    let point = Point { x: 41 }\n    let answer = describe(point)\n    print(\"{answer}\")\n";
     let clang_available = Command::new("clang")
