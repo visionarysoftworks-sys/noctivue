@@ -24,6 +24,7 @@ impl StateVersion {
 #[derive(Debug)]
 pub struct ModelState {
     fields: Vec<UiValue>,
+    field_slots: HashMap<String, usize>,
     version: StateVersion,
 }
 
@@ -31,8 +32,28 @@ impl ModelState {
     pub fn new(fields: Vec<UiValue>) -> Self {
         Self {
             fields,
+            field_slots: HashMap::new(),
             version: StateVersion(0),
         }
+    }
+
+    pub fn from_named_fields(fields: Vec<(String, UiValue)>) -> Result<Self, ModelSchemaError> {
+        let mut values = Vec::with_capacity(fields.len());
+        let mut field_slots = HashMap::with_capacity(fields.len());
+        for (slot, (name, value)) in fields.into_iter().enumerate() {
+            if name.is_empty() {
+                return Err(ModelSchemaError::EmptyFieldName);
+            }
+            if field_slots.insert(name.clone(), slot).is_some() {
+                return Err(ModelSchemaError::DuplicateField(name));
+            }
+            values.push(value);
+        }
+        Ok(Self {
+            fields: values,
+            field_slots,
+            version: StateVersion(0),
+        })
     }
 
     pub fn version(&self) -> StateVersion {
@@ -70,6 +91,7 @@ impl ModelState {
         let (result, writes) = {
             let mut transaction = ModelTransaction {
                 fields: &self.fields,
+                field_slots: &self.field_slots,
                 writes: BTreeMap::new(),
             };
             let result = handler(&mut transaction).map_err(TransactionFailure::Handler)?;
@@ -89,6 +111,7 @@ impl ModelState {
 /// A handler-local view of committed fields plus its staged writes.
 pub struct ModelTransaction<'a> {
     fields: &'a [UiValue],
+    field_slots: &'a HashMap<String, usize>,
     writes: BTreeMap<usize, UiValue>,
 }
 
@@ -110,17 +133,54 @@ impl ModelTransaction<'_> {
         self.writes.insert(slot, value);
         Ok(())
     }
+
+    pub fn read_field(&self, name: &str) -> Result<UiValue, ModelAccessError> {
+        let slot = self
+            .field_slots
+            .get(name)
+            .copied()
+            .ok_or_else(|| ModelAccessError::UnknownField(name.to_string()))?;
+        self.read(slot)
+    }
+
+    pub fn write_field(&mut self, name: &str, value: UiValue) -> Result<(), ModelAccessError> {
+        let slot = self
+            .field_slots
+            .get(name)
+            .copied()
+            .ok_or_else(|| ModelAccessError::UnknownField(name.to_string()))?;
+        self.write(slot, value)
+    }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModelSchemaError {
+    EmptyFieldName,
+    DuplicateField(String),
+}
+
+impl fmt::Display for ModelSchemaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyFieldName => f.write_str("UI model field names must not be empty"),
+            Self::DuplicateField(name) => write!(f, "UI model field `{name}` is duplicated"),
+        }
+    }
+}
+
+impl std::error::Error for ModelSchemaError {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModelAccessError {
     InvalidSlot(usize),
+    UnknownField(String),
 }
 
 impl fmt::Display for ModelAccessError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidSlot(slot) => write!(f, "UI model has no field slot {slot}"),
+            Self::UnknownField(name) => write!(f, "UI model has no field `{name}`"),
         }
     }
 }
@@ -1171,6 +1231,62 @@ mod tests {
         assert_eq!(model.read(0), Ok(UiValue::UInt(21)));
         assert_eq!(model.read(1), Ok(UiValue::String("after".to_string())));
         assert_eq!(model.read(2), Ok(UiValue::Bool(false)));
+    }
+
+    #[test]
+    fn named_model_fields_resolve_to_transactional_slots() {
+        let mut model = ModelState::from_named_fields(vec![
+            ("count".to_string(), UiValue::UInt(1)),
+            ("title".to_string(), UiValue::String("Before".to_string())),
+        ])
+        .unwrap();
+        let version = model
+            .transact(|transaction| {
+                assert_eq!(transaction.read_field("count")?, UiValue::UInt(1));
+                transaction.write_field("title", UiValue::String("After".to_string()))?;
+                assert_eq!(
+                    transaction.read_field("title")?,
+                    UiValue::String("After".to_string())
+                );
+                Ok::<_, ModelAccessError>(())
+            })
+            .unwrap();
+
+        assert_eq!(model.version(), version);
+        assert_eq!(model.read(1), Ok(UiValue::String("After".to_string())));
+    }
+
+    #[test]
+    fn invalid_named_model_schema_and_access_fail_explicitly() {
+        assert!(matches!(
+            ModelState::from_named_fields(vec![
+                ("value".to_string(), UiValue::UInt(1)),
+                ("value".to_string(), UiValue::UInt(2)),
+            ]),
+            Err(ModelSchemaError::DuplicateField(name)) if name == "value"
+        ));
+        assert!(matches!(
+            ModelState::from_named_fields(vec![(String::new(), UiValue::Bool(false))]),
+            Err(ModelSchemaError::EmptyFieldName)
+        ));
+
+        let mut model = ModelState::from_named_fields(vec![(
+            "name".to_string(),
+            UiValue::String("before".to_string()),
+        )])
+        .unwrap();
+        let result = model.transact(|transaction| {
+            transaction.write_field("name", UiValue::String("staged".to_string()))?;
+            transaction.write_field("missing", UiValue::Bool(true))
+        });
+        assert_eq!(
+            result,
+            Err(TransactionFailure::Handler(ModelAccessError::UnknownField(
+                "missing".to_string()
+            )))
+        );
+        assert_eq!(model.read(0), Ok(UiValue::String("before".to_string())));
+        assert_eq!(model.version().get(), 0);
     }
 
     #[test]
