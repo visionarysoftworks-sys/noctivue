@@ -561,7 +561,7 @@ impl<'a> Parser<'a> {
             Token::Extern => Some(Item::Function(self.parse_extern_fn_decl()?)),
             Token::Task => Some(Item::Task(self.parse_task_decl()?)),
             Token::Derive => {
-                if matches!(self.peek2(), Token::Ident(ref word) if word == "Serialize" || word == "Deserialize") {
+                if matches!(self.peek2(), Token::Ident(_)) && matches!(self.peek3(), Token::For) {
                     Some(Item::Derive(self.parse_derive_decl()?))
                 } else {
                     let item = Item::Function(self.parse_redesign_derive_decl()?);

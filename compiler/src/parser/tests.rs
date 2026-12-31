@@ -83,6 +83,16 @@ derive incremented(values: List[Int]) -> List[Int]:
 }
 
 #[test]
+fn derive_trait_syntax_is_selected_by_shape() {
+    let (program, sink) = parse_with_errors("derive Clone for S:\n");
+    assert!(!sink.has_errors(), "parse errors: {:?}", sink.diagnostics());
+    assert!(matches!(
+        program.items.first(),
+        Some(Item::Derive(derive)) if derive.trait_name == "Clone" && derive.target == "S"
+    ));
+}
+
+#[test]
 fn redesign_assignment_inside_control_flow_parses_as_update() {
     let prog = parse_clean(
         r#"
