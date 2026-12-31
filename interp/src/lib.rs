@@ -488,6 +488,15 @@ fn validate_ui_diagnostics(sink: &DiagnosticSink) -> std::result::Result<(), Run
     Ok(())
 }
 
+fn validate_ui_finite_float(value: &Value, context: &str) -> std::result::Result<(), RuntimeError> {
+    if matches!(value, Value::Float(number) if !number.is_finite()) {
+        return Err(RuntimeError::Panic(format!(
+            "UI {context} must be finite"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_ui_event_payload(value: &Value, ty: &hir::Ty) -> std::result::Result<(), RuntimeError> {
     let matches_record = |expected: &str| match value {
         Value::Struct { name, fields } if name == expected => Some(fields),
@@ -1650,6 +1659,14 @@ impl Interpreter {
                 .map(|expression| interpreter.eval_expr(expression, scope, sink))
                 .transpose()
         };
+        let width = evaluate_bind_value(self, bind.width.as_ref(), &mut root_scope, sink)?;
+        let height = evaluate_bind_value(self, bind.height.as_ref(), &mut root_scope, sink)?;
+        if let Some(width) = &width {
+            validate_ui_finite_float(width, "window width")?;
+        }
+        if let Some(height) = &height {
+            validate_ui_finite_float(height, "window height")?;
+        }
         Ok(UiMountDescription {
             surface: bind.surface.clone(),
             model: model_name.to_string(),
@@ -1659,8 +1676,8 @@ impl Interpreter {
             model_value,
             theme: evaluate_bind_value(self, bind.theme.as_ref(), &mut root_scope, sink)?,
             title: evaluate_bind_value(self, bind.title.as_ref(), &mut root_scope, sink)?,
-            width: evaluate_bind_value(self, bind.width.as_ref(), &mut root_scope, sink)?,
-            height: evaluate_bind_value(self, bind.height.as_ref(), &mut root_scope, sink)?,
+            width,
+            height,
             nodes,
         })
     }
@@ -1691,6 +1708,10 @@ impl Interpreter {
                     let mut evaluated_properties = BTreeMap::new();
                     for property in properties {
                         let value = self.eval_expr(&property.value, scope, sink)?;
+                        validate_ui_finite_float(
+                            &value,
+                            &format!("property `{name}.{}`", property.name),
+                        )?;
                         evaluated_properties.insert(property.name.clone(), value);
                     }
                     let mut evaluated_events = Vec::with_capacity(events.len());
@@ -6490,6 +6511,34 @@ surface CounterView(counter: Counter):
         assert!(!ui_payload_value_matches(
             &Value::Float(f64::MAX),
             &hir::Ty::Float32
+        ));
+    }
+
+    #[test]
+    fn ui_mount_rejects_non_finite_component_dimensions() {
+        let source = r#"import @ui
+model Empty:
+    value: Int <- 0
+surface View(empty: Empty):
+    spacer(size: 1.0 / 0.0)
+bind View(Empty):
+    window("Invalid")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI property `spacer.size` must be finite")
         ));
     }
 
