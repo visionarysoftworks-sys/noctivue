@@ -476,6 +476,18 @@ fn ui_node_at_path<'a>(nodes: &'a [UiRuntimeNode], path: &[usize]) -> Option<&'a
     }
 }
 
+fn validate_ui_diagnostics(sink: &DiagnosticSink) -> std::result::Result<(), RuntimeError> {
+    if let Some(diagnostic) = sink.diagnostics().iter().find(|diagnostic| {
+        diagnostic.severity == Severity::Error && diagnostic.code.as_deref() != Some("E0210")
+    }) {
+        return Err(RuntimeError::Panic(format!(
+            "cannot evaluate an invalid UI module: {}",
+            diagnostic.message
+        )));
+    }
+    Ok(())
+}
+
 fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
     match (value, ty) {
         (
@@ -1440,6 +1452,7 @@ impl Interpreter {
         model_name: &str,
         sink: &mut DiagnosticSink,
     ) -> Result<Value, RuntimeError> {
+        validate_ui_diagnostics(sink)?;
         self.prepare_module(module, sink)?;
         let model = module
             .ui_models
@@ -1468,6 +1481,7 @@ impl Interpreter {
         bind_index: usize,
         sink: &mut DiagnosticSink,
     ) -> std::result::Result<UiMountDescription, RuntimeError> {
+        validate_ui_diagnostics(sink)?;
         let bind = module
             .ui_binds
             .get(bind_index)
@@ -1530,9 +1544,9 @@ impl Interpreter {
                     .iter()
                     .any(|argument| argument.name == *parameter);
             let value = if is_bound_model {
-                    bound_model_parameters += 1;
-                    model_binding = Some(parameter.clone());
-                    model_value.clone()
+                bound_model_parameters += 1;
+                model_binding = Some(parameter.clone());
+                model_value.clone()
             } else {
                 let argument = bind
                     .arguments
@@ -6499,6 +6513,38 @@ bind View(Catalog):
         };
         assert!(matches!(fields.get("selected_id"), Some(Value::Int(2))));
         assert_eq!(session.state_version(), 2);
+    }
+
+    #[test]
+    fn ui_mount_does_not_mask_type_errors_behind_the_runtime_gate() {
+        let source = r#"import @ui
+model Counter:
+    value: Int <- 0
+surface View(counter: Counter):
+    button(label: 42)
+bind View(Counter):
+    window("Invalid")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| { diagnostic.code.as_deref() == Some("E0210") }));
+        assert!(sink
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| { diagnostic.code.as_deref() == Some("E0200") }));
+
+        let result = Interpreter::new().mount_ui_bind(&module, 0, &mut sink);
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("cannot evaluate an invalid UI module")
+        ));
     }
 
     #[test]
