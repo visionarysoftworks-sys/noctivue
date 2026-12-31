@@ -90,8 +90,11 @@ values. Optional properties are marked `?`.
 `Choice` has `id: String` and `label: String`; IDs must be unique. Interactive
 components require accessible labels. Icon and image string literals are
 validated as `IconName` and project-relative `AssetRef` values; absolute paths
-and parent traversal are invalid. Advanced controls remain reusable package
-surfaces rather than built-in syntax.
+and parent traversal are invalid. Dynamic icon names and asset paths, plus
+dynamic `Choice` IDs, are checked while building the host-neutral tree. An
+invalid value rejects the mount or event update before the new model/tree
+version is published. Advanced controls remain reusable package surfaces
+rather than built-in syntax.
 
 ## Rows and event handlers
 
