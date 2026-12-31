@@ -1,35 +1,37 @@
 //! Order pipeline: validate, price, dispatch.
-//! Failures are values (Result), never exceptions.
+//! Failures are values (`Result`), never exceptions.
 
-export struct Order:
+archetype Order:
     id: Int
     item: String
     qty: Int
     paid: Int
 
-export enum Outcome:
-    Shipped(Int)
-    Rejected(String)
+state Outcome:
+    Shipped(total: Int)
+    Rejected(reason: String)
 
-fn unit_price(item: String) -> Result<Int, String>:
-    match item:
-        "pen": Ok(500)
-        "book": Ok(8000)
-        "bag": Ok(45000)
-        _: Err("unknown item '{item}'")
+private derive unit_price(item: String) -> Result[Int, String]:
+    route item: {
+        "pen": Result.Ok(value: 500)
+        "book": Result.Ok(value: 8000)
+        "bag": Result.Ok(value: 45000)
+        otherwise: Result.Err(error: "unknown item '{item}'")
+    }
 
-/// Returns the order total, or the reason it cannot ship.
-export fn validate(order: Order) -> Result<Int, String>:
+derive validate(order: Order) -> Result[Int, String]:
     if order.qty <= 0:
-        return Err("quantity must be positive")
-    let unit = unit_price(order.item)?
-    let total = unit * order.qty
-    if order.paid < total:
-        Err("short by {total - order.paid}")
+        Result.Err(error: "quantity must be positive")
     else:
-        Ok(total)
+        let unit: unit_price(order.item)?
+        let total: unit * order.qty
+        if order.paid < total:
+            Result.Err(error: "short by {total - order.paid}")
+        else:
+            Result.Ok(value: total)
 
-export fn process(order: Order) -> Outcome:
-    match validate(order):
-        Ok(total): Shipped(total)
-        Err(reason): Rejected(reason)
+derive process(order: Order) -> Outcome:
+    route validate(order): {
+        Result.Ok(value: total): Outcome.Shipped(total: total)
+        Result.Err(error: reason): Outcome.Rejected(reason: reason)
+    }

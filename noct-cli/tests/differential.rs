@@ -133,6 +133,40 @@ fn statically_resolved_trait_method_runs_on_both_backends() {
 }
 
 #[test]
+fn migrated_order_desk_example_preserves_interpreter_vm_behavior() {
+    let path = workspace_root()
+        .join("examples/showcase/order_desk/lib/main.nv")
+        .to_string_lossy()
+        .to_string();
+    let run = run_cli(&["run", &path]);
+    let run_vm = run_cli(&["run-vm", &path]);
+    let expected = concat!(
+        "#1 shipped, total 5000\n",
+        "#2 REJECTED: short by 6000\n",
+        "#3 shipped, total 45000\n",
+        "#4 REJECTED: unknown item 'lamp'\n",
+        "#5 REJECTED: quantity must be positive\n",
+        "shipped 2, rejected 3, revenue 50000\n",
+        "{\"shipped\":2,\"rejected\":3}\n",
+        "not found\n",
+    );
+
+    assert!(
+        run.status.success(),
+        "interpreter failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        run_vm.status.success(),
+        "VM failed:\n{}",
+        String::from_utf8_lossy(&run_vm.stderr)
+    );
+    assert_eq!(run.stdout, expected.as_bytes());
+    assert_eq!(run_vm.stdout, expected.as_bytes());
+    assert_eq!(run.stderr, run_vm.stderr);
+}
+
+#[test]
 fn list_append_builtin_matches_interpreter_and_nir_vm() {
     check_source(
         "list_append_builtin",
