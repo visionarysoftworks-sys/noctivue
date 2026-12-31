@@ -1207,6 +1207,141 @@ impl Interpreter {
         }
     }
 
+    /// Load module declarations and evaluate their constants without running
+    /// `main`. This is also the initialization boundary for UI mount work.
+    pub fn prepare_module(
+        &mut self,
+        module: &hir::Module,
+        sink: &mut DiagnosticSink,
+    ) -> Result<(), RuntimeError> {
+        self.functions.clear();
+        self.structs.clear();
+        self.enums.clear();
+        self.root_scope.clear();
+        self.static_values
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.heap.borrow_mut().objects.clear();
+        {
+            let mut db = self.db.borrow_mut();
+            let dropped = db.conns.len() as u64;
+            db.conns.clear();
+            if dropped > 0 {
+                INTERP_DB_OPEN.fetch_sub(dropped, Ordering::Relaxed);
+            }
+        }
+        self.json_docs.borrow_mut().docs.clear();
+        {
+            let mut rng = self.rng.borrow_mut();
+            rng.states.clear();
+            rng.next = 0;
+        }
+        {
+            let mut reg = lock_tasks(&self.tasks);
+            reg.tasks.clear();
+            reg.completed.clear();
+            reg.next_id = 1;
+        }
+        self.task_groups.borrow_mut().clear();
+
+        for struct_def in &module.structs {
+            self.structs
+                .insert(struct_def.name.clone(), struct_def.clone());
+        }
+        for enum_def in &module.enums {
+            self.enums.insert(enum_def.name.clone(), enum_def.clone());
+            for (variant_name, payload_tys) in &enum_def.variants {
+                if payload_tys.is_empty() {
+                    self.root_scope.insert(
+                        variant_name.clone(),
+                        Value::Enum {
+                            variant: variant_name.clone(),
+                            fields: Vec::new(),
+                        },
+                    );
+                }
+            }
+        }
+        for function in &module.functions {
+            self.functions
+                .insert(function.name.clone(), function.clone());
+        }
+        {
+            let mut scope = ScopeStack::new(self.root_scope.clone());
+            for constant in &module.constants {
+                match self.eval_expr(&constant.value, &mut scope, sink) {
+                    Ok(value) => {
+                        self.root_scope.insert(constant.name.clone(), value.clone());
+                        scope.define(constant.name.clone(), value);
+                    }
+                    Err(error) => {
+                        sink.emit(
+                            Diagnostic::error(format!(
+                                "invalid top-level const `{}`: {error:?}",
+                                constant.name
+                            ))
+                            .with_code("E1002"),
+                        );
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        for static_value in &module.statics {
+            match self.eval_expr(
+                &static_value.value,
+                &mut ScopeStack::new(self.root_scope.clone()),
+                sink,
+            ) {
+                Ok(value) => {
+                    self.static_values
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(static_value.name.clone(), value);
+                }
+                Err(error) => {
+                    sink.emit(
+                        Diagnostic::error(format!(
+                            "invalid top-level static `{}`: {error:?}",
+                            static_value.name
+                        ))
+                        .with_code("E1002"),
+                    );
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Instantiate a typed UI model from its field initializers without
+    /// invoking the program entry point.
+    pub fn instantiate_ui_model(
+        &mut self,
+        module: &hir::Module,
+        model_name: &str,
+        sink: &mut DiagnosticSink,
+    ) -> Result<Value, RuntimeError> {
+        self.prepare_module(module, sink)?;
+        let model = module
+            .ui_models
+            .iter()
+            .find(|model| model.name == model_name)
+            .ok_or_else(|| RuntimeError::Undefined(model_name.to_string()))?;
+        let mut scope = ScopeStack::new(self.root_scope.clone());
+        let mut fields = HashMap::with_capacity(model.fields.len());
+        for field in &model.fields {
+            let value = self.eval_expr(&field.initial_value, &mut scope, sink)?;
+            scope.define(field.name.clone(), value.clone());
+            fields.insert(field.name.clone(), value);
+        }
+        Ok(Value::Struct {
+            name: model.name.clone(),
+            fields,
+        })
+    }
+
     /// Build the private interpreter a spawned task runs on: the
     /// global function/struct/enum tables and globals are cloned
     /// (values are the only channel into a task), while `db`, JSON
@@ -1234,114 +1369,8 @@ impl Interpreter {
     /// runtime error.
     pub fn run(&mut self, module: &hir::Module, sink: &mut DiagnosticSink) -> i32 {
         // ── 1. Populate global tables ─────────────────────────────────────
-        self.functions.clear();
-        self.structs.clear();
-        self.enums.clear();
-        self.root_scope.clear();
-        self.static_values
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-        // Clear managed-mode heap registry (UI-S0: ARC runtime)
-        self.heap.borrow_mut().objects.clear();
-        // Reconcile the process-wide open-connection gauge with the
-        // registry being dropped here: programs that exit with open
-        // handles still close them (RAII), but only `db_close` calls
-        // decrement — without this, a legal program would read as a
-        // leak in the next run's accounting.
-        {
-            let mut db = self.db.borrow_mut();
-            let dropped = db.conns.len() as u64;
-            db.conns.clear();
-            if dropped > 0 {
-                INTERP_DB_OPEN.fetch_sub(dropped, Ordering::Relaxed);
-            }
-        }
-        self.json_docs.borrow_mut().docs.clear();
-        // RNG handles restart every run so sequences replay exactly
-        // (the state derives from the seed, not the handle, but a
-        // fresh registry keeps cross-run accounting honest).
-        {
-            let mut rng = self.rng.borrow_mut();
-            rng.states.clear();
-            rng.next = 0;
-        }
-        // A previous run always drains its tasks before returning, so
-        // this is normally empty; reset deterministically regardless
-        // (handle ids restart at 1 every run; the cancel tombstones go
-        // with them — monotonicity is within a run, never across runs).
-        {
-            let mut reg = lock_tasks(&self.tasks);
-            reg.tasks.clear();
-            reg.completed.clear();
-            reg.next_id = 1;
-        }
-        self.task_groups.borrow_mut().clear();
-
-        for s in &module.structs {
-            self.structs.insert(s.name.clone(), s.clone());
-        }
-        for e in &module.enums {
-            self.enums.insert(e.name.clone(), e.clone());
-            // Add payload-less enum variants as constants in the root scope
-            for (variant_name, payload_tys) in &e.variants {
-                if payload_tys.is_empty() {
-                    // Create a value representing this enum variant
-                    let variant_val = Value::Enum {
-                        variant: variant_name.clone(),
-                        fields: Vec::new(),
-                    };
-                    self.root_scope.insert(variant_name.clone(), variant_val);
-                }
-            }
-        }
-        for f in &module.functions {
-            self.functions.insert(f.name.clone(), f.clone());
-        }
-        {
-            let mut scope = ScopeStack::new(self.root_scope.clone());
-            for constant in &module.constants {
-                match self.eval_expr(&constant.value, &mut scope, sink) {
-                    Ok(value) => {
-                        self.root_scope.insert(constant.name.clone(), value.clone());
-                        scope.define(constant.name.clone(), value);
-                    }
-                    Err(error) => {
-                        sink.emit(
-                            Diagnostic::error(format!(
-                                "invalid top-level const `{}`: {error:?}",
-                                constant.name
-                            ))
-                            .with_code("E1002"),
-                        );
-                        return 1;
-                    }
-                }
-            }
-        }
-        for static_value in &module.statics {
-            match self.eval_expr(
-                &static_value.value,
-                &mut ScopeStack::new(self.root_scope.clone()),
-                sink,
-            ) {
-                Ok(value) => {
-                    self.static_values
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(static_value.name.clone(), value);
-                }
-                Err(error) => {
-                    sink.emit(
-                        Diagnostic::error(format!(
-                            "invalid top-level static `{}`: {error:?}",
-                            static_value.name
-                        ))
-                        .with_code("E1002"),
-                    );
-                    return 1;
-                }
-            }
+        if self.prepare_module(module, sink).is_err() {
+            return 1;
         }
 
         // ── 2. Find main ──────────────────────────────────────────────────
@@ -5751,6 +5780,42 @@ mod tests {
             "unexpected errors: {:#?}",
             sink.diagnostics()
         );
+    }
+
+    #[test]
+    fn ui_model_mount_initializes_fields_in_declaration_order_without_main() {
+        let source = r#"import @ui
+model Counter:
+    value: Int <- 3
+    doubled: Int <- value * 2
+    label: String <- "Count"
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(
+            !sink.has_errors(),
+            "UI model should typecheck: {:#?}",
+            sink.diagnostics()
+        );
+
+        let mut interp = Interpreter::new();
+        let value = interp
+            .instantiate_ui_model(&module, "Counter", &mut sink)
+            .expect("model defaults should evaluate without a main function");
+        let Value::Struct { name, fields } = value else {
+            panic!("expected instantiated model struct");
+        };
+        assert_eq!(name, "Counter");
+        assert!(matches!(fields.get("value"), Some(Value::Int(3))));
+        assert!(matches!(fields.get("doubled"), Some(Value::Int(6))));
+        assert!(matches!(
+            fields.get("label"),
+            Some(Value::String(label)) if label == "Count"
+        ));
+        assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
     }
 
     #[test]
