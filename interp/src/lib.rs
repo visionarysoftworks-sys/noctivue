@@ -6800,6 +6800,70 @@ bind View(Form):
     }
 
     #[test]
+    fn ui_event_rolls_back_model_when_rebuilt_tree_has_duplicate_choices() {
+        let source = r#"import @ui
+model Form:
+    selected: String <- "first"
+    options: List[Choice] <- [
+        Choice(id: "first", label: "First"),
+        Choice(id: "second", label: "Second")
+    ]
+surface View(form: Form):
+    select(value: form.selected, options: form.options, label: "Choose"):
+        on change [&mut form](change):
+            form.options: [
+                Choice(id: "duplicate", label: "First"),
+                Choice(id: "duplicate", label: "Second")
+            ]
+bind View(Form):
+    window("Form")
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = compiler::parser::parse(&tokens, &mut sink);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(sink.diagnostics().iter().all(|diagnostic| {
+            diagnostic.severity != Severity::Error
+                || diagnostic.code.as_deref() == Some("E0210")
+        }));
+
+        let interpreter = Interpreter::new();
+        let mut session = interpreter
+            .mount_ui_bind(&module, 0, &mut sink)
+            .expect("initial unique options should mount");
+        let result = session.dispatch(
+            &[0],
+            0,
+            Some(Value::Struct {
+                name: "ChangeEvent".to_string(),
+                fields: HashMap::from([(
+                    "value".to_string(),
+                    Value::String("second".to_string()),
+                )]),
+            }),
+            &mut sink,
+        );
+        assert!(matches!(
+            result,
+            Err(RuntimeError::Panic(message))
+                if message.contains("contains duplicate Choice ID `duplicate`")
+        ));
+        assert_eq!(session.state_version(), 0);
+        let Value::Struct { fields, .. } = &session.mount().model_value else {
+            panic!("expected committed form model");
+        };
+        assert!(matches!(
+            fields.get("selected"),
+            Some(Value::String(value)) if value == "first"
+        ));
+        assert!(matches!(
+            fields.get("options"),
+            Some(Value::List(options)) if options.len() == 2
+        ));
+    }
+
+    #[test]
     fn ui_bind_expands_keyed_rows_and_captures_current_row_values() {
         let source = r#"import @ui
 archetype Entry:
