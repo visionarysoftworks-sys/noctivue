@@ -1,0 +1,38 @@
+name: temporary Noctivue documentation examples
+
+on:
+  push:
+    branches:
+      - language-redesign-implementation-20261229
+
+permissions:
+  contents: read
+
+jobs:
+  check-examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Noctivue CLI
+        run: cargo build -p noct-cli --bin noct
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install documentation dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Check documentation examples
+        working-directory: website
+        env:
+          NOCT_BIN: ${{ github.workspace }}/target/debug/noct
+        run: npm run check-examples -- docs
