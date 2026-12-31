@@ -17,18 +17,18 @@ impl StateVersion {
     }
 }
 
-/// Fixed-layout model fields stored as native ABI machine-word values.
+/// Typed model fields owned by the UI event loop.
 ///
-/// The UI event loop owns this store. Handlers stage writes through
-/// [`ModelTransaction`] and publish all of them with one version increment.
+/// Handlers stage writes through [`ModelTransaction`] and publish all of them
+/// with one version increment.
 #[derive(Debug)]
 pub struct ModelState {
-    fields: Vec<u64>,
+    fields: Vec<UiValue>,
     version: StateVersion,
 }
 
 impl ModelState {
-    pub fn new(fields: Vec<u64>) -> Self {
+    pub fn new(fields: Vec<UiValue>) -> Self {
         Self {
             fields,
             version: StateVersion(0),
@@ -39,10 +39,10 @@ impl ModelState {
         self.version
     }
 
-    pub fn read(&self, slot: usize) -> Result<u64, ModelAccessError> {
+    pub fn read(&self, slot: usize) -> Result<UiValue, ModelAccessError> {
         self.fields
             .get(slot)
-            .copied()
+            .cloned()
             .ok_or(ModelAccessError::InvalidSlot(slot))
     }
 
@@ -61,7 +61,7 @@ impl ModelState {
     fn stage<E, R>(
         &self,
         handler: impl FnOnce(&mut ModelTransaction<'_>) -> Result<R, E>,
-    ) -> Result<(R, BTreeMap<usize, u64>, StateVersion), TransactionFailure<E>> {
+    ) -> Result<(R, BTreeMap<usize, UiValue>, StateVersion), TransactionFailure<E>> {
         let next_version = self
             .version
             .0
@@ -78,7 +78,7 @@ impl ModelState {
         Ok((result, writes, StateVersion(next_version)))
     }
 
-    fn commit(&mut self, version: StateVersion, writes: BTreeMap<usize, u64>) {
+    fn commit(&mut self, version: StateVersion, writes: BTreeMap<usize, UiValue>) {
         for (slot, value) in writes {
             self.fields[slot] = value;
         }
@@ -88,22 +88,22 @@ impl ModelState {
 
 /// A handler-local view of committed fields plus its staged writes.
 pub struct ModelTransaction<'a> {
-    fields: &'a [u64],
-    writes: BTreeMap<usize, u64>,
+    fields: &'a [UiValue],
+    writes: BTreeMap<usize, UiValue>,
 }
 
 impl ModelTransaction<'_> {
-    pub fn read(&self, slot: usize) -> Result<u64, ModelAccessError> {
+    pub fn read(&self, slot: usize) -> Result<UiValue, ModelAccessError> {
         if let Some(value) = self.writes.get(&slot) {
-            return Ok(*value);
+            return Ok(value.clone());
         }
         self.fields
             .get(slot)
-            .copied()
+            .cloned()
             .ok_or(ModelAccessError::InvalidSlot(slot))
     }
 
-    pub fn write(&mut self, slot: usize, value: u64) -> Result<(), ModelAccessError> {
+    pub fn write(&mut self, slot: usize, value: UiValue) -> Result<(), ModelAccessError> {
         if slot >= self.fields.len() {
             return Err(ModelAccessError::InvalidSlot(slot));
         }
@@ -477,7 +477,7 @@ pub struct UiRuntimeState {
 }
 
 impl UiRuntimeState {
-    pub fn new(model_fields: Vec<u64>) -> Self {
+    pub fn new(model_fields: Vec<UiValue>) -> Self {
         Self {
             model: ModelState::new(model_fields),
             reconciler: Reconciler::default(),
@@ -1100,15 +1100,15 @@ mod tests {
 
     #[test]
     fn runtime_transaction_commits_model_and_tree_under_one_version() {
-        let mut runtime = UiRuntimeState::new(vec![4]);
+        let mut runtime = UiRuntimeState::new(vec![UiValue::UInt(4)]);
         let commit = runtime
             .transact(|transaction| {
-                transaction.write(0, 9)?;
+                transaction.write(0, UiValue::UInt(9))?;
                 let value = transaction.read(0)?;
                 Ok::<_, ModelAccessError>(vec![node(
                     "text",
                     None,
-                    BTreeMap::from([("value".to_string(), UiValue::UInt(value))]),
+                    BTreeMap::from([("value".to_string(), value)]),
                     vec![],
                 )])
             })
@@ -1116,17 +1116,17 @@ mod tests {
 
         assert_eq!(commit.version.get(), 1);
         assert_eq!(runtime.model().version(), commit.version);
-        assert_eq!(runtime.model().read(0), Ok(9));
+        assert_eq!(runtime.model().read(0), Ok(UiValue::UInt(9)));
         assert_eq!(runtime.tree()[0].properties()["value"], UiValue::UInt(9));
         assert_eq!(commit.changes.created.len(), 1);
     }
 
     #[test]
     fn runtime_tree_failure_rolls_back_model_and_does_not_consume_node_ids() {
-        let mut runtime = UiRuntimeState::new(vec![4]);
+        let mut runtime = UiRuntimeState::new(vec![UiValue::UInt(4)]);
         let duplicate_keys = vec![keyed_row(3, 1), keyed_row(3, 2)];
         let failed = runtime.transact(|transaction| {
-            transaction.write(0, 9)?;
+            transaction.write(0, UiValue::UInt(9))?;
             Ok::<_, ModelAccessError>(vec![node("column", None, BTreeMap::new(), duplicate_keys)])
         });
 
@@ -1137,7 +1137,7 @@ mod tests {
             ))
         );
         assert_eq!(runtime.model().version().get(), 0);
-        assert_eq!(runtime.model().read(0), Ok(4));
+        assert_eq!(runtime.model().read(0), Ok(UiValue::UInt(4)));
         assert!(runtime.tree().is_empty());
 
         runtime
@@ -1149,44 +1149,56 @@ mod tests {
 
     #[test]
     fn model_transactions_stage_reads_and_commit_together() {
-        let mut model = ModelState::new(vec![10, 20]);
+        let mut model = ModelState::new(vec![
+            UiValue::UInt(10),
+            UiValue::String("before".to_string()),
+            UiValue::Bool(true),
+        ]);
         let version = model
             .transact(|transaction| {
-                transaction.write(0, transaction.read(1)? + 1)?;
-                transaction.write(1, 99)?;
-                assert_eq!(transaction.read(0)?, 21);
-                assert_eq!(transaction.read(1)?, 99);
+                transaction.write(0, UiValue::UInt(21))?;
+                transaction.write(1, UiValue::String("after".to_string()))?;
+                transaction.write(2, UiValue::Bool(false))?;
+                assert_eq!(transaction.read(0)?, UiValue::UInt(21));
+                assert_eq!(transaction.read(1)?, UiValue::String("after".to_string()));
+                assert_eq!(transaction.read(2)?, UiValue::Bool(false));
                 Ok::<_, ModelAccessError>(())
             })
             .unwrap();
 
         assert_eq!(version.get(), 1);
         assert_eq!(model.version(), version);
-        assert_eq!(model.read(0), Ok(21));
-        assert_eq!(model.read(1), Ok(99));
+        assert_eq!(model.read(0), Ok(UiValue::UInt(21)));
+        assert_eq!(model.read(1), Ok(UiValue::String("after".to_string())));
+        assert_eq!(model.read(2), Ok(UiValue::Bool(false)));
     }
 
     #[test]
     fn failed_model_transaction_rolls_back_every_write() {
-        let mut model = ModelState::new(vec![10, 20]);
+        let mut model = ModelState::new(vec![
+            UiValue::UInt(10),
+            UiValue::String("before".to_string()),
+        ]);
         let result = model.transact(|transaction| {
-            transaction.write(0, 30).unwrap();
-            transaction.write(1, 40).unwrap();
+            transaction.write(0, UiValue::UInt(30)).unwrap();
+            transaction
+                .write(1, UiValue::String("staged".to_string()))
+                .unwrap();
             Err::<(), _>("rejected")
         });
 
         assert_eq!(result, Err(TransactionFailure::Handler("rejected")));
         assert_eq!(model.version().get(), 0);
-        assert_eq!(model.read(0), Ok(10));
-        assert_eq!(model.read(1), Ok(20));
+        assert_eq!(model.read(0), Ok(UiValue::UInt(10)));
+        assert_eq!(model.read(1), Ok(UiValue::String("before".to_string())));
     }
 
     #[test]
     fn invalid_model_slot_rolls_back_the_transaction() {
-        let mut model = ModelState::new(vec![10]);
+        let mut model = ModelState::new(vec![UiValue::UInt(10)]);
         let result = model.transact(|transaction| {
-            transaction.write(0, 30)?;
-            transaction.write(1, 40)
+            transaction.write(0, UiValue::UInt(30))?;
+            transaction.write(1, UiValue::UInt(40))
         });
 
         assert_eq!(
@@ -1196,27 +1208,27 @@ mod tests {
             )))
         );
         assert_eq!(model.version().get(), 0);
-        assert_eq!(model.read(0), Ok(10));
+        assert_eq!(model.read(0), Ok(UiValue::UInt(10)));
     }
 
     #[test]
     fn panicking_model_transaction_does_not_publish_staged_writes() {
-        let mut model = ModelState::new(vec![10]);
+        let mut model = ModelState::new(vec![UiValue::UInt(10)]);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = model.transact::<()>(|transaction| {
-                transaction.write(0, 30).unwrap();
+                transaction.write(0, UiValue::UInt(30)).unwrap();
                 panic!("handler panic");
             });
         }));
 
         assert!(result.is_err());
         assert_eq!(model.version().get(), 0);
-        assert_eq!(model.read(0), Ok(10));
+        assert_eq!(model.read(0), Ok(UiValue::UInt(10)));
     }
 
     #[test]
     fn exhausted_model_version_rejects_handler_before_running_it() {
-        let mut model = ModelState::new(vec![10]);
+        let mut model = ModelState::new(vec![UiValue::UInt(10)]);
         model.version = StateVersion(u64::MAX);
         let mut ran = false;
         let result = model.transact(|_| {
@@ -1226,7 +1238,7 @@ mod tests {
 
         assert_eq!(result, Err(TransactionFailure::VersionExhausted));
         assert!(!ran);
-        assert_eq!(model.read(0), Ok(10));
+        assert_eq!(model.read(0), Ok(UiValue::UInt(10)));
     }
 
     fn finish_frame(scheduler: &mut FrameScheduler, token: FrameToken) -> FrameOutcome {
