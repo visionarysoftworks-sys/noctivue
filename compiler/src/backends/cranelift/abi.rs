@@ -66,6 +66,12 @@ pub const NOCTIVUE_RT_STR_CONCAT: &str = "noctivue_rt_str_concat";
 /// owned by the runtime, like the checked-division traps below.
 pub const NOCTIVUE_RT_SLEEP_MS: &str = "noctivue_rt_sleep_ms";
 
+/// `noctivue_rt_exit(code: I64) -> !` — flush stdout and terminate.
+pub const NOCTIVUE_RT_EXIT: &str = "noctivue_rt_exit";
+
+/// `noctivue_rt_args() -> I64` — packed list of user argument strings.
+pub const NOCTIVUE_RT_ARGS: &str = "noctivue_rt_args";
+
 /// `noctivue_rt_fs_exists(path: I64) -> I8` (`0` = false).
 pub const NOCTIVUE_RT_FS_EXISTS: &str = "noctivue_rt_fs_exists";
 
@@ -212,6 +218,8 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     ),
     // Phase 5/M4 host-IO scalar subset (one row per `lower.rs` arm).
     (NOCTIVUE_RT_SLEEP_MS, &[clif_types::I64], &[]),
+    (NOCTIVUE_RT_EXIT, &[clif_types::I64], &[]),
+    (NOCTIVUE_RT_ARGS, &[], &[clif_types::I64]),
     (NOCTIVUE_RT_FS_EXISTS, &[clif_types::I64], &[clif_types::I8]),
     (NOCTIVUE_RT_IO_WRITE, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_IO_WRITELN, &[clif_types::I64], &[]),

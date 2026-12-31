@@ -33,11 +33,19 @@ fn emits_scalar_calls_and_control_flow_as_llvm_ir() {
     let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit LLVM IR");
 
     assert!(ir.contains("define internal i64 @add(i64 %arg0, i64 %arg1)"));
-    assert!(ir.contains("define void @noctivue_main()"));
+    assert!(ir.contains("define i64 @noctivue_main()"));
     assert!(ir.contains("br i1"));
     assert!(ir.contains("call i64 @add"));
     assert!(ir.contains("noct_str_"));
     assert!(ir.contains("call void @noctivue_rt_print"));
+}
+
+#[test]
+fn entry_returns_int_for_the_process_exit_status() {
+    let module = lower("fn main() -> Int:\n    23\n");
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit LLVM IR");
+    assert!(ir.contains("define i64 @noctivue_main()"));
+    assert!(ir.contains("ret i64"));
 }
 
 #[test]

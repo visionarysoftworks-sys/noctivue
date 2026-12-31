@@ -76,6 +76,9 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
         Some(function) if !function.sig.params.is_empty() => {
             return Some("native `main` cannot have parameters".to_string())
         }
+        Some(function) if !matches!(&function.sig.ret.inner, Ty::Unit | Ty::Int) => {
+            return Some("native `main` must return `Unit` or `Int`".to_string())
+        }
         _ => {}
     }
 
@@ -506,7 +509,7 @@ impl<'a> Emitter<'a> {
                 .join(", ")
         };
         let ret_ty = if is_entry {
-            "void"
+            "i64"
         } else {
             llvm_return_type(&function.sig.ret.inner)?
         };
@@ -1026,6 +1029,15 @@ impl<'a> FunctionEmitter<'a> {
                 val,
             } => self.emit_field_set(*dst, *obj, field, *val),
             Instr::ListLen { dst, src } => self.emit_list_len(*dst, *src),
+            Instr::ProcessArgs { dst } => {
+                let value = self.temp();
+                self.line(format!(
+                    "  {value} = call i64 {}()",
+                    llvm_name("noctivue_rt_args")
+                ));
+                self.store(*dst, "i64", &value);
+                Ok(())
+            }
             Instr::ListIndex {
                 dst,
                 src,
@@ -1055,6 +1067,14 @@ impl<'a> FunctionEmitter<'a> {
                     "noctivue_rt_print"
                 };
                 self.line(format!("  call void {}(i64 {value})", llvm_name(helper)));
+                Ok(())
+            }
+            Instr::ProcessExit { code } => {
+                let (_, code) = self.load(*code)?;
+                self.line(format!(
+                    "  call void {}(i64 {code})",
+                    llvm_name("noctivue_rt_exit")
+                ));
                 Ok(())
             }
             Instr::Phi { .. } => Ok(()),
@@ -2176,7 +2196,19 @@ impl<'a> FunctionEmitter<'a> {
     }
 
     fn emit_return(&mut self, val: Option<ValueId>) -> Result<(), BackendError> {
-        if self.is_entry || matches!(self.function.sig.ret.inner, Ty::Unit) {
+        if self.is_entry {
+            if let Some(value) = val {
+                let returns_int = self.types.get(&value) == Some(&Ty::Int);
+                let (_, value) = self.load(value)?;
+                if returns_int {
+                    self.line(format!("  ret i64 {value}"));
+                } else {
+                    self.line("  ret i64 0");
+                }
+            } else {
+                self.line("  ret i64 0");
+            }
+        } else if matches!(self.function.sig.ret.inner, Ty::Unit) {
             if let Some(value) = val {
                 self.load(value)?;
             }
@@ -2447,6 +2479,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::ListLen { dst, .. } => {
                     types.insert(*dst, Ty::Int);
                 }
+                Instr::ProcessArgs { dst } => {
+                    types.insert(*dst, Ty::List(Box::new(Ty::String)));
+                }
                 Instr::ListIndex { dst, src, ty, .. } => {
                     if matches!(ty.inner, Ty::Unknown) {
                         if let Some(Ty::List(element_ty)) = types.get(src) {
@@ -2624,7 +2659,9 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::ListLen { .. }
             | Instr::ListIndex { .. }
             | Instr::ListAppend { .. }
+            | Instr::ProcessArgs { .. }
             | Instr::Print { .. }
+            | Instr::ProcessExit { .. }
             | Instr::Phi { .. }
             | Instr::Branch { .. }
             | Instr::CondBranch { .. }

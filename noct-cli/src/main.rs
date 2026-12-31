@@ -183,6 +183,11 @@ fn main() {
         }
     };
 
+    let mut stdout = std::io::stdout();
+    if let Err(error) = std::io::Write::flush(&mut stdout) {
+        eprintln!("noct: failed to flush stdout: {error}");
+        process::exit(1);
+    }
     process::exit(exit_code);
 }
 

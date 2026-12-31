@@ -275,6 +275,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         Instr::ListAppend {
             dst, element_ty, ..
         } => (*dst, Ty::List(Box::new(element_ty.inner.clone()))),
+        Instr::ProcessArgs { dst } => (*dst, Ty::List(Box::new(Ty::String))),
         Instr::FsExists { dst, .. } => (*dst, Ty::Bool),
         Instr::TimeMonoMs { dst }
         | Instr::TimeUnixMs { dst }
@@ -335,9 +336,12 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::DbClose { dst, .. }
         | Instr::FsRead { dst, .. }
         | Instr::FsWrite { dst, .. }
+        | Instr::FsReadBytes { dst, .. }
+        | Instr::FsWriteBytes { dst, .. }
         | Instr::FsListDir { dst, .. }
         | Instr::FsModifiedMillis { dst, .. }
         | Instr::EnvGet { dst, .. }
+        | Instr::ProcessArgs { dst }
         | Instr::ConfigGet { dst, .. }
         | Instr::DotenvLoad { dst, .. }
         | Instr::TimeMonoMs { dst }
@@ -359,6 +363,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::StaticStore { .. }
         | Instr::Print { .. }
         | Instr::Sleep { .. }
+        | Instr::ProcessExit { .. }
         | Instr::IoWrite { .. }
         | Instr::IoWriteLn { .. }
         | Instr::EnvSet { .. }
@@ -410,6 +415,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         | Instr::DbOpen { path: src, .. }
         | Instr::DbClose { handle: src, .. }
         | Instr::FsRead { path: src, .. }
+        | Instr::FsReadBytes { path: src, .. }
         | Instr::FsListDir { path: src, .. }
         | Instr::FsModifiedMillis { path: src, .. }
         | Instr::EnvGet { name: src, .. }
@@ -420,6 +426,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         | Instr::ToString { src, .. }
         | Instr::Print { val: src, .. }
         | Instr::Sleep { ms: src }
+        | Instr::ProcessExit { code: src }
         | Instr::IoWrite { src }
         | Instr::IoWriteLn { src } => vec![*src],
         Instr::Store { val, ptr } => vec![*val, *ptr],
@@ -471,6 +478,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         } => vec![*handle, *sql, *params],
         Instr::FsExists { path, .. } => vec![*path],
         Instr::FsWrite { path, contents, .. } => vec![*path, *contents],
+        Instr::FsWriteBytes { path, bytes, .. } => vec![*path, *bytes],
         Instr::ConfigGet { path, key, .. } => vec![*path, *key],
         Instr::RngSeed { seed, .. } => vec![*seed],
         Instr::CondBranch { cond, .. } => vec![*cond],
@@ -489,6 +497,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
             values
         }
         Instr::Const { .. }
+        | Instr::ProcessArgs { .. }
         | Instr::StaticLoad { .. }
         | Instr::StackAlloc { .. }
         | Instr::LayoutOf { .. }

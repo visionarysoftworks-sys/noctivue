@@ -120,6 +120,32 @@ fn fs_read_missing_is_err_not_trap() {
 }
 
 #[test]
+fn fs_write_bytes_round_trip_preserves_non_text_bytes() {
+    let tag = unique_tag();
+    let path = temp_path(&tag);
+    let lit = nv_string_literal(&path);
+    let source = format!(
+        "fn main() -> String:\n    match fs_write_bytes({lit}, [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes({lit}):\n                Ok(bytes):\n                    return \"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\"\n                Err(e):\n                    return \"read:{{e}}\"\n        Err(e):\n            return \"write:{{e}}\"\n"
+    );
+    assert_eq!(run_vm_value(&source), Ok("4:0:127:128:255".to_string()));
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("noctivue-vm-hostio-{tag}")));
+}
+
+#[test]
+fn fs_write_bytes_rejects_values_outside_the_byte_range() {
+    let tag = unique_tag();
+    let path = temp_path(&tag);
+    let lit = nv_string_literal(&path);
+    let source = format!(
+        "fn main() -> String:\n    match fs_write_bytes({lit}, [256]):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(e):\n            return e\n"
+    );
+    let error = run_vm_value(&source).expect("out-of-range byte must return Err");
+    assert!(error.contains("index 0"), "unexpected error: {error}");
+    assert!(!std::path::Path::new(&path).exists());
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("noctivue-vm-hostio-{tag}")));
+}
+
+#[test]
 fn fs_exists_true_and_false() {
     let tag = unique_tag();
     let path = temp_path(&tag);

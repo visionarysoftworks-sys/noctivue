@@ -2555,6 +2555,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::FieldSet { dst, obj, .. } => pending_moves.push((*dst, *obj)),
+                Instr::ProcessArgs { dst } => {
+                    types.insert(*dst, Ty::List(Box::new(Ty::String)));
+                }
                 Instr::ListLen { dst, .. } | Instr::EnumTag { dst, .. } => {
                     types.insert(*dst, Ty::Int);
                 }

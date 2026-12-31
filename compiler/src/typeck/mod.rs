@@ -166,11 +166,7 @@ fn ui_component_spec(name: &str) -> Option<UiComponentSpec> {
         ),
         "stack" => (vec![], Many, &[][..]),
         "scroll" => (vec![], One, &[][..]),
-        "lazy_column" => (
-            vec![ui_prop("gap", Space, true)],
-            KeyedRows,
-            &[][..],
-        ),
+        "lazy_column" => (vec![ui_prop("gap", Space, true)], KeyedRows, &[][..]),
         "card" => (vec![ui_prop("padding", Space, true)], Many, &[][..]),
         "spacer" => (vec![ui_prop("size", Float, true)], Leaf, &[][..]),
         "positioned" => (
@@ -193,10 +189,7 @@ fn ui_component_spec(name: &str) -> Option<UiComponentSpec> {
             &[][..],
         ),
         "heading" => (
-            vec![
-                ui_prop("value", String, false),
-                ui_prop("level", Int, true),
-            ],
+            vec![ui_prop("value", String, false), ui_prop("level", Int, true)],
             Leaf,
             &[][..],
         ),
@@ -343,7 +336,9 @@ fn ui_copy_eligible(ty: &Ty, copy_structs: &HashSet<String>) -> bool {
             ui_copy_eligible(ok, copy_structs) && ui_copy_eligible(err, copy_structs)
         }
         Ty::FixedArray(inner, _) => ui_copy_eligible(inner, copy_structs),
-        Ty::Tuple(items) => items.iter().all(|item| ui_copy_eligible(item, copy_structs)),
+        Ty::Tuple(items) => items
+            .iter()
+            .all(|item| ui_copy_eligible(item, copy_structs)),
         Ty::Named(name, _) => {
             name == "Ptr" || is_ui_token_family(name) || copy_structs.contains(name)
         }
@@ -1167,24 +1162,22 @@ fn expr_may_effect(
                                 .all(|index| method_effects[*index] == ast::FunctionEffect::Pure)
                         },
                     );
-                    !enum_variants.contains(name) && !method_is_pure
-                        || nested(&member.object)
+                    !enum_variants.contains(name) && !method_is_pure || nested(&member.object)
                 }
                 other => nested(other) || true,
             };
             call_may_effect
                 || call.args.iter().any(|arg| nested(&arg.value))
-                || call
-                    .trailing_block
-                    .as_ref()
-                    .is_some_and(|body| block_may_effect(
+                || call.trailing_block.as_ref().is_some_and(|body| {
+                    block_may_effect(
                         body,
                         function_effects,
                         methods_by_name,
                         method_effects,
                         enum_variants,
                         mutable_statics,
-                    ))
+                    )
+                })
         }
         ast::Expr::Member(member) => nested(&member.object),
         ast::Expr::Index(index) => nested(&index.object) || nested(&index.index),
@@ -1202,9 +1195,10 @@ fn expr_may_effect(
         ast::Expr::Cast(cast) => nested(&cast.expression),
         ast::Expr::Try(try_expr) => nested(&try_expr.expr),
         ast::Expr::Range(range) => nested(&range.start) || nested(&range.end),
-        ast::Expr::StringInterp(interpolation) => interpolation.parts.iter().any(|part| {
-            matches!(part, InterpPart::Expr(expression) if nested(expression))
-        }),
+        ast::Expr::StringInterp(interpolation) => interpolation
+            .parts
+            .iter()
+            .any(|part| matches!(part, InterpPart::Expr(expression) if nested(expression))),
         ast::Expr::StructLit(structure) => structure.fields.iter().any(|field| match field {
             StructField::Named(_, value) => nested(value),
             StructField::Spread(value) => nested(value),
@@ -1222,14 +1216,16 @@ fn expr_may_effect(
                     enum_variants,
                     mutable_statics,
                 )
-                || if_expr.else_block.as_ref().is_some_and(|body| block_may_effect(
-                    body,
-                    function_effects,
-                    methods_by_name,
-                    method_effects,
-                    enum_variants,
-                    mutable_statics,
-                ))
+                || if_expr.else_block.as_ref().is_some_and(|body| {
+                    block_may_effect(
+                        body,
+                        function_effects,
+                        methods_by_name,
+                        method_effects,
+                        enum_variants,
+                        mutable_statics,
+                    )
+                })
         }
         ast::Expr::Route(route) => {
             nested(&route.scrutinee)
@@ -1254,9 +1250,7 @@ fn expr_may_effect(
 
 fn expr_contains_deref(expr: &Expr) -> bool {
     match expr {
-        Expr::UnaryOp(unary) => {
-            unary.op == UnaryOp::Deref || expr_contains_deref(&unary.operand)
-        }
+        Expr::UnaryOp(unary) => unary.op == UnaryOp::Deref || expr_contains_deref(&unary.operand),
         Expr::Member(member) => expr_contains_deref(&member.object),
         Expr::Index(index) => {
             expr_contains_deref(&index.object) || expr_contains_deref(&index.index)
@@ -1501,6 +1495,12 @@ impl<'s> TypeChecker<'s> {
         // Phase 5/M4: cooperative blocking sleep (milliseconds).
         tc.fn_sigs
             .insert("sleep_builtin".to_string(), (vec![Ty::Int], Ty::Unit));
+        tc.fn_sigs
+            .insert("exit_builtin".to_string(), (vec![Ty::Int], Ty::Unit));
+        tc.fn_sigs.insert(
+            "args_builtin".to_string(),
+            (vec![], Ty::List(Box::new(Ty::String))),
+        );
         // Phase 6/M5 (ADR-024): cooperative task cancellation over the
         // same opaque `Int` handle `await` takes. Statement-shaped
         // (Unit) like `sleep_builtin` — the flag write is the whole
@@ -1635,6 +1635,20 @@ impl<'s> TypeChecker<'s> {
             "fs_write_text".to_string(),
             (
                 vec![Ty::String, Ty::String],
+                Ty::Result(Box::new(Ty::Unit), Box::new(Ty::String)),
+            ),
+        );
+        tc.fn_sigs.insert(
+            "fs_read_bytes".to_string(),
+            (
+                vec![Ty::String],
+                Ty::Result(Box::new(Ty::List(Box::new(Ty::Int))), Box::new(Ty::String)),
+            ),
+        );
+        tc.fn_sigs.insert(
+            "fs_write_bytes".to_string(),
+            (
+                vec![Ty::String, Ty::List(Box::new(Ty::Int))],
                 Ty::Result(Box::new(Ty::Unit), Box::new(Ty::String)),
             ),
         );
@@ -1903,9 +1917,10 @@ impl<'s> TypeChecker<'s> {
     // ── Program ───────────────────────────────────────────────────────────────
 
     fn check_program(&mut self, program: Program) -> Module {
-        self.ui_provider_enabled = program.imports.iter().any(|import| {
-            import.path.len() == 1 && import.path[0] == "@ui"
-        });
+        self.ui_provider_enabled = program
+            .imports
+            .iter()
+            .any(|import| import.path.len() == 1 && import.path[0] == "@ui");
         let mut native_link_libraries = Vec::new();
         for item in &program.items {
             let (role, span) = match unwrap_export_ref(item) {
@@ -1930,8 +1945,8 @@ impl<'s> TypeChecker<'s> {
             }
             self.sink.emit(
                 Diagnostic::error("UI `bind` declarations have no executable render host yet")
-                .with_span(span.clone(), "requires a connected UI runtime and renderer")
-                .with_code("E0210"),
+                    .with_span(span.clone(), "requires a connected UI runtime and renderer")
+                    .with_code("E0210"),
             );
         }
         for item in &program.items {
@@ -2133,14 +2148,12 @@ impl<'s> TypeChecker<'s> {
         }
 
         if self.ui_provider_enabled {
-            self.type_defs
-                .entry("Choice".into())
-                .or_insert_with(|| {
-                    TypeDef::Struct(vec![
-                        ("id".into(), Ty::String),
-                        ("label".into(), Ty::String),
-                    ])
-                });
+            self.type_defs.entry("Choice".into()).or_insert_with(|| {
+                TypeDef::Struct(vec![
+                    ("id".into(), Ty::String),
+                    ("label".into(), Ty::String),
+                ])
+            });
             self.type_defs
                 .insert("TapEvent".into(), TypeDef::Struct(Vec::new()));
             self.type_defs.insert(
@@ -2179,12 +2192,7 @@ impl<'s> TypeChecker<'s> {
                                 "UI model field initializer",
                             );
                         }
-                        (
-                            field.name.clone(),
-                            expected,
-                            field.span.clone(),
-                            value,
-                        )
+                        (field.name.clone(), expected, field.span.clone(), value)
                     }
                     Stmt::Decl(field) => {
                         let value = self.infer_expr(&field.value, &mut env);
@@ -2197,9 +2205,11 @@ impl<'s> TypeChecker<'s> {
                     }
                     _ => {
                         self.sink.emit(
-                            Diagnostic::error("UI model bodies may contain only field declarations")
-                                .with_span(model.span.clone(), "not a model field")
-                                .with_code("E0200"),
+                            Diagnostic::error(
+                                "UI model bodies may contain only field declarations",
+                            )
+                            .with_span(model.span.clone(), "not a model field")
+                            .with_code("E0200"),
                         );
                         continue;
                     }
@@ -2269,10 +2279,8 @@ impl<'s> TypeChecker<'s> {
                         .iter()
                         .map(|param| (param.name.clone(), self.lower_ty(&param.ty)))
                         .collect();
-                    self.ui_surfaces.insert(
-                        surface.name.clone(),
-                        UiSurfaceSignature { params },
-                    );
+                    self.ui_surfaces
+                        .insert(surface.name.clone(), UiSurfaceSignature { params });
                 }
             }
         }
@@ -2317,17 +2325,19 @@ impl<'s> TypeChecker<'s> {
                 Item::BareDecl(decl) if decl.name == "_ffi" => {
                     for stmt in &decl.body.stmts {
                         if let ast::Stmt::Function(function) = stmt {
-                            let params = function.params.iter().map(|p| self.lower_ty(&p.ty)).collect();
+                            let params = function
+                                .params
+                                .iter()
+                                .map(|p| self.lower_ty(&p.ty))
+                                .collect();
                             let ret = function
                                 .return_ty
                                 .as_ref()
                                 .map(|ty| self.lower_ty(ty))
                                 .unwrap_or(Ty::Unit);
                             self.fn_sigs.insert(function.name.clone(), (params, ret));
-                            self.fn_effects.insert(
-                                function.name.clone(),
-                                function.effect,
-                            );
+                            self.fn_effects
+                                .insert(function.name.clone(), function.effect);
                             if function.is_async {
                                 self.async_functions.insert(function.name.clone());
                             }
@@ -2419,17 +2429,15 @@ impl<'s> TypeChecker<'s> {
             let receiver_ty = self.lower_ty(&impl_block.ty);
             let old_self_ty = self.current_self_ty.replace(receiver_ty.clone());
             for method in &impl_block.methods {
-                let Some((_, (trait_params, trait_return_ty))) = trait_methods
-                    .iter()
-                    .find(|(name, _)| name == &method.name)
+                let Some((_, (trait_params, trait_return_ty))) =
+                    trait_methods.iter().find(|(name, _)| name == &method.name)
                 else {
                     continue;
                 };
                 let method_effect = inferred_method_effects[inferred_method_index];
                 inferred_method_index += 1;
                 let function_name = loop {
-                    let candidate =
-                        format!("__noct_trait_method_{method_index}_{}", method.name);
+                    let candidate = format!("__noct_trait_method_{method_index}_{}", method.name);
                     method_index += 1;
                     if !self.fn_sigs.contains_key(&candidate) {
                         break candidate;
@@ -2464,10 +2472,8 @@ impl<'s> TypeChecker<'s> {
                         .chain(method_params.iter().cloned())
                         .collect()
                 };
-                self.fn_sigs.insert(
-                    function_name.clone(),
-                    (lowered_params, method_return_ty),
-                );
+                self.fn_sigs
+                    .insert(function_name.clone(), (lowered_params, method_return_ty));
 
                 let mut typed_method = method.clone();
                 typed_method.name = function_name.clone();
@@ -2560,8 +2566,7 @@ impl<'s> TypeChecker<'s> {
                                 } else {
                                     Mode::Native
                                 };
-                                if let Some(mut hir_fn) =
-                                    self.check_function(function, false, mode)
+                                if let Some(mut hir_fn) = self.check_function(function, false, mode)
                                 {
                                     hir_fn.is_exported = true;
                                     functions.push(hir_fn);
@@ -2599,12 +2604,8 @@ impl<'s> TypeChecker<'s> {
             self.current_self_ty = old_self_ty;
         }
 
-        let ui_pulses = collect_ui_pulses(
-            &functions,
-            &ui_pulse_spans,
-            &self.ui_model_names,
-            self.sink,
-        );
+        let ui_pulses =
+            collect_ui_pulses(&functions, &ui_pulse_spans, &self.ui_model_names, self.sink);
 
         Module {
             structs,
@@ -2870,11 +2871,8 @@ impl<'s> TypeChecker<'s> {
                         .zip(lowered_args)
                         .map(|(param, arg)| (param.name.clone(), arg))
                         .collect();
-                    let target = self.lower_ty_with_aliases(
-                        &alias.target,
-                        &alias_substitutions,
-                        expanding,
-                    );
+                    let target =
+                        self.lower_ty_with_aliases(&alias.target, &alias_substitutions, expanding);
                     expanding.remove(name);
                     return target;
                 }
@@ -2910,25 +2908,21 @@ impl<'s> TypeChecker<'s> {
                     _ => Ty::Named(name.clone(), lowered_args),
                 }
             }
-            TypeExpr::Tuple(elems, _) => {
-                Ty::Tuple(
-                    elems
-                        .iter()
-                        .map(|elem| {
-                            self.lower_ty_with_aliases(elem, substitutions, expanding)
-                        })
-                        .collect(),
-                )
-            }
-            TypeExpr::Collection(inner, _) => Ty::List(Box::new(
-                self.lower_ty_with_aliases(inner, substitutions, expanding),
-            )),
-            TypeExpr::FixedArray(inner, len, _) => {
-                Ty::FixedArray(
-                    Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
-                    *len,
-                )
-            }
+            TypeExpr::Tuple(elems, _) => Ty::Tuple(
+                elems
+                    .iter()
+                    .map(|elem| self.lower_ty_with_aliases(elem, substitutions, expanding))
+                    .collect(),
+            ),
+            TypeExpr::Collection(inner, _) => Ty::List(Box::new(self.lower_ty_with_aliases(
+                inner,
+                substitutions,
+                expanding,
+            ))),
+            TypeExpr::FixedArray(inner, len, _) => Ty::FixedArray(
+                Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
+                *len,
+            ),
             TypeExpr::Function(params, ret, _) => {
                 let param_tys: Vec<Ty> = params
                     .iter()
@@ -2950,18 +2944,14 @@ impl<'s> TypeChecker<'s> {
                     vec![Ty::Fn(param_tys, Box::new(ret_ty))],
                 )
             }
-            TypeExpr::Pointer(inner, is_mut, _) => {
-                Ty::Pointer(
-                    Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
-                    *is_mut,
-                )
-            }
-            TypeExpr::Reference(inner, is_mut, _) => {
-                Ty::Reference(
-                    Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
-                    *is_mut,
-                )
-            }
+            TypeExpr::Pointer(inner, is_mut, _) => Ty::Pointer(
+                Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
+                *is_mut,
+            ),
+            TypeExpr::Reference(inner, is_mut, _) => Ty::Reference(
+                Box::new(self.lower_ty_with_aliases(inner, substitutions, expanding)),
+                *is_mut,
+            ),
         }
     }
 
@@ -3148,10 +3138,8 @@ impl<'s> TypeChecker<'s> {
                 (name.clone(), is_pure)
             }
             Expr::Member(member) => {
-                let is_variant = matches!(
-                    member.field.as_str(),
-                    "Some" | "None" | "Ok" | "Err"
-                ) || self.enum_variants.contains_key(&member.field)
+                let is_variant = matches!(member.field.as_str(), "Some" | "None" | "Ok" | "Err")
+                    || self.enum_variants.contains_key(&member.field)
                     || self.enum_payload_variants.contains_key(&member.field);
                 let method_implementations: Vec<_> = self
                     .trait_impl_methods
@@ -3353,7 +3341,10 @@ impl<'s> TypeChecker<'s> {
                 continue;
             };
             if !matches!(host.callee.as_ref(), Expr::Ident(name, _) if name == "window") {
-                self.emit_ui_error(&host.span, "a UI bind body must contain a `window` host call");
+                self.emit_ui_error(
+                    &host.span,
+                    "a UI bind body must contain a `window` host call",
+                );
                 for arg in &host.args {
                     self.infer_expr(&arg.value, &mut env);
                 }
@@ -3361,18 +3352,12 @@ impl<'s> TypeChecker<'s> {
             }
             let mut supplied = HashSet::new();
             for (index, arg) in host.args.iter().enumerate() {
-                let label = arg.label.as_deref().or_else(|| {
-                    if index == 0 {
-                        Some("title")
-                    } else {
-                        None
-                    }
-                });
+                let label =
+                    arg.label
+                        .as_deref()
+                        .or_else(|| if index == 0 { Some("title") } else { None });
                 let Some(label) = label else {
-                    self.emit_ui_error(
-                        &arg.span,
-                        "only the `window` title may be positional",
-                    );
+                    self.emit_ui_error(&arg.span, "only the `window` title may be positional");
                     self.infer_expr(&arg.value, &mut env);
                     continue;
                 };
@@ -3538,7 +3523,10 @@ impl<'s> TypeChecker<'s> {
                 span: call.span.clone(),
             });
         }
-        self.emit_ui_error(&call.span, &format!("unknown UI component or surface `{name}`"));
+        self.emit_ui_error(
+            &call.span,
+            &format!("unknown UI component or surface `{name}`"),
+        );
         for arg in &call.args {
             self.infer_expr(&arg.value, env);
         }
@@ -3562,23 +3550,22 @@ impl<'s> TypeChecker<'s> {
         for arg in &call.args {
             let Some(label) = arg.label.as_deref() else {
                 self.sink.emit(
-                    Diagnostic::error(format!(
-                        "UI component `{name}` properties must be named"
-                    ))
-                    .with_span(arg.span.clone(), "expected `property: value`")
-                    .with_code("E0200"),
+                    Diagnostic::error(format!("UI component `{name}` properties must be named"))
+                        .with_span(arg.span.clone(), "expected `property: value`")
+                        .with_code("E0200"),
                 );
                 self.infer_expr(&arg.value, env);
                 continue;
             };
-            let Some(property) = spec.properties.iter().find(|property| property.name == label)
+            let Some(property) = spec
+                .properties
+                .iter()
+                .find(|property| property.name == label)
             else {
                 self.sink.emit(
-                    Diagnostic::error(format!(
-                        "UI component `{name}` has no property `{label}`"
-                    ))
-                    .with_span(arg.span.clone(), "unknown component property")
-                    .with_code("E0200"),
+                    Diagnostic::error(format!("UI component `{name}` has no property `{label}`"))
+                        .with_span(arg.span.clone(), "unknown component property")
+                        .with_code("E0200"),
                 );
                 self.infer_expr(&arg.value, env);
                 continue;
@@ -3636,7 +3623,11 @@ impl<'s> TypeChecker<'s> {
             if !matches!(call.callee.as_ref(), Expr::Ident(name, _) if name == "Choice") {
                 continue;
             }
-            let Some(id) = call.args.iter().find(|arg| arg.label.as_deref() == Some("id")) else {
+            let Some(id) = call
+                .args
+                .iter()
+                .find(|arg| arg.label.as_deref() == Some("id"))
+            else {
                 continue;
             };
             let Expr::Literal(Literal::String(id), span) = &id.value else {
@@ -3707,11 +3698,9 @@ impl<'s> TypeChecker<'s> {
         for arg in &call.args {
             let Some(label) = arg.label.as_deref() else {
                 self.sink.emit(
-                    Diagnostic::error(format!(
-                        "UI surface `{name}` arguments must be named"
-                    ))
-                    .with_span(arg.span.clone(), "expected `parameter: value`")
-                    .with_code("E0200"),
+                    Diagnostic::error(format!("UI surface `{name}` arguments must be named"))
+                        .with_span(arg.span.clone(), "expected `parameter: value`")
+                        .with_code("E0200"),
                 );
                 self.infer_expr(&arg.value, env);
                 continue;
@@ -3750,11 +3739,9 @@ impl<'s> TypeChecker<'s> {
         for (param, _) in params {
             if !supplied.contains(param) {
                 self.sink.emit(
-                    Diagnostic::error(format!(
-                        "UI surface `{name}` requires parameter `{param}`"
-                    ))
-                    .with_span(call.span.clone(), "missing surface argument")
-                    .with_code("E0200"),
+                    Diagnostic::error(format!("UI surface `{name}` requires parameter `{param}`"))
+                        .with_span(call.span.clone(), "missing surface argument")
+                        .with_code("E0200"),
                 );
             }
         }
@@ -4099,7 +4086,9 @@ impl<'s> TypeChecker<'s> {
                 let bind_ty = if let Some(ann) = &ls.ty {
                     let ann_ty = self.lower_ty(ann);
                     coerce_numeric_literal(&mut value_expr, &ann_ty);
-                    if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) = (&ann_ty, &value_expr.ty) {
+                    if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) =
+                        (&ann_ty, &value_expr.ty)
+                    {
                         if inner.compatible_with(list_inner) {
                             value_expr.ty = ann_ty.clone();
                         }
@@ -4129,7 +4118,9 @@ impl<'s> TypeChecker<'s> {
                 let bind_ty = if let Some(ann) = &vs.ty {
                     let ann_ty = self.lower_ty(ann);
                     coerce_numeric_literal(&mut value_expr, &ann_ty);
-                    if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) = (&ann_ty, &value_expr.ty) {
+                    if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) =
+                        (&ann_ty, &value_expr.ty)
+                    {
                         if inner.compatible_with(list_inner) {
                             value_expr.ty = ann_ty.clone();
                         }
@@ -4268,10 +4259,7 @@ impl<'s> TypeChecker<'s> {
                             Diagnostic::error(format!(
                                 "cannot assign to immutable binding `{name}`"
                             ))
-                            .with_span(
-                                as_.span.clone(),
-                                "declare it with `var` to allow mutation",
-                            )
+                            .with_span(as_.span.clone(), "declare it with `var` to allow mutation")
                             .with_code("E0200"),
                         );
                     }
@@ -4289,9 +4277,9 @@ impl<'s> TypeChecker<'s> {
                 let valid_compound_target = match &as_.op {
                     ast::AssignOp::Eq => true,
                     ast::AssignOp::PlusEq => numeric_target || target.ty == Ty::String,
-                    ast::AssignOp::MinusEq
-                    | ast::AssignOp::StarEq
-                    | ast::AssignOp::SlashEq => numeric_target,
+                    ast::AssignOp::MinusEq | ast::AssignOp::StarEq | ast::AssignOp::SlashEq => {
+                        numeric_target
+                    }
                     ast::AssignOp::PercentEq
                     | ast::AssignOp::AmpEq
                     | ast::AssignOp::PipeEq
@@ -4668,9 +4656,11 @@ impl<'s> TypeChecker<'s> {
             }
             Stmt::UiField(field) => {
                 self.sink.emit(
-                    Diagnostic::error("UI model fields are only valid inside a `model` declaration")
-                        .with_span(field.span.clone(), "here")
-                        .with_code("E0200"),
+                    Diagnostic::error(
+                        "UI model fields are only valid inside a `model` declaration",
+                    )
+                    .with_span(field.span.clone(), "here")
+                    .with_code("E0200"),
                 );
                 None
             }
@@ -4836,9 +4826,12 @@ impl<'s> TypeChecker<'s> {
             Ty::Option(_) => Some(vec!["Some".to_string(), "None".to_string()]),
             Ty::Result(_, _) => Some(vec!["Ok".to_string(), "Err".to_string()]),
             Ty::Named(name, _) => match self.type_defs.get(name) {
-                Some(TypeDef::Enum(variants)) => {
-                    Some(variants.iter().map(|(variant, _)| variant.clone()).collect())
-                }
+                Some(TypeDef::Enum(variants)) => Some(
+                    variants
+                        .iter()
+                        .map(|(variant, _)| variant.clone())
+                        .collect(),
+                ),
                 _ => None,
             },
             _ => None,
@@ -4897,7 +4890,10 @@ impl<'s> TypeChecker<'s> {
                 }
                 ast::Pattern::Variant(name, payloads, _) => {
                     if payloads.iter().any(|pattern| {
-                        !matches!(pattern, ast::Pattern::Ident(_, _) | ast::Pattern::Wildcard(_))
+                        !matches!(
+                            pattern,
+                            ast::Pattern::Ident(_, _) | ast::Pattern::Wildcard(_)
+                        )
                     }) {
                         continue;
                     }
@@ -4918,7 +4914,10 @@ impl<'s> TypeChecker<'s> {
                 }
                 ast::Pattern::NamedVariant(name, fields, _) => {
                     if fields.iter().any(|(_, pattern)| {
-                        !matches!(pattern, ast::Pattern::Ident(_, _) | ast::Pattern::Wildcard(_))
+                        !matches!(
+                            pattern,
+                            ast::Pattern::Ident(_, _) | ast::Pattern::Wildcard(_)
+                        )
                     }) {
                         continue;
                     }
@@ -4945,11 +4944,9 @@ impl<'s> TypeChecker<'s> {
                         }
                     } else {
                         self.sink.emit(
-                            Diagnostic::error(format!(
-                                "route row for `{literal}` is unreachable"
-                            ))
-                            .with_span(arm.span.clone(), "already covered above")
-                            .with_code("E0200"),
+                            Diagnostic::error(format!("route row for `{literal}` is unreachable"))
+                                .with_span(arm.span.clone(), "already covered above")
+                                .with_code("E0200"),
                         );
                     }
                 }
@@ -4965,17 +4962,18 @@ impl<'s> TypeChecker<'s> {
                             "route is not exhaustive; missing {}",
                             missing.join(", ")
                         ))
-                        .with_span(route.span.clone(), "add the missing rows or a final `otherwise`")
+                        .with_span(
+                            route.span.clone(),
+                            "add the missing rows or a final `otherwise`",
+                        )
                         .with_code("E0200"),
                     );
                 }
             } else {
                 self.sink.emit(
-                    Diagnostic::error(
-                        "route over this type requires a final `otherwise` row",
-                    )
-                    .with_span(route.span.clone(), "cannot prove this route exhaustive")
-                    .with_code("E0200"),
+                    Diagnostic::error("route over this type requires a final `otherwise` row")
+                        .with_span(route.span.clone(), "cannot prove this route exhaustive")
+                        .with_code("E0200"),
                 );
             }
         }
@@ -5028,27 +5026,23 @@ impl<'s> TypeChecker<'s> {
                 };
                 TypedPattern::Literal(tl)
             }
-            ast::Pattern::Variant(name, sub_pats, span) => {
-                self.check_variant_pattern(
-                    name,
-                    sub_pats.iter().map(|pattern| (None, pattern)).collect(),
-                    span,
-                    scrutinee_ty,
-                    env,
-                )
-            }
-            ast::Pattern::NamedVariant(name, fields, span) => {
-                self.check_variant_pattern(
-                    name,
-                    fields
-                        .iter()
-                        .map(|(label, pattern)| (Some(label.as_str()), pattern))
-                        .collect(),
-                    span,
-                    scrutinee_ty,
-                    env,
-                )
-            }
+            ast::Pattern::Variant(name, sub_pats, span) => self.check_variant_pattern(
+                name,
+                sub_pats.iter().map(|pattern| (None, pattern)).collect(),
+                span,
+                scrutinee_ty,
+                env,
+            ),
+            ast::Pattern::NamedVariant(name, fields, span) => self.check_variant_pattern(
+                name,
+                fields
+                    .iter()
+                    .map(|(label, pattern)| (Some(label.as_str()), pattern))
+                    .collect(),
+                span,
+                scrutinee_ty,
+                env,
+            ),
         }
     }
 
@@ -5097,9 +5091,14 @@ impl<'s> TypeChecker<'s> {
             for (label, pattern) in &supplied {
                 let Some(label) = label else {
                     self.sink.emit(
-                        Diagnostic::error("variant payload patterns cannot mix named and positional fields")
-                            .with_span(span.clone(), "use all named fields or all positional fields")
-                            .with_code("E0200"),
+                        Diagnostic::error(
+                            "variant payload patterns cannot mix named and positional fields",
+                        )
+                        .with_span(
+                            span.clone(),
+                            "use all named fields or all positional fields",
+                        )
+                        .with_code("E0200"),
                     );
                     continue;
                 };
@@ -5126,9 +5125,7 @@ impl<'s> TypeChecker<'s> {
                     );
                 }
             }
-            if named_fields.len() != payload_tys.len()
-                || named_fields.iter().any(Option::is_none)
-            {
+            if named_fields.len() != payload_tys.len() || named_fields.iter().any(Option::is_none) {
                 self.sink.emit(
                     Diagnostic::error(format!(
                         "variant `{name}` does not declare named payload fields"
@@ -5152,9 +5149,7 @@ impl<'s> TypeChecker<'s> {
                     );
                 }
             }
-            ordered
-                .into_iter()
-                .collect::<Vec<_>>()
+            ordered.into_iter().collect::<Vec<_>>()
         } else {
             if payload_tys.len() != supplied.len() {
                 self.sink.emit(
@@ -5355,8 +5350,7 @@ impl<'s> TypeChecker<'s> {
                         .find(|((enum_name, variant), _)| {
                             variant == &me.field
                                 && (owner == enum_name
-                                    || owner.rsplit("::").next()
-                                        == enum_name.rsplit("::").next())
+                                    || owner.rsplit("::").next() == enum_name.rsplit("::").next())
                         })
                         .map(|((enum_name, _), payload_tys)| {
                             (enum_name.clone(), payload_tys.clone())
@@ -5475,16 +5469,20 @@ impl<'s> TypeChecker<'s> {
                         let is_local = matches!(&operand.kind, TypedExprKind::Ident(_));
                         if !is_local {
                             self.sink.emit(
-                                Diagnostic::error("raw address-of currently requires a local variable")
-                                    .with_span(uo.span.clone(), "not an addressable local")
-                                    .with_code("E0200"),
+                                Diagnostic::error(
+                                    "raw address-of currently requires a local variable",
+                                )
+                                .with_span(uo.span.clone(), "not an addressable local")
+                                .with_code("E0200"),
                             );
                         }
                         if self.unsafe_depth == 0 {
                             self.sink.emit(
-                                Diagnostic::error("creating a raw pointer requires an `unsafe` block")
-                                    .with_span(uo.span.clone(), "unsafe operation")
-                                    .with_code("E0206"),
+                                Diagnostic::error(
+                                    "creating a raw pointer requires an `unsafe` block",
+                                )
+                                .with_span(uo.span.clone(), "unsafe operation")
+                                .with_code("E0206"),
                             );
                         }
                         if matches!(uo.op, UnaryOp::RawAddressOfMut)
@@ -5503,37 +5501,32 @@ impl<'s> TypeChecker<'s> {
                             matches!(uo.op, UnaryOp::RawAddressOfMut),
                         )
                     }
-                    UnaryOp::Deref => {
-                        match &operand.ty {
-                            Ty::Reference(inner, _) => inner.as_ref().clone(),
-                            Ty::Pointer(inner, _) => {
-                                if self.unsafe_depth == 0 {
-                                    self.sink.emit(
-                                        Diagnostic::error(
-                                            "dereferencing a raw pointer requires an `unsafe` block",
-                                        )
-                                        .with_span(uo.span.clone(), "unsafe operation")
-                                        .with_code("E0206"),
-                                    );
-                                }
-                                inner.as_ref().clone()
-                            }
-                            _ => {
+                    UnaryOp::Deref => match &operand.ty {
+                        Ty::Reference(inner, _) => inner.as_ref().clone(),
+                        Ty::Pointer(inner, _) => {
+                            if self.unsafe_depth == 0 {
                                 self.sink.emit(
-                                    Diagnostic::error(format!(
-                                        "cannot dereference non-reference type `{}`",
-                                        operand.ty
-                                    ))
-                                    .with_span(
-                                        uo.span.clone(),
-                                        "expected a reference or raw pointer",
+                                    Diagnostic::error(
+                                        "dereferencing a raw pointer requires an `unsafe` block",
                                     )
-                                    .with_code("E0200"),
+                                    .with_span(uo.span.clone(), "unsafe operation")
+                                    .with_code("E0206"),
                                 );
-                                Ty::Error
                             }
+                            inner.as_ref().clone()
                         }
-                    }
+                        _ => {
+                            self.sink.emit(
+                                Diagnostic::error(format!(
+                                    "cannot dereference non-reference type `{}`",
+                                    operand.ty
+                                ))
+                                .with_span(uo.span.clone(), "expected a reference or raw pointer")
+                                .with_code("E0200"),
+                            );
+                            Ty::Error
+                        }
+                    },
                     UnaryOp::Spawn => {
                         if self.task_group_depth == 0 {
                             self.sink.emit(
@@ -5553,16 +5546,16 @@ impl<'s> TypeChecker<'s> {
                         }
                         let target_is_async = match &*uo.operand {
                             Expr::Call(call) => match call.callee.as_ref() {
-                                    Expr::Ident(name, _) => self.async_functions.contains(name),
-                                    _ => false,
+                                Expr::Ident(name, _) => self.async_functions.contains(name),
+                                _ => false,
                             },
                             _ => false,
                         };
                         if !target_is_async {
                             self.sink.emit(
-                                    Diagnostic::error("`spawn` must call an async shift")
-                                        .with_span(uo.span.clone(), "target is not async")
-                                        .with_code("E0214"),
+                                Diagnostic::error("`spawn` must call an async shift")
+                                    .with_span(uo.span.clone(), "target is not async")
+                                    .with_code("E0214"),
                             );
                         }
                         Ty::TaskHandle(Box::new(operand.ty.clone()))
@@ -6065,8 +6058,7 @@ impl<'s> TypeChecker<'s> {
                         .find(|((enum_name, variant), _)| {
                             variant == &member.field
                                 && (owner == enum_name
-                                    || owner.rsplit("::").next()
-                                        == enum_name.rsplit("::").next())
+                                    || owner.rsplit("::").next() == enum_name.rsplit("::").next())
                         })
                         .map(|((enum_name, _), payload_tys)| {
                             (enum_name.clone(), payload_tys.clone())
@@ -6083,15 +6075,13 @@ impl<'s> TypeChecker<'s> {
                         });
                     }
                 }
-                let (key, payload_tys) = self
-                    .enum_payload_variants_by_qualified
-                    .iter()
-                    .find(|((enum_name, variant), _)| {
+                let (key, payload_tys) = self.enum_payload_variants_by_qualified.iter().find(
+                    |((enum_name, variant), _)| {
                         variant == &member.field
                             && (owner == enum_name
-                                || owner.rsplit("::").next()
-                                    == enum_name.rsplit("::").next())
-                    })?;
+                                || owner.rsplit("::").next() == enum_name.rsplit("::").next())
+                    },
+                )?;
                 (key.0.clone(), member.field.clone(), payload_tys.clone())
             }
             _ => return None,
@@ -6105,9 +6095,7 @@ impl<'s> TypeChecker<'s> {
         let mut payloads: Vec<Option<TypedExpr>> = vec![None; payload_tys.len()];
 
         if has_labels {
-            if field_names.len() != payload_tys.len()
-                || field_names.iter().any(Option::is_none)
-            {
+            if field_names.len() != payload_tys.len() || field_names.iter().any(Option::is_none) {
                 self.sink.emit(
                     Diagnostic::error(format!(
                         "variant `{variant}` does not declare named payload fields"
@@ -6120,9 +6108,14 @@ impl<'s> TypeChecker<'s> {
                 let value = self.infer_expr(&arg.value, env);
                 let Some(label) = arg.label.as_deref() else {
                     self.sink.emit(
-                        Diagnostic::error("enum constructor arguments cannot mix named and positional fields")
-                            .with_span(arg.span.clone(), "use all named fields or all positional fields")
-                            .with_code("E0200"),
+                        Diagnostic::error(
+                            "enum constructor arguments cannot mix named and positional fields",
+                        )
+                        .with_span(
+                            arg.span.clone(),
+                            "use all named fields or all positional fields",
+                        )
+                        .with_code("E0200"),
                     );
                     continue;
                 };
@@ -6272,8 +6265,10 @@ impl<'s> TypeChecker<'s> {
             Some(TypeDef::Struct(fields)) => (name.clone(), fields.clone()),
             _ => return None,
         };
-        let mut values: Vec<(String, Option<TypedExpr>)> =
-            fields.iter().map(|(field, _)| (field.clone(), None)).collect();
+        let mut values: Vec<(String, Option<TypedExpr>)> = fields
+            .iter()
+            .map(|(field, _)| (field.clone(), None))
+            .collect();
         let has_labels = call.args.iter().any(|arg| arg.label.is_some());
 
         if has_labels {
@@ -6288,10 +6283,7 @@ impl<'s> TypeChecker<'s> {
                     );
                     continue;
                 };
-                let Some((_, slot)) = values
-                    .iter_mut()
-                    .find(|(field, _)| field == label)
-                else {
+                let Some((_, slot)) = values.iter_mut().find(|(field, _)| field == label) else {
                     self.sink.emit(
                         Diagnostic::error(format!(
                             "archetype `{name}` has no field named `{label}`"
@@ -6303,11 +6295,9 @@ impl<'s> TypeChecker<'s> {
                 };
                 if slot.is_some() {
                     self.sink.emit(
-                        Diagnostic::error(format!(
-                            "field `{label}` is supplied more than once"
-                        ))
-                        .with_span(arg.span.clone(), "duplicate field")
-                        .with_code("E0200"),
+                        Diagnostic::error(format!("field `{label}` is supplied more than once"))
+                            .with_span(arg.span.clone(), "duplicate field")
+                            .with_code("E0200"),
                     );
                     continue;
                 }
@@ -6455,7 +6445,8 @@ impl<'s> TypeChecker<'s> {
         // Special handling for well-known constructors: Some, Ok, Err.
         let builtin_variant = match call.callee.as_ref() {
             Expr::Ident(name, _) => Some(name.as_str()),
-            Expr::Member(member) if matches!(member.object.as_ref(), Expr::Ident(owner, _) if
+            Expr::Member(member)
+                if matches!(member.object.as_ref(), Expr::Ident(owner, _) if
                 (owner == "Option" && matches!(member.field.as_str(), "Some" | "None"))
                     || (owner == "Result" && matches!(member.field.as_str(), "Ok" | "Err"))) =>
             {
@@ -6692,22 +6683,21 @@ impl<'s> TypeChecker<'s> {
             .trait_impl_methods
             .iter()
             .filter(|implementation| {
-                implementation.method_name == member.field
-                    && {
-                        let receiver_base = match &receiver.ty {
-                            Ty::Reference(inner, _) => inner.as_ref(),
-                            other => other,
-                        };
-                        let mut bindings = HashMap::new();
-                        Self::bind_generic_type(
-                            &mut bindings,
-                            &implementation.receiver_ty,
-                            receiver_base,
-                        );
-                        let bound_receiver =
-                            Self::substitute_generic_type(&implementation.receiver_ty, &bindings);
-                        bound_receiver.compatible_with(receiver_base)
-                    }
+                implementation.method_name == member.field && {
+                    let receiver_base = match &receiver.ty {
+                        Ty::Reference(inner, _) => inner.as_ref(),
+                        other => other,
+                    };
+                    let mut bindings = HashMap::new();
+                    Self::bind_generic_type(
+                        &mut bindings,
+                        &implementation.receiver_ty,
+                        receiver_base,
+                    );
+                    let bound_receiver =
+                        Self::substitute_generic_type(&implementation.receiver_ty, &bindings);
+                    bound_receiver.compatible_with(receiver_base)
+                }
             })
             .cloned()
             .collect();
@@ -6745,8 +6735,7 @@ impl<'s> TypeChecker<'s> {
             .collect::<Vec<_>>();
         let implementation_return =
             Self::substitute_generic_type(&implementation.return_ty, &bindings);
-        let self_param_ty =
-            Self::substitute_generic_type(&implementation.self_param_ty, &bindings);
+        let self_param_ty = Self::substitute_generic_type(&implementation.self_param_ty, &bindings);
         let receiver_argument = match &self_param_ty {
             Ty::Reference(inner, mutable) if !matches!(receiver.ty, Ty::Reference(_, _)) => {
                 if !inner.compatible_with(&receiver.ty) {
@@ -6761,11 +6750,9 @@ impl<'s> TypeChecker<'s> {
                     && !matches!(&receiver.kind, TypedExprKind::Ident(name) if env.is_mutable(name))
                 {
                     self.sink.emit(
-                        Diagnostic::error(
-                            "a mutable-reference method requires a mutable receiver",
-                        )
-                        .with_span(receiver.span.clone(), "cannot mutably borrow this receiver")
-                        .with_code("E0200"),
+                        Diagnostic::error("a mutable-reference method requires a mutable receiver")
+                            .with_span(receiver.span.clone(), "cannot mutably borrow this receiver")
+                            .with_code("E0200"),
                     );
                     receiver.clone()
                 } else {
@@ -6970,27 +6957,27 @@ impl<'s> TypeChecker<'s> {
                 {
                     Ty::Int
                 } else {
-                if !left.ty.compatible_with(&right.ty) {
-                    self.emit_mismatch(&left.ty, &right.ty, &bo.span, "binary operands");
-                }
-                // Both numeric primitives → use left type.
-                match &left.ty {
-                    Ty::Int
-                    | Ty::Int8
-                    | Ty::Int16
-                    | Ty::Int32
-                    | Ty::UInt
-                    | Ty::UInt8
-                    | Ty::UInt16
-                    | Ty::UInt32
-                    | Ty::Float
-                    | Ty::Float32
-                    | Ty::Unknown
-                    | Ty::Error => left.ty.clone(),
-                    _ => {
-                        // Non-numeric — emit but recover with left type.
-                        left.ty.clone()
+                    if !left.ty.compatible_with(&right.ty) {
+                        self.emit_mismatch(&left.ty, &right.ty, &bo.span, "binary operands");
                     }
+                    // Both numeric primitives → use left type.
+                    match &left.ty {
+                        Ty::Int
+                        | Ty::Int8
+                        | Ty::Int16
+                        | Ty::Int32
+                        | Ty::UInt
+                        | Ty::UInt8
+                        | Ty::UInt16
+                        | Ty::UInt32
+                        | Ty::Float
+                        | Ty::Float32
+                        | Ty::Unknown
+                        | Ty::Error => left.ty.clone(),
+                        _ => {
+                            // Non-numeric — emit but recover with left type.
+                            left.ty.clone()
+                        }
                     }
                 }
             }
@@ -7273,14 +7260,7 @@ fn is_one_edit_apart(left: &str, right: &str) -> bool {
 fn is_ui_token_family(name: &str) -> bool {
     matches!(
         name,
-        "Space"
-            | "Color"
-            | "Typography"
-            | "Shape"
-            | "Elevation"
-            | "Tone"
-            | "Theme"
-            | "Projection"
+        "Space" | "Color" | "Typography" | "Shape" | "Elevation" | "Tone" | "Theme" | "Projection"
     )
 }
 
@@ -7302,7 +7282,9 @@ pub fn ui_token_members(family: &str) -> &'static [&'static str] {
         "Typography" => &["Caption", "Body", "Subtitle", "Title", "Display"],
         "Shape" => &["Small", "Medium", "Large"],
         "Elevation" => &["Flat", "Low", "High"],
-        "Tone" => &["Default", "Muted", "Primary", "Danger", "Success", "Warning"],
+        "Tone" => &[
+            "Default", "Muted", "Primary", "Danger", "Success", "Warning",
+        ],
         "Theme" => &["Noctivue", "Native"],
         "Projection" => &["Auto", "Native", "Custom"],
         _ => &[],
@@ -7480,10 +7462,7 @@ fn ui_event_stmts_fall_through(stmts: &[TypedStmt]) -> bool {
                 then_body,
                 else_body: Some(else_body),
                 ..
-            } => {
-                ui_event_stmts_fall_through(then_body)
-                    || ui_event_stmts_fall_through(else_body)
-            }
+            } => ui_event_stmts_fall_through(then_body) || ui_event_stmts_fall_through(else_body),
             TypedStmtKind::Match { arms, .. } if !arms.is_empty() => arms
                 .iter()
                 .any(|arm| ui_event_stmts_fall_through(&arm.body)),
@@ -7501,9 +7480,7 @@ fn ui_stmt_has_await(stmt: &Stmt) -> bool {
         Stmt::Let(value) => ui_expr_has_await(&value.value),
         Stmt::Var(value) => ui_expr_has_await(&value.value),
         Stmt::State(value) => ui_expr_has_await(&value.value),
-        Stmt::Assign(value) => {
-            ui_expr_has_await(&value.target) || ui_expr_has_await(&value.value)
-        }
+        Stmt::Assign(value) => ui_expr_has_await(&value.target) || ui_expr_has_await(&value.value),
         Stmt::Expr(value) => ui_expr_has_await(value),
         Stmt::Return(value) => value.value.as_ref().is_some_and(ui_expr_has_await),
         Stmt::Break(value) => value.value.as_ref().is_some_and(ui_expr_has_await),
@@ -7520,9 +7497,7 @@ fn ui_stmt_has_await(stmt: &Stmt) -> bool {
             ui_expr_has_await(&value.condition) || ui_block_has_await(&value.body)
         }
         Stmt::Loop(value) => ui_block_has_await(&value.body),
-        Stmt::For(value) => {
-            ui_expr_has_await(&value.iterable) || ui_block_has_await(&value.body)
-        }
+        Stmt::For(value) => ui_expr_has_await(&value.iterable) || ui_block_has_await(&value.body),
         Stmt::Match(value) => {
             ui_expr_has_await(&value.scrutinee)
                 || value.arms.iter().any(|arm| {
@@ -7558,23 +7533,15 @@ fn ui_expr_has_await(expr: &Expr) -> bool {
                 || call.trailing_block.as_ref().is_some_and(ui_block_has_await)
         }
         Expr::Member(member) => ui_expr_has_await(&member.object),
-        Expr::Index(index) => {
-            ui_expr_has_await(&index.object) || ui_expr_has_await(&index.index)
-        }
-        Expr::BinOp(binary) => {
-            ui_expr_has_await(&binary.left) || ui_expr_has_await(&binary.right)
-        }
-        Expr::UnaryOp(unary) => {
-            unary.op == UnaryOp::Await || ui_expr_has_await(&unary.operand)
-        }
+        Expr::Index(index) => ui_expr_has_await(&index.object) || ui_expr_has_await(&index.index),
+        Expr::BinOp(binary) => ui_expr_has_await(&binary.left) || ui_expr_has_await(&binary.right),
+        Expr::UnaryOp(unary) => unary.op == UnaryOp::Await || ui_expr_has_await(&unary.operand),
         Expr::Cast(cast) => ui_expr_has_await(&cast.expression),
         Expr::Try(value) => ui_expr_has_await(&value.expr),
-        Expr::Range(value) => {
-            ui_expr_has_await(&value.start) || ui_expr_has_await(&value.end)
-        }
-        Expr::StringInterp(value) => value.parts.iter().any(|part| {
-            matches!(part, InterpPart::Expr(expression) if ui_expr_has_await(expression))
-        }),
+        Expr::Range(value) => ui_expr_has_await(&value.start) || ui_expr_has_await(&value.end),
+        Expr::StringInterp(value) => value.parts.iter().any(
+            |part| matches!(part, InterpPart::Expr(expression) if ui_expr_has_await(expression)),
+        ),
         Expr::StructLit(value) => value.fields.iter().any(|field| match field {
             StructField::Named(_, value) => ui_expr_has_await(value),
             StructField::Spread(value) => ui_expr_has_await(value),
@@ -7656,25 +7623,13 @@ impl LocalEnv {
 
     fn bind(&mut self, name: String, ty: Ty) {
         if let Some(top) = self.scopes.last_mut() {
-            top.insert(
-                name,
-                LocalBinding {
-                    ty,
-                    mutable: false,
-                },
-            );
+            top.insert(name, LocalBinding { ty, mutable: false });
         }
     }
 
     fn bind_mut(&mut self, name: String, ty: Ty) {
         if let Some(top) = self.scopes.last_mut() {
-            top.insert(
-                name,
-                LocalBinding {
-                    ty,
-                    mutable: true,
-                },
-            );
+            top.insert(name, LocalBinding { ty, mutable: true });
         }
     }
 
@@ -7708,10 +7663,7 @@ impl LocalEnv {
                 op: UnaryOp::Deref,
                 operand,
             } => {
-                if matches!(
-                    &operand.ty,
-                    Ty::Pointer(_, true) | Ty::Reference(_, true)
-                ) {
+                if matches!(&operand.ty, Ty::Pointer(_, true) | Ty::Reference(_, true)) {
                     MutationRoot::Mutable
                 } else {
                     MutationRoot::External

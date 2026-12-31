@@ -70,10 +70,11 @@ impl LoweringContext {
             nir_module.add_type_def(e.name.clone(), Ty::Named(e.name.clone(), vec![]));
             for (i, (variant_name, payload_types)) in e.variants.iter().enumerate() {
                 enum_variants.insert(variant_name.clone(), (e.name.clone(), i as u32));
-                enum_variants_by_qualified
-                    .insert((e.name.clone(), variant_name.clone()), i as u32);
-                enum_payload_types_by_qualified
-                    .insert((e.name.clone(), variant_name.clone()), payload_types.clone());
+                enum_variants_by_qualified.insert((e.name.clone(), variant_name.clone()), i as u32);
+                enum_payload_types_by_qualified.insert(
+                    (e.name.clone(), variant_name.clone()),
+                    payload_types.clone(),
+                );
             }
         }
         for t in &module.traits {
@@ -549,6 +550,14 @@ impl LoweringContext {
                 let ms = self.host_arg(arg_vals, 0, false, nir_block);
                 emit_unit(self, Instr::Sleep { ms }, dst, nir_block)
             }
+            "exit_builtin" => {
+                let code = self.host_arg(arg_vals, 0, false, nir_block);
+                emit_unit(self, Instr::ProcessExit { code }, dst, nir_block)
+            }
+            "args_builtin" => {
+                nir_block.add_instr(Instr::ProcessArgs { dst });
+                Some(dst)
+            }
             "fs_exists" => {
                 let path = self.host_arg(arg_vals, 0, true, nir_block);
                 nir_block.add_instr(Instr::FsExists { dst, path });
@@ -668,6 +677,17 @@ impl LoweringContext {
                     path,
                     contents,
                 });
+                Some(dst)
+            }
+            "fs_read_bytes" => {
+                let path = self.host_arg(arg_vals, 0, true, nir_block);
+                nir_block.add_instr(Instr::FsReadBytes { dst, path });
+                Some(dst)
+            }
+            "fs_write_bytes" => {
+                let path = self.host_arg(arg_vals, 0, true, nir_block);
+                let bytes = self.host_arg(arg_vals, 1, false, nir_block);
+                nir_block.add_instr(Instr::FsWriteBytes { dst, path, bytes });
                 Some(dst)
             }
             "fs_list_dir_builtin" => {
@@ -1867,7 +1887,8 @@ impl LoweringContext {
                         });
                     }
                     _ if matches!(scrut_ty, Ty::Named(enum_name, _)
-                        if self.enum_variant_tag(enum_name, name).is_some()) => {
+                        if self.enum_variant_tag(enum_name, name).is_some()) =>
+                    {
                         let tag = self.fresh_value();
                         test.add_instr(Instr::EnumTag {
                             dst: tag,
@@ -2021,13 +2042,7 @@ impl LoweringContext {
             self.local_values
                 .iter()
                 .filter(|(name, _)| !params.contains(name))
-                .map(|(name, value)| {
-                    (
-                        name.clone(),
-                        *value,
-                        NirTy::new(Ty::Unknown, self.mode),
-                    )
-                })
+                .map(|(name, value)| (name.clone(), *value, NirTy::new(Ty::Unknown, self.mode)))
                 .collect()
         } else {
             let mut captures = Vec::with_capacity(typed_captures.len());
@@ -2051,9 +2066,11 @@ impl LoweringContext {
                                 dst: pointer,
                                 ty: NirTy::new(capture.source_ty.clone(), self.mode),
                             });
-                            nir_block.add_instr(Instr::Store { val: value, ptr: pointer });
-                            self.addressed_locals
-                                .insert(capture.name.clone(), pointer);
+                            nir_block.add_instr(Instr::Store {
+                                val: value,
+                                ptr: pointer,
+                            });
+                            self.addressed_locals.insert(capture.name.clone(), pointer);
                             pointer
                         }
                     }
@@ -3154,16 +3171,14 @@ impl LoweringContext {
                 captures,
                 legacy_implicit_captures,
                 body,
-            } => {
-                self.lower_closure(
-                    params,
-                    captures,
-                    *legacy_implicit_captures,
-                    body,
-                    expr.ty.clone(),
-                    nir_block,
-                )
-            }
+            } => self.lower_closure(
+                params,
+                captures,
+                *legacy_implicit_captures,
+                body,
+                expr.ty.clone(),
+                nir_block,
+            ),
         }
     }
 }

@@ -39,31 +39,31 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub mod foreign_runtime;
+pub mod gui_a11y;
 pub mod gui_accessibility;
 pub mod gui_animation;
-pub mod gui_a11y;
 pub mod gui_gesture;
 #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub mod gui_native;
 pub mod gui_render_offset;
 pub mod gui_scroll;
-pub mod gui_web;
-pub mod scroll_tune;
 #[cfg(feature = "skia")]
 pub mod gui_skia;
+pub mod gui_text;
+pub mod gui_web;
+pub mod gui_window_registry;
+#[cfg(windows)]
+pub mod gui_windows;
+pub mod scroll_tune;
 #[cfg(feature = "skia")]
 pub mod skia_backend;
 #[cfg(feature = "skia-gl")]
 pub mod skia_gl;
-pub mod gui_text;
-pub mod gui_window_registry;
 pub mod ui_engine;
 #[cfg(all(test, target_os = "linux", feature = "gtk4-spike"))]
 mod ui_engine_gtk4_composition_spike;
 #[cfg(all(test, windows, feature = "skia-gl"))]
 mod ui_engine_win32_composition_spike;
-#[cfg(windows)]
-pub mod gui_windows;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
@@ -673,6 +673,53 @@ pub extern "C" fn noctivue_rt_sleep_ms(ms: i64) {
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+}
+
+/// Flush stdout and terminate with a source-requested process exit code.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_exit(code: i64) -> ! {
+    let mut stdout = std::io::stdout();
+    if let Err(error) = std::io::Write::flush(&mut stdout) {
+        eprintln!("runtime error: failed to flush stdout: {error}");
+        std::process::exit(1);
+    }
+    if !(0..=255).contains(&code) {
+        eprintln!("runtime error: exit code {code} is outside 0..=255");
+        std::process::exit(1);
+    }
+    std::process::exit(code as i32)
+}
+
+/// Return the command-line arguments after the executable as a packed
+/// Noctivue list of String pointers.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_args() -> *mut u8 {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let Ok(len) = i64::try_from(args.len()) else {
+        eprintln!("noctivue: runtime error: argument count overflow");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let Some(bytes) = args
+        .len()
+        .checked_add(1)
+        .and_then(|slots| slots.checked_mul(std::mem::size_of::<i64>()))
+    else {
+        eprintln!("noctivue: runtime error: argument list size overflow");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let list = noctivue_rt_alloc(bytes);
+    if list.is_null() {
+        eprintln!("noctivue: runtime error: argument list allocation failed");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
+    unsafe {
+        let slots = list.cast::<i64>();
+        *slots = len;
+        for (index, arg) in args.iter().enumerate() {
+            *slots.add(index + 1) = alloc_str(arg.as_bytes()) as i64;
+        }
+    }
+    list
 }
 
 /// `noctivue_rt_fs_exists(path: I64) -> I8` (`0` = false) — mirrors

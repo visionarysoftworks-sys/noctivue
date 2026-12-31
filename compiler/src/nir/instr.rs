@@ -317,8 +317,8 @@ pub enum Instr {
     // `runtime-native` imports (see `backends/cranelift/{abi,driver,lower}.rs`).
     //
     // Scalar subset (Bool/Int/Unit/String only — representable in
-    // native code today): Sleep, FsExists, IoWrite, IoWriteLn, EnvSet,
-    // LogEmit, HttpServerRegister, HttpServerShutdown. Everything else
+    // native code today): Sleep, ProcessExit, FsExists, IoWrite, IoWriteLn,
+    // EnvSet, LogEmit, HttpServerRegister, HttpServerShutdown. Everything else
     // returns Result/Option/List, which have no native representation
     // yet (Step 3 boundary): the VM executes those, native fails
     // loudly with `UnsupportedInstr` naming the instruction.
@@ -326,6 +326,10 @@ pub enum Instr {
     /// Returns Unit via a trailing `Const Unit` (same statement shape as
     /// `Print`). Negative input traps (mirrors the interpreter's panic).
     Sleep { ms: ValueId },
+    /// `%dst = process_args` — user arguments, excluding the executable path.
+    ProcessArgs { dst: ValueId },
+    /// `exit %code` — flush stdout and terminate the process with `%code`.
+    ProcessExit { code: ValueId },
     /// `%dst = fs_exists %path` — `Bool`: does `%path` exist.
     FsExists { dst: ValueId, path: ValueId },
     /// `io_write %src` — write a string to stdout, no newline.
@@ -395,6 +399,16 @@ pub enum Instr {
         dst: ValueId,
         path: ValueId,
         contents: ValueId,
+    },
+    /// `%dst = fs_read_bytes %path` — read a file as byte-valued Ints.
+    /// VM-only (returns `Result<[Int], String>`).
+    FsReadBytes { dst: ValueId, path: ValueId },
+    /// `%dst = fs_write_bytes %path, %bytes` — write byte-valued Ints.
+    /// Values outside `0..=255` return `Err`; VM-only.
+    FsWriteBytes {
+        dst: ValueId,
+        path: ValueId,
+        bytes: ValueId,
     },
     /// `%dst = fs_list_dir %path` — list immediate directory entries as
     /// basename-sorted `DirEntry` structs. VM-only (returns
@@ -715,6 +729,8 @@ impl fmt::Display for Instr {
                 write!(f, "{} {}", if *newline { "println" } else { "print" }, val)
             }
             Instr::Sleep { ms } => write!(f, "sleep {}", ms),
+            Instr::ProcessArgs { dst } => write!(f, "{} = process_args", dst),
+            Instr::ProcessExit { code } => write!(f, "process_exit {}", code),
             Instr::FsExists { dst, path } => write!(f, "{} = fs_exists {}", dst, path),
             Instr::IoWrite { src } => write!(f, "io_write {}", src),
             Instr::IoWriteLn { src } => write!(f, "io_writeln {}", src),
@@ -766,6 +782,12 @@ impl fmt::Display for Instr {
                 path,
                 contents,
             } => write!(f, "{} = fs_write {}, {}", dst, path, contents),
+            Instr::FsReadBytes { dst, path } => {
+                write!(f, "{} = fs_read_bytes {}", dst, path)
+            }
+            Instr::FsWriteBytes { dst, path, bytes } => {
+                write!(f, "{} = fs_write_bytes {}, {}", dst, path, bytes)
+            }
             Instr::FsListDir { dst, path } => write!(f, "{} = fs_list_dir {}", dst, path),
             Instr::FsModifiedMillis { dst, path } => {
                 write!(f, "{} = fs_modified_millis {}", dst, path)

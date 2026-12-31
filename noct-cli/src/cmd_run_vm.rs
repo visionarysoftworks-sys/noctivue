@@ -1,12 +1,17 @@
 //! `noct run-vm` — execute a .nv program via the NIR bytecode VM (M1)
 
-use compiler::diagnostics::DiagnosticSink;
+use compiler::diagnostics::{Diagnostic, DiagnosticSink};
 use compiler::{lexer, parser, resolver, typeck};
 
 pub fn run(args: &[String]) -> i32 {
     // Multi-file like `noct run` (see cmd_run::read_sources): libraries
     // first, entry point last.
-    let paths: Vec<&str> = args
+    let separator = args.iter().position(|arg| arg == "--");
+    let (command_args, program_args) = match separator {
+        Some(index) => (&args[..index], args[index + 1..].to_vec()),
+        None => (args, Vec::new()),
+    };
+    let paths: Vec<&str> = command_args
         .iter()
         .filter(|a| !a.starts_with('-'))
         .map(|s| s.as_str())
@@ -66,15 +71,42 @@ pub fn run(args: &[String]) -> i32 {
 
     // Run via VM
     let mut vm = compiler::nir::vm::Vm::new(nir_module);
+    vm.set_arguments(program_args);
     match vm.run() {
-        Ok(_) => {
+        Ok(value) => {
+            let code = match value {
+                compiler::nir::vm::VmValue::Int(code) if (0..=255).contains(&code) => code as i32,
+                compiler::nir::vm::VmValue::Int(code) => {
+                    sink.emit(
+                        Diagnostic::error(format!(
+                            "runtime error: main exit code {code} is outside 0..=255"
+                        ))
+                        .with_code("E1004"),
+                    );
+                    1
+                }
+                _ => 0,
+            };
             // Print any diagnostics emitted during lowering/execution,
             // matching cmd_run.rs's post-run diagnostic handling.
             if sink.has_errors() {
                 crate::cmd_run::print_diagnostics_multi(&files, &source, &sink);
                 return 1;
             }
-            0
+            code
+        }
+        Err(compiler::nir::vm::VmError::ProcessExit(code)) => {
+            let mut stdout = std::io::stdout();
+            if let Err(error) = std::io::Write::flush(&mut stdout) {
+                eprintln!("runtime error: failed to flush stdout: {error}");
+                return 1;
+            }
+            if !(0..=255).contains(&code) {
+                eprintln!("runtime error: exit code {code} is outside 0..=255");
+                1
+            } else {
+                code as i32
+            }
         }
         Err(e) => {
             eprintln!("VM error: {}", e);

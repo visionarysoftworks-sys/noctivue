@@ -24,18 +24,11 @@
 //! ## Entry convention
 //!
 //! The source-level `main` becomes the exported symbol `noctivue_main`
-//! with signature `() -> ()` — no parameters, no return — regardless of
-//! what the Noctivue-level `main` declares. Rationale: the interpreter
-//! (`interp/src/lib.rs`) IGNORES `main`'s return value (exit code is 0 on
-//! success, always), so a native binary that surfaced the return value as
-//! its process exit code would break three-way run/run-vm/native parity.
-//! Until the language defines main-returns-exit-code for ALL backends
-//! together (an M5 stability-level decision, not Step 1's), native drops
-//! the value exactly like the interpreter does, and the `noct build`
-//! shim exits 0 on return. A `main` WITH parameters is rejected (native
-//! has no argv story yet); a module WITHOUT `main` is rejected at compile
-//! time (the interpreter reports E1000 at runtime; native fails earlier,
-//! which is strictly louder, not divergent).
+//! with signature `() -> i64`: an `Int` result is the process exit code,
+//! while other source-level return types map to zero. The generated Rust
+//! shim enforces the supported 0–255 range. A `main` WITH parameters is
+//! rejected (native argv support is provided separately); a module
+//! WITHOUT `main` is rejected at compile time.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -62,16 +55,16 @@ use crate::nir::types::{BlockId as NirBlockId, FuncId as NirFuncId, ValueId};
 
 use super::abi::{
     NOCTIVUE_DASHBOARD_ARITH, NOCTIVUE_DASHBOARD_ECHO, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_ARC_ALLOC,
-    NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN, NOCTIVUE_RT_CHAR_EQ,
-    NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM, NOCTIVUE_RT_CHECKED_UDIV,
-    NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS,
-    NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
-    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
-    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD,
-    NOCTIVUE_RT_STATIC_STORE, NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ,
-    NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR,
-    NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS,
-    RUNTIME_IMPORTS,
+    NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN, NOCTIVUE_RT_ARGS,
+    NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM,
+    NOCTIVUE_RT_CHECKED_UDIV, NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_EXIT,
+    NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_HTTP_SERVER_REGISTER,
+    NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE, NOCTIVUE_RT_IO_WRITELN,
+    NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC,
+    NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD, NOCTIVUE_RT_STATIC_STORE,
+    NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT,
+    NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT,
+    NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
 };
 use super::lower::{
     cast_value, clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr,
@@ -154,6 +147,8 @@ pub struct RtIds {
     pub str_from_char: ClifFuncId,
     pub str_concat: ClifFuncId,
     pub sleep_ms: ClifFuncId,
+    pub exit: ClifFuncId,
+    pub args: ClifFuncId,
     pub fs_exists: ClifFuncId,
     pub io_write: ClifFuncId,
     pub io_writeln: ClifFuncId,
@@ -312,11 +307,9 @@ fn compile_object_bytes(
                 Linkage::Import,
             )
         } else if is_entry {
-            (
-                "noctivue_main".to_string(),
-                Signature::new(call_conv),
-                Linkage::Export,
-            )
+            let mut signature = Signature::new(call_conv);
+            signature.returns.push(AbiParam::new(clif_types::I64));
+            ("noctivue_main".to_string(), signature, Linkage::Export)
         } else if nir_func.is_exported {
             (
                 nir_func.name.clone(),
@@ -421,10 +414,11 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
             )));
         }
         if function.name == "main"
-            && (!function.sig.params.is_empty() || function.sig.ret.inner != Ty::Unit)
+            && (!function.sig.params.is_empty()
+                || !matches!(function.sig.ret.inner, Ty::Unit | Ty::Int))
         {
             return Err(unsupported(
-                "`main` must have signature `main() -> Unit`".to_string(),
+                "`main` must return `Unit` or `Int` and take no parameters".to_string(),
             ));
         }
 
@@ -616,6 +610,8 @@ fn declare_runtime_imports(
         str_from_char: get(NOCTIVUE_RT_STR_FROM_CHAR),
         str_concat: get(NOCTIVUE_RT_STR_CONCAT),
         sleep_ms: get(NOCTIVUE_RT_SLEEP_MS),
+        exit: get(NOCTIVUE_RT_EXIT),
+        args: get(NOCTIVUE_RT_ARGS),
         fs_exists: get(NOCTIVUE_RT_FS_EXISTS),
         io_write: get(NOCTIVUE_RT_IO_WRITE),
         io_writeln: get(NOCTIVUE_RT_IO_WRITELN),
@@ -712,6 +708,8 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::TryUnwrap { .. }
         | Instr::Print { .. }
         | Instr::Sleep { .. }
+        | Instr::ProcessArgs { .. }
+        | Instr::ProcessExit { .. }
         | Instr::FsExists { .. }
         | Instr::IoWrite { .. }
         | Instr::IoWriteLn { .. }
@@ -1122,6 +1120,9 @@ fn collect_value_types(
                 Instr::ListLen { dst, .. } => {
                     types.insert(*dst, Ty::Int);
                 }
+                Instr::ProcessArgs { dst } => {
+                    types.insert(*dst, Ty::List(Box::new(Ty::String)));
+                }
                 Instr::FsExists { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
                 }
@@ -1264,7 +1265,9 @@ fn compile_function(
                 instr: "main with parameters (native has no argv story yet)".to_string(),
             });
         }
-        Signature::new(call_conv)
+        let mut signature = Signature::new(call_conv);
+        signature.returns.push(AbiParam::new(clif_types::I64));
+        signature
     } else {
         signature_for(&nir_func.sig, call_conv, pointer_type).map_err(|reason| {
             CompileError::UnsupportedInstr {
@@ -1388,6 +1391,8 @@ fn compile_function(
             ),
             str_concat: Some(obj_module.declare_func_in_func(rt_ids.str_concat, &mut ctx.func)),
             sleep_ms: Some(obj_module.declare_func_in_func(rt_ids.sleep_ms, &mut ctx.func)),
+            exit: Some(obj_module.declare_func_in_func(rt_ids.exit, &mut ctx.func)),
+            args: Some(obj_module.declare_func_in_func(rt_ids.args, &mut ctx.func)),
             fs_exists: Some(obj_module.declare_func_in_func(rt_ids.fs_exists, &mut ctx.func)),
             io_write: Some(obj_module.declare_func_in_func(rt_ids.io_write, &mut ctx.func)),
             io_writeln: Some(obj_module.declare_func_in_func(rt_ids.io_writeln, &mut ctx.func)),
@@ -1687,7 +1692,10 @@ fn compile_function(
                     // verifier, matching the same defined-dummy idiom this
                     // file already uses for Unit-typed values elsewhere
                     // (see `Call`'s Unit-return arm in lower.rs).
-                    if lower_ctx.is_entry || lower_ctx.ret_is_unit {
+                    if lower_ctx.is_entry {
+                        let zero = builder.ins().iconst(clif_types::I64, 0);
+                        builder.ins().return_(&[zero]);
+                    } else if lower_ctx.ret_is_unit {
                         builder.ins().return_(&[]);
                     } else {
                         let dummy = match &nir_func.sig.ret.inner {

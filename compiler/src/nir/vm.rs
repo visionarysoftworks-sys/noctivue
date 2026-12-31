@@ -911,6 +911,7 @@ pub struct Vm {
     /// Explicit-seed RNG states by opaque handle id (Phase 6/Wave 0:
     /// `Rng*`). Same interior-mutability story as `db`.
     rng: RefCell<VmRngRegistry>,
+    arguments: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -937,11 +938,16 @@ impl Vm {
             managed_heap: RefCell::new(VmHeapRegistry::new()),
             db: RefCell::new(VmDbRegistry::default()),
             rng: RefCell::new(VmRngRegistry::default()),
+            arguments: std::env::args().skip(1).collect(),
         };
         for func in &vm.module.functions {
             vm.globals.insert(func.id, VmValue::Function(func.id));
         }
         vm
+    }
+
+    pub fn set_arguments(&mut self, arguments: Vec<String>) {
+        self.arguments = arguments;
     }
 
     pub fn run(&mut self) -> Result<VmValue, VmError> {
@@ -1477,6 +1483,15 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Int(len);
             }
+            Instr::ProcessArgs { dst } => {
+                frame.locals[dst.0 as usize] = VmValue::List(
+                    self.arguments
+                        .iter()
+                        .cloned()
+                        .map(VmValue::String)
+                        .collect(),
+                );
+            }
             Instr::ListIndex {
                 dst, src, index, ..
             } => {
@@ -1674,6 +1689,18 @@ impl Vm {
                         return Err(VmError::TypeMismatch(
                             "sleep_builtin requires a non-negative Int (milliseconds)".to_string(),
                         ));
+                    }
+                }
+            }
+            Instr::ProcessExit { code } => {
+                let value = self.get_value(frame, *code)?;
+                match value {
+                    VmValue::Int(code) => return Err(VmError::ProcessExit(code)),
+                    other => {
+                        return Err(VmError::TypeMismatch(format!(
+                            "exit_builtin requires an Int code, got {}",
+                            other.type_name()
+                        )));
                     }
                 }
             }
@@ -2076,6 +2103,47 @@ impl Vm {
                     }
                     _ => Err(Box::new(VmValue::String(
                         "fs_write_text: expected path and contents Strings".to_string(),
+                    ))),
+                };
+                frame.locals[dst.0 as usize] = VmValue::Result(result);
+            }
+            Instr::FsReadBytes { dst, path } => {
+                let result = match self.get_value(frame, *path)? {
+                    VmValue::String(path) => std::fs::read(path)
+                        .map(|bytes| {
+                            Box::new(VmValue::List(
+                                bytes
+                                    .into_iter()
+                                    .map(|byte| VmValue::Int(byte as i128))
+                                    .collect(),
+                            ))
+                        })
+                        .map_err(|error| Box::new(VmValue::String(error.to_string()))),
+                    _ => Err(Box::new(VmValue::String(
+                        "fs_read_bytes: expected path String".to_string(),
+                    ))),
+                };
+                frame.locals[dst.0 as usize] = VmValue::Result(result);
+            }
+            Instr::FsWriteBytes { dst, path, bytes } => {
+                let path = self.get_value(frame, *path)?;
+                let bytes = self.get_value(frame, *bytes)?;
+                let result = match (path, bytes) {
+                    (VmValue::String(path), VmValue::List(values)) => values
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, value)| match value {
+                            VmValue::Int(byte) if (0..=255).contains(&byte) => Ok(byte as u8),
+                            _ => Err(format!(
+                                "fs_write_bytes: element at index {index} is not an Int in 0..=255"
+                            )),
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|bytes| std::fs::write(path, bytes).map_err(|e| e.to_string()))
+                        .map(|()| Box::new(VmValue::Unit))
+                        .map_err(|message| Box::new(VmValue::String(message))),
+                    _ => Err(Box::new(VmValue::String(
+                        "fs_write_bytes: expected path String and [Int]".to_string(),
                     ))),
                 };
                 frame.locals[dst.0 as usize] = VmValue::Result(result);
@@ -2720,6 +2788,8 @@ pub enum VmError {
     TypeMismatch(String),
     #[error("division by zero")]
     DivisionByZero,
+    #[error("process exit requested with code {0}")]
+    ProcessExit(i128),
     #[error("index {index} out of bounds for length {length}")]
     IndexOutOfBounds { index: i128, length: usize },
     #[error("unimplemented terminator: {0}")]

@@ -141,6 +141,128 @@ fn list_append_builtin_matches_interpreter_and_nir_vm() {
 }
 
 #[test]
+fn binary_file_io_matches_interpreter_and_nir_vm() {
+    let path = write_case(
+        "binary_file_io",
+        "main():\n    match fs_write_bytes(\"__BINARY_PATH__\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"__BINARY_PATH__\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[1]}:{bytes[2]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n",
+    );
+    let data_path = path.with_extension("bin");
+    let data_file = path.with_extension("bin");
+    let data_literal = data_file.to_string_lossy().replace('\\', "/");
+    let source = std::fs::read_to_string(&path)
+        .expect("read source fixture")
+        .replace("__BINARY_PATH__", &data_literal);
+    std::fs::write(&path, source).expect("update source fixture");
+    check_paths("binary_file_io", &path, false);
+    let run = run_cli(&["run", &path.to_string_lossy()]);
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "4:0:127:128:255");
+    let _ = std::fs::remove_file(&data_file);
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
+#[test]
+fn process_arguments_are_forwarded_without_the_executable_path() {
+    let path = write_case(
+        "process_arguments",
+        "main():\n    let args = args_builtin()\n    print(\"{args.length}:{args[0]}:{args[1]}\")\n",
+    );
+    let path_arg = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_arg, "--", "alpha", "beta"]);
+    let run_vm = run_cli(&["run-vm", &path_arg, "--", "alpha", "beta"]);
+
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(run_vm.status.code(), Some(0));
+    assert_eq!(run.stdout, b"2:alpha:beta");
+    assert_eq!(run.stdout, run_vm.stdout);
+    assert_eq!(run.stderr, run_vm.stderr);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+}
+
+#[test]
+fn main_int_exit_code_range_is_checked_identically() {
+    for (name, value) in [("main_exit_too_high", "256"), ("main_exit_negative", "-1")] {
+        let path = write_case(name, &format!("fn main() -> Int:\n    {value}\n"));
+        let path_arg = path.to_string_lossy().to_string();
+        let run = run_cli(&["run", &path_arg]);
+        let run_vm = run_cli(&["run-vm", &path_arg]);
+
+        assert_eq!(run.status.code(), Some(1), "[{name}] interpreter exit");
+        assert_eq!(run_vm.status.code(), Some(1), "[{name}] VM exit");
+        assert_eq!(run.stderr, run_vm.stderr, "[{name}] diagnostics differ");
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains("0..=255"),
+            "[{name}] missing exit-range diagnostic: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+}
+
+#[test]
+fn explicit_exit_flushes_and_terminates_interpreter_and_vm() {
+    let path = write_case(
+        "explicit_exit",
+        "main():\n    print(\"before\")\n    exit_builtin(23)\n    print(\"after\")\n",
+    );
+    let path_arg = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_arg]);
+    let run_vm = run_cli(&["run-vm", &path_arg]);
+
+    for (label, output) in [("interpreter", &run), ("VM", &run_vm)] {
+        assert_eq!(output.status.code(), Some(23), "[{label}] exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "before",
+            "[{label}] explicit exit must flush and stop execution"
+        );
+    }
+    assert_eq!(run.stderr, run_vm.stderr);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+}
+
+#[test]
+fn explicit_exit_rejects_out_of_range_codes_and_flushes() {
+    let path = write_case(
+        "explicit_exit_out_of_range",
+        "main():\n    print(\"before\")\n    exit_builtin(256)\n",
+    );
+    let path_arg = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_arg]);
+    let run_vm = run_cli(&["run-vm", &path_arg]);
+
+    for (label, output) in [("interpreter", &run), ("VM", &run_vm)] {
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "[{label}] invalid exit status"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "before",
+            "[{label}] output must flush before status validation"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("outside 0..=255"),
+            "[{label}] missing exit-range error"
+        );
+    }
+    assert_eq!(run.stderr, run_vm.stderr);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+}
+
+#[test]
 fn immutable_binding_mutations_fail_in_interpreter_and_vm() {
     let path = write_case(
         "immutable_binding_mutations",

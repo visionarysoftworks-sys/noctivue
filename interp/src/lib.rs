@@ -359,6 +359,22 @@ pub enum Value {
     Pointer(Arc<Mutex<Value>>),
 }
 
+fn main_exit_code(value: Value, sink: &mut DiagnosticSink) -> i32 {
+    match value {
+        Value::Int(code) if (0..=255).contains(&code) => code as i32,
+        Value::Int(code) => {
+            sink.emit(
+                Diagnostic::error(format!(
+                    "runtime error: main exit code {code} is outside 0..=255"
+                ))
+                .with_code("E1004"),
+            );
+            1
+        }
+        _ => 0,
+    }
+}
+
 /// Result of a UI event transaction. Rejected handler results contain the
 /// handler's error value and do not publish any mutable captures.
 #[derive(Debug, Clone)]
@@ -905,6 +921,7 @@ pub struct Interpreter {
     tasks: Mutex<TaskRegistry>,
     /// Existing task ids for each active structured task group.
     task_groups: RefCell<Vec<HashSet<u64>>>,
+    arguments: Vec<String>,
 }
 
 /// Open database connections for one interpreter run.
@@ -1340,8 +1357,7 @@ fn current_task_cancel_flag() -> Option<(u64, Arc<AtomicBool>)> {
 }
 
 fn task_cancellation_requested() -> bool {
-    current_task_cancel_flag()
-        .is_some_and(|(_, flag)| flag.load(Ordering::Relaxed))
+    current_task_cancel_flag().is_some_and(|(_, flag)| flag.load(Ordering::Relaxed))
 }
 
 /// A tickless timer heap: wake at the next expiry, no fixed tick.
@@ -1473,7 +1489,12 @@ impl Interpreter {
             rng: RefCell::new(RngRegistry::default()),
             tasks: Mutex::new(TaskRegistry::default()),
             task_groups: RefCell::new(Vec::new()),
+            arguments: std::env::args().skip(1).collect(),
         }
+    }
+
+    pub fn set_arguments(&mut self, arguments: Vec<String>) {
+        self.arguments = arguments;
     }
 
     /// Load module declarations and evaluate their constants without running
@@ -2011,6 +2032,7 @@ impl Interpreter {
             rng: RefCell::new(RngRegistry::default()),
             tasks: Mutex::new(TaskRegistry::default()),
             task_groups: RefCell::new(Vec::new()),
+            arguments: self.arguments.clone(),
         }
     }
 
@@ -2044,8 +2066,8 @@ impl Interpreter {
             self.eval_function("main", &[], sink)
         };
         let code = match main_result {
-            Ok(_) => 0,
-            Err(RuntimeError::EarlyReturn(_)) => 0, // `return` at top level is fine
+            Ok(value) => main_exit_code(value, sink),
+            Err(RuntimeError::EarlyReturn(value)) => main_exit_code(value, sink),
             Err(RuntimeError::UncaughtError(v)) => {
                 sink.emit(Diagnostic::error(format!("uncaught error: {v}")).with_code("E1001"));
                 1
@@ -2562,17 +2584,12 @@ impl Interpreter {
         outcome.result
     }
 
-    fn observed_task_group_failure(
-        &self,
-        sink: &mut DiagnosticSink,
-    ) -> Option<RuntimeError> {
+    fn observed_task_group_failure(&self, sink: &mut DiagnosticSink) -> Option<RuntimeError> {
         let existing = self.task_groups.borrow().last()?.clone();
         let mut failed: Vec<u64> = lock_tasks(&self.tasks)
             .tasks
             .iter()
-            .filter(|(id, entry)| {
-                !existing.contains(id) && entry.failed.load(Ordering::Relaxed)
-            })
+            .filter(|(id, entry)| !existing.contains(id) && entry.failed.load(Ordering::Relaxed))
             .map(|(id, _)| *id)
             .collect();
         failed.sort_unstable();
@@ -2613,12 +2630,9 @@ impl Interpreter {
                 .iter()
                 .copied()
                 .filter(|id| {
-                    lock_tasks(&self.tasks)
-                        .tasks
-                        .get(id)
-                        .is_some_and(|entry| {
-                            entry.failed.load(Ordering::Relaxed) || entry.handle.is_finished()
-                        })
+                    lock_tasks(&self.tasks).tasks.get(id).is_some_and(|entry| {
+                        entry.failed.load(Ordering::Relaxed) || entry.handle.is_finished()
+                    })
                 })
                 .collect();
             for id in completed {
@@ -2744,6 +2758,8 @@ impl Interpreter {
                 | "assert"
                 | "list_append_builtin"
                 | "sleep_builtin"
+                | "exit_builtin"
+                | "args_builtin"
                 | "task_cancel_builtin"
                 | "time_mono_ms_builtin"
                 | "time_unix_ms_builtin"
@@ -2769,6 +2785,8 @@ impl Interpreter {
                 | "run"
                 | "fs_read_text"
                 | "fs_write_text"
+                | "fs_read_bytes"
+                | "fs_write_bytes"
                 | "fs_exists"
                 | "fs_list_dir_builtin"
                 | "io_write"
@@ -2920,6 +2938,9 @@ impl Interpreter {
         _sink: &mut DiagnosticSink,
     ) -> Option<std::result::Result<Value, RuntimeError>> {
         match name {
+            "args_builtin" => Some(Ok(Value::List(
+                self.arguments.iter().cloned().map(Value::String).collect(),
+            ))),
             // Basic I/O
             "print" => {
                 let msg = args.first().map(|v| format!("{v}")).unwrap_or_default();
@@ -2959,6 +2980,44 @@ impl Interpreter {
                 }
                 _ => Some(Ok(Value::Result(Err(Box::new(Value::String(
                     "fs_write_text: expected path and contents Strings".to_string(),
+                )))))),
+            },
+            "fs_read_bytes" => match args.first() {
+                Some(Value::String(path)) => Some(Ok(Value::Result(
+                    std::fs::read(path)
+                        .map(|bytes| {
+                            Box::new(Value::List(
+                                bytes
+                                    .into_iter()
+                                    .map(|byte| Value::Int(byte as i128))
+                                    .collect(),
+                            ))
+                        })
+                        .map_err(|error| Box::new(Value::String(error.to_string()))),
+                ))),
+                _ => Some(Ok(Value::Result(Err(Box::new(Value::String(
+                    "fs_read_bytes: expected path String".to_string(),
+                )))))),
+            },
+            "fs_write_bytes" => match (args.first(), args.get(1)) {
+                (Some(Value::String(path)), Some(Value::List(values))) => {
+                    let result = values
+                        .iter()
+                        .enumerate()
+                        .map(|(index, value)| match value {
+                            Value::Int(byte) if (0..=255).contains(byte) => Ok(*byte as u8),
+                            _ => Err(format!(
+                                "fs_write_bytes: element at index {index} is not an Int in 0..=255"
+                            )),
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|bytes| std::fs::write(path, bytes).map_err(|e| e.to_string()))
+                        .map(|()| Box::new(Value::Unit))
+                        .map_err(|message| Box::new(Value::String(message)));
+                    Some(Ok(Value::Result(result)))
+                }
+                _ => Some(Ok(Value::Result(Err(Box::new(Value::String(
+                    "fs_write_bytes: expected path String and [Int]".to_string(),
                 )))))),
             },
             "fs_exists" => match args.first() {
@@ -3815,6 +3874,25 @@ impl Interpreter {
                 }
                 _ => Some(Err(RuntimeError::Panic(
                     "list_append_builtin: expected list and value".to_string(),
+                ))),
+            },
+            "exit_builtin" => match args.first() {
+                Some(Value::Int(code)) => {
+                    let mut stdout = std::io::stdout();
+                    if let Err(error) = std::io::Write::flush(&mut stdout) {
+                        eprintln!("runtime error: failed to flush stdout: {error}");
+                        std::process::exit(1);
+                    }
+                    let status = if (0..=255).contains(code) {
+                        *code as i32
+                    } else {
+                        eprintln!("runtime error: exit code {code} is outside 0..=255");
+                        1
+                    };
+                    std::process::exit(status)
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "exit_builtin requires an Int code".to_string(),
                 ))),
             },
             // Phase 5/M4: cooperative blocking sleep for tasks and
@@ -5291,9 +5369,7 @@ impl Interpreter {
                 _ => Err(RuntimeError::Panic("+: type mismatch".to_string())),
             },
             BinOp::Sub => match (lv, rv) {
-                (Value::Pointer(pointer), Value::Int(_offset)) => {
-                    Ok(Value::Pointer(pointer))
-                }
+                (Value::Pointer(pointer), Value::Int(_offset)) => Ok(Value::Pointer(pointer)),
                 (Value::Pointer(a), Value::Pointer(b)) => {
                     if std::sync::Arc::ptr_eq(&a, &b) {
                         Ok(Value::Int(0))
@@ -6462,11 +6538,15 @@ mod tests {
 
     /// Run and assert exit code 0 with no errors.
     fn run_ok(source: &str) {
+        run_exit_code(source, 0);
+    }
+
+    fn run_exit_code(source: &str, expected: i32) {
         let (exit, sink) = run_source(source);
         assert_eq!(
             exit,
-            0,
-            "expected exit 0, got {exit}; diagnostics: {:#?}",
+            expected,
+            "expected exit {expected}, got {exit}; diagnostics: {:#?}",
             sink.diagnostics()
         );
         assert!(
@@ -7579,32 +7659,56 @@ fn main():
 
     #[test]
     fn interp_main_exits_zero() {
-        // Use a minimal integer literal body — the parser accepts bare literals
-        // as expression statements.
-        run_ok("fn main():\n    42\n");
+        run_ok("fn main():\n    0\n");
+    }
+
+    #[test]
+    fn interp_main_integer_result_becomes_exit_code() {
+        run_exit_code("fn main():\n    42\n", 42);
+        run_exit_code("fn main():\n    255\n", 255);
+    }
+
+    #[test]
+    fn interp_main_rejects_out_of_range_exit_code() {
+        let (exit, sink) = run_source("fn main():\n    256\n");
+        assert_eq!(exit, 1, "out-of-range exit code must fail");
+        assert!(
+            sink.diagnostics().iter().any(|diagnostic| {
+                diagnostic.code.as_deref() == Some("E1004")
+                    && diagnostic.message.contains("outside 0..=255")
+            }),
+            "expected E1004 for out-of-range main result: {:#?}",
+            sink.diagnostics()
+        );
     }
 
     #[test]
     fn interp_let_binding_and_return() {
-        run_ok("fn main():\n    let x = 42\n    x\n");
+        run_exit_code("fn main():\n    let x = 42\n    x\n", 42);
     }
 
     #[test]
     fn interp_arithmetic() {
-        run_ok("fn add(a: Int, b: Int) -> Int:\n    a + b\n\nfn main():\n    add(3, 4)\n");
+        run_exit_code(
+            "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nfn main():\n    add(3, 4)\n",
+            7,
+        );
     }
 
     // ─── Control flow ────────────────────────────────────────────────────────
 
     #[test]
     fn interp_if_else() {
-        run_ok("fn main():\n    let x = 5\n    if x > 3:\n        1\n    else:\n        2\n");
+        run_exit_code(
+            "fn main():\n    let x = 5\n    if x > 3:\n        1\n    else:\n        2\n",
+            1,
+        );
     }
 
     #[test]
     fn interp_if_else_inline() {
         // Compact inline if/else supported by the parser.
-        run_ok("fn main():\n    if true: 1 else: 0\n");
+        run_exit_code("fn main():\n    if true: 1 else: 0\n", 1);
     }
 
     #[test]
@@ -7621,15 +7725,17 @@ fn main():
 
     #[test]
     fn interp_function_call_chain() {
-        run_ok(
+        run_exit_code(
             "fn double(x: Int) -> Int:\n    x * 2\n\nfn quad(x: Int) -> Int:\n    double(double(x))\n\nfn main():\n    quad(3)\n",
+            12,
         );
     }
 
     #[test]
     fn interp_function_early_return() {
-        run_ok(
+        run_exit_code(
             "fn clamp(v: Int, lo: Int, hi: Int) -> Int:\n    if v < lo:\n        return lo\n    if v > hi:\n        return hi\n    v\n\nfn main():\n    clamp(10, 0, 5)\n",
+            5,
         );
     }
 
@@ -7680,8 +7786,9 @@ fn main():
     #[test]
     fn interp_result_ok_err() {
         // Mirrors result_option/basic.nv structure.
-        run_ok(
+        run_exit_code(
             "fn safe_div(a: Int, b: Int) -> Result<Int, String>:\n    if b == 0:\n        Err(\"division by zero\")\n    else:\n        Ok(a / b)\n\nfn main():\n    match safe_div(10, 2):\n        Ok(v): v\n        Err(e): 0\n",
+            5,
         );
     }
 
@@ -7844,24 +7951,20 @@ fn main():
     fn interp_http_send_builtin_error_on_bad_url() {
         // Bad URL scheme should produce an Err, not a crash.
         let source = "fn main():\n    let result = http_send_builtin(\"GET\", \"ftp://bad\", [], \"\")\n    match result:\n        Ok(body): 0\n        Err(e): 1\n";
-        let (exit, sink) = run_source(source);
-        assert_eq!(
-            exit,
-            0,
-            "expected exit 0 for bad-URL test; diagnostics: {:#?}",
-            sink.diagnostics()
-        );
+        run_exit_code(source, 1);
     }
 
     #[test]
-    fn interp_http_send_builtin_error_on_bad_args() {
-        // Wrong arg types should produce an Err result.
+    fn interp_http_send_builtin_rejects_bad_args_before_execution() {
+        // The compiler rejects wrong argument types before the builtin runs.
         let source = "fn main():\n    let result = http_send_builtin(42, \"http://localhost\", [], \"\")\n    match result:\n        Ok(body): 0\n        Err(e): 1\n";
         let (exit, sink) = run_source(source);
-        assert_eq!(
-            exit,
-            0,
-            "expected exit 0 for bad-arg test; diagnostics: {:#?}",
+        assert_eq!(exit, 1, "ill-typed input must fail");
+        assert!(
+            sink.diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code.as_deref() == Some("E0200")),
+            "expected argument type diagnostic: {:#?}",
             sink.diagnostics()
         );
     }

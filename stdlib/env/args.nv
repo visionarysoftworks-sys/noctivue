@@ -1,5 +1,6 @@
 
-//! env/args — reserved command-line argument access.
-//!
-//! Status: reserved until the CLI/runtime argument ownership contract is
-//! finalized.
+//! env/args — process command-line arguments.
+
+/// User-supplied arguments, excluding the executable path.
+export fn user_arguments() -> [String]:
+    args_builtin()

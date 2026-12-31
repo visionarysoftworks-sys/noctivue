@@ -159,6 +159,8 @@ pub struct RtRefs {
     pub str_from_char: Option<FuncRef>,
     pub str_concat: Option<FuncRef>,
     pub sleep_ms: Option<FuncRef>,
+    pub exit: Option<FuncRef>,
+    pub args: Option<FuncRef>,
     pub fs_exists: Option<FuncRef>,
     pub io_write: Option<FuncRef>,
     pub io_writeln: Option<FuncRef>,
@@ -197,6 +199,8 @@ impl Default for RtRefs {
             str_from_char: None,
             str_concat: None,
             sleep_ms: None,
+            exit: None,
+            args: None,
             fs_exists: None,
             io_write: None,
             io_writeln: None,
@@ -255,9 +259,8 @@ pub struct FuncLowerCtx<'a> {
     /// (verifier error).
     pub ret_is_unit: bool,
     /// True when lowering the `main` entry point. The native entry is
-    /// ALWAYS `noctivue_main() -> ()` regardless of the source-level
-    /// `main` return type (see the driver's entry-convention note): the
-    /// Return arm drops any value and emits a bare return.
+    /// `noctivue_main() -> i64`; an `Int` source result is returned and
+    /// other source-level return types produce zero.
     pub is_entry: bool,
 }
 
@@ -439,7 +442,15 @@ fn checked_integer_binary(
 }
 
 fn lower_return(builder: &mut FunctionBuilder, ctx: &FuncLowerCtx, val: Option<ValueId>) {
-    if ctx.is_entry || ctx.ret_is_unit {
+    if ctx.is_entry {
+        let status =
+            if let Some(value) = val.filter(|value| ctx.value_types.get(value) == Some(&Ty::Int)) {
+                ctx.get(builder, value)
+            } else {
+                builder.ins().iconst(clif_types::I64, 0)
+            };
+        builder.ins().return_(&[status]);
+    } else if ctx.ret_is_unit {
         if let Some(value) = val {
             ctx.get(builder, value);
         }
@@ -1378,6 +1389,14 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let m = ctx.get(builder, *ms);
             call(builder, ctx.rt.sleep_ms, &[m]);
         }
+        Instr::ProcessExit { code } => {
+            let code = ctx.get(builder, *code);
+            call(builder, ctx.rt.exit, &[code]);
+        }
+        Instr::ProcessArgs { dst } => {
+            let args = call_one(builder, ctx.rt.args, &[]);
+            ctx.set(builder, *dst, args);
+        }
         Instr::FsExists { dst, path } => {
             let p = ctx.get(builder, *path);
             let v = call_one(builder, ctx.rt.fs_exists, &[p]);
@@ -1439,6 +1458,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         | Instr::TaskCancel { .. }
         | Instr::FsRead { .. }
         | Instr::FsWrite { .. }
+        | Instr::FsReadBytes { .. }
+        | Instr::FsWriteBytes { .. }
         | Instr::FsListDir { .. }
         | Instr::FsModifiedMillis { .. }
         | Instr::EnvGet { .. }

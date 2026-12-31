@@ -121,9 +121,16 @@ pub fn run(args: &[String]) -> i32 {
     // so the file list below stays a file list.
     let mut gate = crate::registry::Gate::default();
     let mut files: Vec<&str> = Vec::new();
+    let mut program_args = Vec::new();
+    let mut forwarding_args = false;
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
+        if forwarding_args {
+            program_args.push(a.clone());
+            continue;
+        }
         match a.as_str() {
+            "--" => forwarding_args = true,
             "--offline" => gate.offline = true,
             "--frozen" | "--locked" => gate.frozen = true,
             "--index" => match it.next() {
@@ -221,6 +228,7 @@ pub fn run(args: &[String]) -> i32 {
             .stack_size(64 * 1024 * 1024)
             .spawn_scoped(scope, || {
                 let mut interp = interp::Interpreter::new();
+                interp.set_arguments(program_args);
                 let mut sink = DiagnosticSink::new();
                 let code = interp.run(&module, &mut sink);
                 (code, sink.take())

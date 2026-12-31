@@ -10,11 +10,9 @@
 //! `NOCT_BUILD_CACHE`), later cases reuse it. Generous timeout accordingly — a cold cache compiles
 //! `runtime-native` from scratch.
 //!
-//! Parity rule asserted here (driver entry convention): success always
-//! exits 0 with the program's stdout (a source-level `main() -> Int`
-//! return value is DROPPED, matching the interpreter — see
-//! `compiler/src/backends/cranelift/driver.rs`); traps exit 1 with a
-//! backend-identifying stderr prefix.
+//! Parity rule asserted here (driver entry convention): an `Int` returned
+//! by `main` becomes the process exit code when it is in 0..=255; traps
+//! exit 1 with a backend-identifying stderr prefix.
 //!
 //! ## Three-way differential cases (IMPLEMENTATION_PLAN.md Phase 3, item 1)
 //!
@@ -509,6 +507,19 @@ fn build_and_run(name: &str, source: &str) -> Output {
 }
 
 fn build_and_run_with_backend(name: &str, source: &str, backend: Option<&str>) -> Output {
+    build_and_run_with_backend_and_args(name, source, backend, &[])
+}
+
+fn build_and_run_with_args(name: &str, source: &str, args: &[&str]) -> Output {
+    build_and_run_with_backend_and_args(name, source, None, args)
+}
+
+fn build_and_run_with_backend_and_args(
+    name: &str,
+    source: &str,
+    backend: Option<&str>,
+    args: &[&str],
+) -> Output {
     let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (src, exe) = write_case(name, source);
     let build = run_with_timeout({
@@ -532,7 +543,11 @@ fn build_and_run_with_backend(name: &str, source: &str, backend: Option<&str>) -
         "[{name}] `noct build` reported success but {} is missing",
         exe.display()
     );
-    let run = run_with_timeout(Command::new(&exe));
+    let run = run_with_timeout({
+        let mut command = Command::new(&exe);
+        command.args(args);
+        command
+    });
     let _ = std::fs::remove_dir_all(src.parent().expect("temp dir"));
     run
 }
@@ -803,25 +818,134 @@ fn native_list_index_traps_out_of_bounds() {
 }
 
 #[test]
-fn native_int_main_return_is_dropped() {
-    // Source-level `main() -> Int` computes 0, but the binary exits 0
-    // with NO stdout — the value is dropped per the entry convention,
-    // exactly like `noct run` (which ignores main's return).
+fn native_int_main_return_becomes_exit_status_and_flushes_stdout() {
     let out = build_and_run(
         "intmain",
-        "fn main() -> Int:\n    let q = 100 / 4\n    q - 25\n",
+        "fn main() -> Int:\n    print(\"status-ready\")\n    255\n",
     );
     assert_eq!(
         out.status.code(),
-        Some(0),
+        Some(255),
         "[intmain] exit: {:?}",
         out.status.code()
     );
-    assert!(
-        out.stdout.is_empty(),
-        "[intmain] expected no stdout, got: {}",
-        String::from_utf8_lossy(&out.stdout)
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "status-ready",
+        "[intmain] stdout must be flushed before process exit"
     );
+}
+
+#[test]
+fn llvm_int_main_return_becomes_exit_status_and_flushes_stdout() {
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if !clang_available {
+        eprintln!("skipping LLVM exit-status smoke: clang is not on PATH");
+        return;
+    }
+    let out = build_and_run_with_backend(
+        "llvm_intmain",
+        "fn main() -> Int:\n    print(\"status-ready\")\n    23\n",
+        Some("llvm"),
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(23),
+        "[llvm_intmain] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "status-ready",
+        "[llvm_intmain] stdout must be flushed before process exit"
+    );
+}
+
+#[test]
+fn llvm_explicit_exit_flushes_and_terminates() {
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if !clang_available {
+        eprintln!("skipping LLVM exit smoke: clang is not on PATH");
+        return;
+    }
+    let out = build_and_run_with_backend(
+        "llvm_exit",
+        "main():\n    print(\"before\")\n    exit_builtin(23)\n    print(\"after\")\n",
+        Some("llvm"),
+    );
+    assert_eq!(out.status.code(), Some(23));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "before");
+}
+
+#[test]
+fn native_int_main_rejects_exit_codes_outside_os_range() {
+    for (name, value) in [("intmain_high", "256"), ("intmain_negative", "-1")] {
+        let out = build_and_run(
+            name,
+            &format!("fn main() -> Int:\n    print(\"before-invalid\")\n    {value}\n"),
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "[{name}] invalid exit status must fail"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("outside 0..=255"),
+            "[{name}] missing range diagnostic: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "before-invalid",
+            "[{name}] stdout must flush before status validation"
+        );
+    }
+}
+
+#[test]
+fn differential_three_way_explicit_exit_flushes_and_stops() {
+    let (run, run_vm, native) = check_three_way(
+        "diff3_explicit_exit",
+        "main():\n    print(\"before\")\n    exit_builtin(23)\n    print(\"after\")\n",
+    );
+    for (label, output) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
+        assert_eq!(output.status.code(), Some(23), "[{label}] exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "before",
+            "[{label}] output must flush before process exit"
+        );
+    }
+}
+
+#[test]
+fn native_explicit_exit_rejects_invalid_status_after_flushing() {
+    let out = build_and_run(
+        "exit_invalid",
+        "main():\n    print(\"before\")\n    exit_builtin(256)\n",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "before");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("outside 0..=255"));
+}
+
+#[test]
+fn native_process_arguments_exclude_the_executable_path() {
+    let out = build_and_run_with_args(
+        "native_args",
+        "main():\n    let args = args_builtin()\n    print(\"{args.length}:{args[0]}:{args[1]}\")\n",
+        &["alpha", "beta"],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "2:alpha:beta");
 }
 
 #[test]
@@ -1009,11 +1133,23 @@ fn differential_three_way_const_forward_references() {
 }
 
 #[test]
-fn differential_three_way_int_main_return_dropped() {
-    check_three_way(
+fn differential_three_way_int_main_return_is_exit_status() {
+    let (run, run_vm, native) = check_three_way(
         "diff3_intmain",
-        "fn main() -> Int:\n    let q = 100 / 4\n    q - 25\n",
+        "fn main() -> Int:\n    print(\"status-ready\")\n    23\n",
     );
+    for (label, output) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
+        assert_eq!(
+            output.status.code(),
+            Some(23),
+            "[{label}] expected main return value to become exit code"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "status-ready",
+            "[{label}] stdout must flush before process exit"
+        );
+    }
 }
 
 #[test]
