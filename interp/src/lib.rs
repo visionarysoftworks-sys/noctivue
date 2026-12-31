@@ -45,7 +45,7 @@
 //! macros (ROADMAP.md §1, IMPLEMENTATION_PLAN.md §3).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -368,6 +368,112 @@ pub enum UiEventOutcome {
         error: Value,
         captures: HashMap<String, Value>,
     },
+}
+
+#[derive(Debug, Clone, Eq, Hash, PartialEq)]
+pub enum UiNodeKey {
+    Int(i64),
+    String(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct UiRuntimeEvent {
+    pub name: String,
+    pub handler: hir::items::UiEvent,
+    pub captures: HashMap<String, Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiRuntimeNode {
+    pub component: String,
+    pub key: Option<UiNodeKey>,
+    pub properties: BTreeMap<String, Value>,
+    pub children: Vec<UiRuntimeNode>,
+    pub events: Vec<UiRuntimeEvent>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UiMountDescription {
+    pub surface: String,
+    pub model: String,
+    pub model_binding: String,
+    pub model_value: Value,
+    pub theme: Option<Value>,
+    pub title: Option<Value>,
+    pub width: Option<Value>,
+    pub height: Option<Value>,
+    pub nodes: Vec<UiRuntimeNode>,
+}
+
+/// One mounted, host-neutral UI instance. Event dispatch is serialized by
+/// mutable access; the committed model and rebuilt tree publish together.
+pub struct UiSession {
+    interpreter: Interpreter,
+    module: hir::Module,
+    bind_index: usize,
+    mount: UiMountDescription,
+    state_version: u64,
+}
+
+impl UiSession {
+    pub fn mount(&self) -> &UiMountDescription {
+        &self.mount
+    }
+
+    pub fn state_version(&self) -> u64 {
+        self.state_version
+    }
+
+    pub fn dispatch(
+        &mut self,
+        node_path: &[usize],
+        event_index: usize,
+        payload: Option<Value>,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<UiEventOutcome, RuntimeError> {
+        let next_version = self
+            .state_version
+            .checked_add(1)
+            .ok_or_else(|| RuntimeError::Panic("UI state version exhausted".to_string()))?;
+        let node = ui_node_at_path(&self.mount.nodes, node_path)
+            .ok_or_else(|| RuntimeError::Undefined("UI event target".to_string()))?;
+        let event = node
+            .events
+            .get(event_index)
+            .ok_or_else(|| RuntimeError::Undefined("UI event handler".to_string()))?;
+        let outcome = self.interpreter.run_ui_event_transaction(
+            &event.handler,
+            event.captures.clone(),
+            payload,
+            sink,
+        )?;
+        let UiEventOutcome::Committed(captures) = outcome else {
+            return Ok(outcome);
+        };
+        let model_value = captures
+            .get(&self.mount.model_binding)
+            .cloned()
+            .ok_or_else(|| RuntimeError::Undefined(self.mount.model_binding.clone()))?;
+        let updated_mount = self.interpreter.eval_ui_bind_with_model(
+            &self.module,
+            self.bind_index,
+            model_value,
+            sink,
+        )?;
+        self.mount = updated_mount;
+        self.state_version = next_version;
+        Ok(UiEventOutcome::Committed(captures))
+    }
+}
+
+fn ui_node_at_path<'a>(nodes: &'a [UiRuntimeNode], path: &[usize]) -> Option<&'a UiRuntimeNode> {
+    let (index, rest) = path.split_first()?;
+    let node = nodes.get(*index)?;
+    if rest.is_empty() {
+        Some(node)
+    } else {
+        ui_node_at_path(&node.children, rest)
+    }
 }
 
 fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
@@ -1351,6 +1457,266 @@ impl Interpreter {
             name: model.name.clone(),
             fields,
         })
+    }
+
+    /// Evaluate a typed UI bind into a host-neutral component description.
+    /// Renderer selection and publication remain the responsibility of the
+    /// selected UI host.
+    pub fn instantiate_ui_bind(
+        &mut self,
+        module: &hir::Module,
+        bind_index: usize,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<UiMountDescription, RuntimeError> {
+        let bind = module
+            .ui_binds
+            .get(bind_index)
+            .cloned()
+            .ok_or_else(|| RuntimeError::Undefined(format!("UI bind at index {bind_index}")))?;
+        let model_name = bind
+            .model
+            .as_deref()
+            .ok_or_else(|| RuntimeError::Panic("UI bind is missing its model".to_string()))?;
+        let model_value = self.instantiate_ui_model(module, model_name, sink)?;
+        self.eval_ui_bind_with_model(module, bind_index, model_value, sink)
+    }
+
+    pub fn mount_ui_bind(
+        mut self,
+        module: &hir::Module,
+        bind_index: usize,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<UiSession, RuntimeError> {
+        let mount = self.instantiate_ui_bind(module, bind_index, sink)?;
+        Ok(UiSession {
+            interpreter: self,
+            module: module.clone(),
+            bind_index,
+            mount,
+            state_version: 0,
+        })
+    }
+
+    fn eval_ui_bind_with_model(
+        &mut self,
+        module: &hir::Module,
+        bind_index: usize,
+        model_value: Value,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<UiMountDescription, RuntimeError> {
+        let bind = module
+            .ui_binds
+            .get(bind_index)
+            .cloned()
+            .ok_or_else(|| RuntimeError::Undefined(format!("UI bind at index {bind_index}")))?;
+        let model_name = bind
+            .model
+            .as_deref()
+            .ok_or_else(|| RuntimeError::Panic("UI bind is missing its model".to_string()))?;
+        let surface = module
+            .ui_surfaces
+            .iter()
+            .find(|surface| surface.name == bind.surface)
+            .ok_or_else(|| RuntimeError::Undefined(bind.surface.clone()))?;
+
+        let mut root_scope = ScopeStack::new(self.root_scope.clone());
+        let mut surface_scope = ScopeStack::new(self.root_scope.clone());
+        let mut bound_model_parameters = 0;
+        let mut model_binding = None;
+        for (parameter, ty) in &surface.params {
+            let is_bound_model = matches!(ty, hir::Ty::Named(name, _) if name == model_name)
+                && !bind
+                    .arguments
+                    .iter()
+                    .any(|argument| argument.name == *parameter);
+            let value = if is_bound_model {
+                    bound_model_parameters += 1;
+                    model_binding = Some(parameter.clone());
+                    model_value.clone()
+            } else {
+                let argument = bind
+                    .arguments
+                    .iter()
+                    .find(|argument| argument.name == *parameter)
+                    .ok_or_else(|| {
+                        RuntimeError::Undefined(format!("UI bind argument `{parameter}`"))
+                    })?;
+                self.eval_expr(&argument.value, &mut root_scope, sink)?
+            };
+            surface_scope.define(parameter.clone(), value);
+        }
+        if bound_model_parameters != 1 {
+            return Err(RuntimeError::Panic(format!(
+                "UI bind for `{}` must bind exactly one `{model_name}` parameter",
+                bind.surface
+            )));
+        }
+
+        let nodes = self.eval_ui_nodes(module, &surface.body, &mut surface_scope, sink, 0)?;
+        let evaluate_bind_value = |interpreter: &Self,
+                                   expression: Option<&hir::items::TypedExpr>,
+                                   scope: &mut ScopeStack,
+                                   sink: &mut DiagnosticSink| {
+            expression
+                .map(|expression| interpreter.eval_expr(expression, scope, sink))
+                .transpose()
+        };
+        Ok(UiMountDescription {
+            surface: bind.surface.clone(),
+            model: model_name.to_string(),
+            model_binding: model_binding.ok_or_else(|| {
+                RuntimeError::Panic("UI bind model parameter was not resolved".to_string())
+            })?,
+            model_value,
+            theme: evaluate_bind_value(self, bind.theme.as_ref(), &mut root_scope, sink)?,
+            title: evaluate_bind_value(self, bind.title.as_ref(), &mut root_scope, sink)?,
+            width: evaluate_bind_value(self, bind.width.as_ref(), &mut root_scope, sink)?,
+            height: evaluate_bind_value(self, bind.height.as_ref(), &mut root_scope, sink)?,
+            nodes,
+        })
+    }
+
+    fn eval_ui_nodes(
+        &self,
+        module: &hir::Module,
+        nodes: &[hir::items::UiNode],
+        scope: &mut ScopeStack,
+        sink: &mut DiagnosticSink,
+        depth: usize,
+    ) -> std::result::Result<Vec<UiRuntimeNode>, RuntimeError> {
+        if depth > 256 {
+            return Err(RuntimeError::Panic(
+                "UI surface expansion exceeded 256 levels".to_string(),
+            ));
+        }
+        let mut output = Vec::new();
+        for node in nodes {
+            match node {
+                hir::items::UiNode::Component {
+                    name,
+                    properties,
+                    children,
+                    events,
+                    ..
+                } => {
+                    let mut evaluated_properties = BTreeMap::new();
+                    for property in properties {
+                        let value = self.eval_expr(&property.value, scope, sink)?;
+                        evaluated_properties.insert(property.name.clone(), value);
+                    }
+                    let mut evaluated_events = Vec::with_capacity(events.len());
+                    for event in events {
+                        let mut captures = HashMap::new();
+                        for capture in &event.captures {
+                            let value = match &capture.value {
+                                Some(expression) => self.eval_expr(expression, scope, sink)?,
+                                None => scope
+                                    .get_live(&capture.name)
+                                    .ok_or_else(|| RuntimeError::Undefined(capture.name.clone()))?,
+                            };
+                            captures.insert(capture.name.clone(), value);
+                        }
+                        evaluated_events.push(UiRuntimeEvent {
+                            name: event.name.clone(),
+                            handler: event.clone(),
+                            captures,
+                        });
+                    }
+                    let evaluated_children =
+                        self.eval_ui_nodes(module, children, scope, sink, depth + 1)?;
+                    output.push(UiRuntimeNode {
+                        component: name.clone(),
+                        key: None,
+                        properties: evaluated_properties,
+                        children: evaluated_children,
+                        events: evaluated_events,
+                    });
+                }
+                hir::items::UiNode::Surface {
+                    name, properties, ..
+                } => {
+                    let nested = module
+                        .ui_surfaces
+                        .iter()
+                        .find(|surface| surface.name == *name)
+                        .ok_or_else(|| RuntimeError::Undefined(name.clone()))?;
+                    let mut nested_scope = ScopeStack::new(self.root_scope.clone());
+                    for (parameter, _) in &nested.params {
+                        let property = properties
+                            .iter()
+                            .find(|property| property.name == *parameter)
+                            .ok_or_else(|| {
+                                RuntimeError::Undefined(format!(
+                                    "surface `{name}` argument `{parameter}`"
+                                ))
+                            })?;
+                        let value = self.eval_expr(&property.value, scope, sink)?;
+                        nested_scope.define(parameter.clone(), value);
+                    }
+                    output.extend(self.eval_ui_nodes(
+                        module,
+                        &nested.body,
+                        &mut nested_scope,
+                        sink,
+                        depth + 1,
+                    )?);
+                }
+                hir::items::UiNode::For {
+                    binding,
+                    iterable,
+                    key,
+                    body,
+                    ..
+                } => {
+                    let items = match self.eval_expr(iterable, scope, sink)? {
+                        Value::List(items) => items,
+                        other => {
+                            return Err(RuntimeError::Panic(format!(
+                                "UI repeated child expected a list, found {other}"
+                            )));
+                        }
+                    };
+                    let mut keys = HashSet::new();
+                    for item in items {
+                        scope.push();
+                        scope.define(binding.clone(), item);
+                        let row_key = match self.eval_expr(key, scope, sink)? {
+                            Value::Int(value) => {
+                                UiNodeKey::Int(i64::try_from(value).map_err(|_| {
+                                    RuntimeError::Panic(
+                                        "UI row key is outside the supported Int range".to_string(),
+                                    )
+                                })?)
+                            }
+                            Value::String(value) => UiNodeKey::String(value),
+                            other => {
+                                scope.pop();
+                                return Err(RuntimeError::Panic(format!(
+                                    "UI row key must be Int or String, found {other}"
+                                )));
+                            }
+                        };
+                        if !keys.insert(row_key.clone()) {
+                            scope.pop();
+                            return Err(RuntimeError::Panic(format!(
+                                "duplicate UI row key {row_key:?}"
+                            )));
+                        }
+                        let mut row = self.eval_ui_nodes(module, body, scope, sink, depth + 1)?;
+                        scope.pop();
+                        if row.len() != 1 {
+                            return Err(RuntimeError::Panic(
+                                "each UI repeated row must produce exactly one root component"
+                                    .to_string(),
+                            ));
+                        }
+                        row[0].key = Some(row_key);
+                        output.append(&mut row);
+                    }
+                }
+            }
+        }
+        Ok(output)
     }
 
     /// Execute a synchronous UI handler against staged mutable captures.
@@ -3919,6 +4285,12 @@ impl Interpreter {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
         };
+        if let Value::Pointer(pointer) = value {
+            value = pointer
+                .lock()
+                .map_err(|_| RuntimeError::Panic("mutable capture lock poisoned".to_string()))?
+                .clone();
+        }
         for step in path {
             value = match (step, value) {
                 (LValueStep::Field(field), Value::Struct { fields, .. }) => {
@@ -3979,7 +4351,24 @@ impl Interpreter {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
         };
+        let captured_pointer = match (&root, &value) {
+            (LValueRoot::Binding(_), Value::Pointer(pointer)) => Some(pointer.clone()),
+            _ => None,
+        };
+        if let Some(pointer) = &captured_pointer {
+            value = pointer
+                .lock()
+                .map_err(|_| RuntimeError::Panic("mutable capture lock poisoned".to_string()))?
+                .clone();
+        }
         Self::set_lvalue_path(&mut value, &path, updated)?;
+        if let Some(pointer) = captured_pointer {
+            *pointer
+                .lock()
+                .map_err(|_| RuntimeError::Panic("mutable capture lock poisoned".to_string()))? =
+                value;
+            return Ok(());
+        }
         match root {
             LValueRoot::Binding(name) => {
                 if !scope.assign(&name, value.clone()) {
@@ -5943,7 +6332,7 @@ surface CounterView(counter: Counter):
             counter.value: counter.value + 1
     button(label: "Reject"):
         on tap [&mut counter](_event):
-            counter.value: counter.value + 10
+            counter.value += 10
             return Err(UiError.Failed)
 "#;
         let mut sink = DiagnosticSink::new();
@@ -5998,6 +6387,118 @@ surface CounterView(counter: Counter):
             panic!("expected rolled-back model value");
         };
         assert!(matches!(fields.get("value"), Some(Value::Int(2))));
+    }
+
+    #[test]
+    fn ui_bind_expands_keyed_rows_and_captures_current_row_values() {
+        let source = r#"import @ui
+archetype Entry:
+    id: Int
+    label: String
+model Catalog:
+    entries: List[Entry] <- [Entry(id: 1, label: "first"), Entry(id: 2, label: "second")]
+    selected_id: Int <- 0
+    query: String <- ""
+surface View(catalog: Catalog):
+    lazy_column(gap: Space.Small):
+        for entry in catalog.entries key entry.id:
+            row():
+                text(value: entry.label)
+                button(label: "Select"):
+                    on tap [&mut catalog, copy entry.id as id](_event):
+                        catalog.selected_id: id
+    text_field(value: catalog.query, label: "Query"):
+        on change [&mut catalog](change):
+            catalog.query: change.value
+bind View(Catalog):
+    window(title: "Catalog", width: 800.0, height: 600.0)
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(
+            sink.diagnostics()
+                .iter()
+                .all(|diagnostic| diagnostic.code.as_deref() == Some("E0210")),
+            "unexpected UI diagnostics: {:#?}",
+            sink.diagnostics()
+        );
+
+        let interp = Interpreter::new();
+        let mut session = interp
+            .mount_ui_bind(&module, 0, &mut sink)
+            .expect("typed bind should mount");
+        let mount = session.mount();
+        assert_eq!(mount.surface, "View");
+        assert_eq!(mount.model, "Catalog");
+        assert!(matches!(mount.title, Some(Value::String(ref title)) if title == "Catalog"));
+        assert!(matches!(mount.width, Some(Value::Float(width)) if width == 800.0));
+        assert!(matches!(mount.height, Some(Value::Float(height)) if height == 600.0));
+        assert_eq!(mount.nodes.len(), 2);
+        assert_eq!(mount.nodes[0].component, "lazy_column");
+        assert!(matches!(
+            mount.nodes[0].properties.get("gap"),
+            Some(Value::String(gap)) if gap == "Small"
+        ));
+        assert_eq!(mount.nodes[0].children.len(), 2);
+        assert_eq!(mount.nodes[0].children[0].key, Some(UiNodeKey::Int(1)));
+        assert_eq!(mount.nodes[0].children[1].key, Some(UiNodeKey::Int(2)));
+        assert_eq!(mount.nodes[0].children[0].component, "row");
+        assert_eq!(mount.nodes[0].children[0].children.len(), 2);
+        let select = &mount.nodes[0].children[0].children[1];
+        assert_eq!(select.component, "button");
+        assert_eq!(select.events.len(), 1);
+        assert!(matches!(
+            select.events[0].captures.get("catalog"),
+            Some(Value::Struct { name, .. }) if name == "Catalog"
+        ));
+        assert!(matches!(
+            select.events[0].captures.get("id"),
+            Some(Value::Int(1))
+        ));
+        assert_eq!(mount.nodes[1].component, "text_field");
+        assert_eq!(mount.nodes[1].events.len(), 1);
+        assert!(matches!(
+            mount.nodes[1].events[0].captures.get("catalog"),
+            Some(Value::Struct { name, .. }) if name == "Catalog"
+        ));
+
+        let outcome = session
+            .dispatch(
+                &[0, 0, 1],
+                0,
+                Some(Value::Struct {
+                    name: "TapEvent".to_string(),
+                    fields: HashMap::new(),
+                }),
+                &mut sink,
+            )
+            .expect("row event should commit a model update");
+        assert!(matches!(outcome, UiEventOutcome::Committed(_)));
+        assert_eq!(session.state_version(), 1);
+        let Value::Struct { fields, .. } = &session.mount().model_value else {
+            panic!("expected updated model");
+        };
+        assert!(matches!(fields.get("selected_id"), Some(Value::Int(1))));
+
+        session
+            .dispatch(
+                &[0, 1, 1],
+                0,
+                Some(Value::Struct {
+                    name: "TapEvent".to_string(),
+                    fields: HashMap::new(),
+                }),
+                &mut sink,
+            )
+            .expect("rebuilt row event should use the current capture");
+        let Value::Struct { fields, .. } = &session.mount().model_value else {
+            panic!("expected updated model after second row event");
+        };
+        assert!(matches!(fields.get("selected_id"), Some(Value::Int(2))));
+        assert_eq!(session.state_version(), 2);
     }
 
     #[test]
