@@ -531,7 +531,7 @@ fn parity_task_refused_on_vm() {
     let path = write_source(
         &dir,
         "task_vm_refusal",
-        "task w():\n    1\nfn main():\n    await w()\n",
+        "task w():\n    print(\"\")\nfn main():\n    await w()\n",
     );
     let path_str = path.to_string_lossy().to_string();
     let run = run_cli_in(&dir, &["run", &path_str]);
