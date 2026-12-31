@@ -131,6 +131,174 @@ impl<E: fmt::Display> fmt::Display for TransactionFailure<E> {
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for TransactionFailure<E> {}
 
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum NodeKey {
+    Int(i64),
+    String(String),
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct NodeId {
+    value: u64,
+    generation: u64,
+}
+
+impl NodeId {
+    pub fn value(self) -> u64 {
+        self.value
+    }
+
+    pub fn generation(self) -> u64 {
+        self.generation
+    }
+}
+
+/// One immutable component description passed into reconciliation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NodeDescription {
+    pub component: String,
+    pub key: Option<NodeKey>,
+    /// Property values use the native ABI word representation.
+    pub properties: BTreeMap<String, u64>,
+    pub children: Vec<NodeDescription>,
+}
+
+/// Retained identity and latest description for one component instance.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RetainedNode {
+    id: NodeId,
+    component: String,
+    key: Option<NodeKey>,
+    properties: BTreeMap<String, u64>,
+    children: Vec<RetainedNode>,
+}
+
+impl RetainedNode {
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+
+    pub fn component(&self) -> &str {
+        &self.component
+    }
+
+    pub fn key(&self) -> Option<&NodeKey> {
+        self.key.as_ref()
+    }
+
+    pub fn properties(&self) -> &BTreeMap<String, u64> {
+        &self.properties
+    }
+
+    pub fn children(&self) -> &[RetainedNode] {
+        &self.children
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReconcileError {
+    DuplicateSiblingKey(NodeKey),
+    NodeIdExhausted,
+}
+
+impl fmt::Display for ReconcileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateSiblingKey(key) => {
+                write!(f, "duplicate UI sibling key {key:?}")
+            }
+            Self::NodeIdExhausted => f.write_str("UI node identity space is exhausted"),
+        }
+    }
+}
+
+impl std::error::Error for ReconcileError {}
+
+/// Reconciles immutable descriptions into retained, stable component identities.
+#[derive(Debug)]
+pub struct Reconciler {
+    next_node_id: Option<u64>,
+}
+
+impl Default for Reconciler {
+    fn default() -> Self {
+        Self {
+            next_node_id: Some(1),
+        }
+    }
+}
+
+impl Reconciler {
+    pub fn reconcile(
+        &mut self,
+        current: &[RetainedNode],
+        next: &[NodeDescription],
+    ) -> Result<Vec<RetainedNode>, ReconcileError> {
+        validate_sibling_keys(next)?;
+        let mut next_node_id = self.next_node_id;
+        let result = reconcile_level(current, next, &mut next_node_id)?;
+        self.next_node_id = next_node_id;
+        Ok(result)
+    }
+}
+
+fn validate_sibling_keys(nodes: &[NodeDescription]) -> Result<(), ReconcileError> {
+    let mut keys = std::collections::HashSet::new();
+    for node in nodes {
+        if let Some(key) = &node.key {
+            if !keys.insert(key) {
+                return Err(ReconcileError::DuplicateSiblingKey(key.clone()));
+            }
+        }
+        validate_sibling_keys(&node.children)?;
+    }
+    Ok(())
+}
+
+fn reconcile_level(
+    current: &[RetainedNode],
+    next: &[NodeDescription],
+    next_node_id: &mut Option<u64>,
+) -> Result<Vec<RetainedNode>, ReconcileError> {
+    next.iter()
+        .enumerate()
+        .map(|(index, description)| {
+            let previous = current.iter().find(|node| {
+                description.key.is_some()
+                    && node.key == description.key
+                    && node.component == description.component
+            });
+            let previous = previous.or_else(|| {
+                description
+                    .key
+                    .is_none()
+                    .then(|| current.get(index))
+                    .flatten()
+                    .filter(|node| node.key.is_none() && node.component == description.component)
+            });
+            let id = match previous {
+                Some(node) => node.id,
+                None => {
+                    let value = next_node_id.ok_or(ReconcileError::NodeIdExhausted)?;
+                    *next_node_id = value.checked_add(1);
+                    NodeId {
+                        value,
+                        generation: 1,
+                    }
+                }
+            };
+            let old_children = previous.map_or(&[][..], |node| node.children.as_slice());
+            Ok(RetainedNode {
+                id,
+                component: description.component.clone(),
+                key: description.key.clone(),
+                properties: description.properties.clone(),
+                children: reconcile_level(old_children, &description.children, next_node_id)?,
+            })
+        })
+        .collect()
+}
+
 /// Supplies monotonic timestamps in nanoseconds for request-to-vsync tracing.
 pub trait FrameClock {
     fn now_ns(&self) -> u64;
@@ -528,6 +696,101 @@ impl<C: FrameClock> FrameScheduler<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn node(
+        component: &str,
+        key: Option<NodeKey>,
+        properties: BTreeMap<String, u64>,
+        children: Vec<NodeDescription>,
+    ) -> NodeDescription {
+        NodeDescription {
+            component: component.to_string(),
+            key,
+            properties,
+            children,
+        }
+    }
+
+    fn keyed_row(key: i64, label: u64) -> NodeDescription {
+        node(
+            "row",
+            Some(NodeKey::Int(key)),
+            BTreeMap::from([("label".to_string(), label)]),
+            vec![node("text", None, BTreeMap::new(), vec![])],
+        )
+    }
+
+    #[test]
+    fn keyed_reconciliation_preserves_identity_on_insert_and_reorder() {
+        let mut reconciler = Reconciler::default();
+        let first = reconciler
+            .reconcile(
+                &[],
+                &[node(
+                    "column",
+                    None,
+                    BTreeMap::new(),
+                    vec![keyed_row(1, 10), keyed_row(2, 20)],
+                )],
+            )
+            .unwrap();
+        let first_root = first[0].id();
+        let first_row = first[0].children()[0].id();
+        let second_row = first[0].children()[1].id();
+        let second_row_text = first[0].children()[1].children()[0].id();
+
+        let next = reconciler
+            .reconcile(
+                &first,
+                &[node(
+                    "column",
+                    None,
+                    BTreeMap::new(),
+                    vec![keyed_row(2, 21), keyed_row(3, 30), keyed_row(1, 11)],
+                )],
+            )
+            .unwrap();
+
+        let children = next[0].children();
+        assert_eq!(next[0].id(), first_root);
+        assert_eq!(children[0].key(), Some(&NodeKey::Int(2)));
+        assert_eq!(children[0].id(), second_row);
+        assert_eq!(children[0].children()[0].id(), second_row_text);
+        assert_eq!(children[0].properties()["label"], 21);
+        assert_ne!(children[1].id(), first_row);
+        assert_eq!(children[2].id(), first_row);
+    }
+
+    #[test]
+    fn duplicate_keys_reject_nested_tree_without_consuming_identity() {
+        let duplicate_rows = vec![keyed_row(7, 1), keyed_row(7, 2)];
+        let description = [node("column", None, BTreeMap::new(), duplicate_rows)];
+        let mut reconciler = Reconciler::default();
+
+        assert_eq!(
+            reconciler.reconcile(&[], &description),
+            Err(ReconcileError::DuplicateSiblingKey(NodeKey::Int(7)))
+        );
+        let valid = reconciler
+            .reconcile(&[], &[node("text", None, BTreeMap::new(), vec![])])
+            .unwrap();
+        assert_eq!(valid[0].id().value(), 1);
+    }
+
+    #[test]
+    fn keyed_component_kind_change_replaces_identity() {
+        let mut reconciler = Reconciler::default();
+        let key = Some(NodeKey::String("control".to_string()));
+        let first = reconciler
+            .reconcile(&[], &[node("button", key.clone(), BTreeMap::new(), vec![])])
+            .unwrap();
+        let next = reconciler
+            .reconcile(&first, &[node("text_input", key, BTreeMap::new(), vec![])])
+            .unwrap();
+
+        assert_ne!(next[0].id(), first[0].id());
+        assert_eq!(next[0].id().generation(), 1);
+    }
 
     #[test]
     fn model_transactions_stage_reads_and_commit_together() {
