@@ -488,6 +488,72 @@ fn validate_ui_diagnostics(sink: &DiagnosticSink) -> std::result::Result<(), Run
     Ok(())
 }
 
+fn validate_ui_event_payload(value: &Value, ty: &hir::Ty) -> std::result::Result<(), RuntimeError> {
+    let matches_record = |expected: &str| match value {
+        Value::Struct { name, fields } if name == expected => Some(fields),
+        _ => None,
+    };
+    let valid =
+        match ty {
+            hir::Ty::Named(name, args) if name == "TapEvent" => {
+                matches_record(name).is_some_and(HashMap::is_empty) && args.is_empty()
+            }
+            hir::Ty::Named(name, args) if name == "ChangeEvent" && args.len() == 1 => {
+                matches_record(name).is_some_and(|fields| {
+                    fields.len() == 1
+                        && fields
+                            .get("value")
+                            .is_some_and(|value| ui_payload_value_matches(value, &args[0]))
+                })
+            }
+            hir::Ty::Named(name, args) if name == "SubmitEvent" => matches_record(name)
+                .is_some_and(|fields| {
+                    args.is_empty()
+                        && fields.len() == 1
+                        && matches!(fields.get("value"), Some(Value::String(_)))
+                }),
+            hir::Ty::Named(name, args) if name == "FocusEvent" => {
+                matches_record(name).is_some_and(|fields| {
+                    args.is_empty()
+                        && fields.len() == 1
+                        && matches!(fields.get("focused"), Some(Value::Bool(_)))
+                })
+            }
+            hir::Ty::Named(name, args) if name == "PointerEvent" => matches_record(name)
+                .is_some_and(|fields| {
+                    args.is_empty()
+                        && fields.len() == 2
+                        && fields
+                            .get("x")
+                            .is_some_and(|value| ui_payload_value_matches(value, &hir::Ty::Float))
+                        && fields
+                            .get("y")
+                            .is_some_and(|value| ui_payload_value_matches(value, &hir::Ty::Float))
+                }),
+            _ => false,
+        };
+    if valid {
+        Ok(())
+    } else {
+        Err(RuntimeError::Panic(format!(
+            "UI event payload does not match `{ty}`"
+        )))
+    }
+}
+
+fn ui_payload_value_matches(value: &Value, ty: &hir::Ty) -> bool {
+    match (value, ty) {
+        (Value::Bool(_), hir::Ty::Bool)
+        | (Value::Int(_), hir::Ty::Int | hir::Ty::Int8 | hir::Ty::Int16 | hir::Ty::Int32)
+        | (Value::Int(_), hir::Ty::UInt | hir::Ty::UInt8 | hir::Ty::UInt16 | hir::Ty::UInt32)
+        | (Value::String(_), hir::Ty::String) => true,
+        (Value::Float(value), hir::Ty::Float | hir::Ty::Float32) => value.is_finite(),
+        (Value::Char(_), hir::Ty::Char) => true,
+        (Value::Struct { name, .. }, hir::Ty::Named(expected, _)) => name == expected,
+        _ => false,
+    }
+}
+
 fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
     match (value, ty) {
         (
@@ -1773,7 +1839,10 @@ impl Interpreter {
         }
 
         match (&event.parameter, payload) {
-            (Some((name, _)), Some(value)) => scope.define(name.clone(), value),
+            (Some((name, ty)), Some(value)) => {
+                validate_ui_event_payload(&value, ty)?;
+                scope.define(name.clone(), value);
+            }
             (Some((name, _)), None) => return Err(RuntimeError::Undefined(name.clone())),
             (None, Some(_)) => {
                 return Err(RuntimeError::Panic(
@@ -6486,6 +6555,35 @@ bind View(Catalog):
             mount.nodes[2].events[0].captures.get("catalog"),
             Some(Value::Struct { name, .. }) if name == "Catalog"
         ));
+
+        let invalid_payload = session.dispatch(
+            &[0, 0, 1],
+            0,
+            Some(Value::String("not a tap payload".to_string())),
+            &mut sink,
+        );
+        assert!(matches!(
+            invalid_payload,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI event payload does not match `TapEvent`")
+        ));
+        assert_eq!(session.state_version(), 0);
+
+        let invalid_change = session.dispatch(
+            &[2],
+            0,
+            Some(Value::Struct {
+                name: "ChangeEvent".to_string(),
+                fields: HashMap::from([("value".to_string(), Value::Int(1))]),
+            }),
+            &mut sink,
+        );
+        assert!(matches!(
+            invalid_change,
+            Err(RuntimeError::Panic(message))
+                if message.contains("UI event payload does not match `ChangeEvent[String]`")
+        ));
+        assert_eq!(session.state_version(), 0);
 
         let outcome = session
             .dispatch(
