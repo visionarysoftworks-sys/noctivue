@@ -45,7 +45,7 @@ derive shout(text: String) -> String:
 import util
 
 shift main():
-    println(shout("hi"))
+    println(util::shout("hi"))
 ```
 
 Run it from the project root:
@@ -146,9 +146,10 @@ Output:
 Use `::` to walk the path in `import` and to qualify the call. The module is
 named `ops` because that is the file name.
 
-## Exporting types
+## Public and private declarations
 
-Structs and enums need `export` too:
+Top-level declarations are public by default, including types and functions.
+Use `private` only for helpers that should stay inside their module:
 
 ```nv
 // lib/shop.nv
@@ -168,6 +169,9 @@ derive discount(category: Category) -> Int:
     route category:
         Category.Food: 10
         Category.Tool: 0
+
+private derive internal_code(item: Item) -> Int:
+    item.price
 ```
 
 ```nv
@@ -175,8 +179,8 @@ derive discount(category: Category) -> Int:
 import shop
 
 shift main():
-    let tea: Item(name: "tea", price: 3, category: Category.Food)
-    println("{line_total(tea, 5) - discount(tea.category)}")
+    let tea: shop::Item(name: "tea", price: 3, category: shop::Category.Food)
+    println("{shop::line_total(tea, 5) - shop::discount(tea.category)}")
 ```
 
 Output:
@@ -185,8 +189,8 @@ Output:
 5
 ```
 
-The imported struct, enum, variants, and functions all resolve through
-`import shop`.
+The imported declarations are available through the `shop` module namespace;
+no `export` marker is required.
 
 ## Imports are top-level
 
@@ -207,7 +211,7 @@ Only the program's entry file needs `shift main`. Module files expose public
 declarations to importers and are not run on their own.
 
 ```text
-lib/main.nv   -> has main()
+lib/main.nv   -> has shift main()
 lib/util.nv   -> provides public functions used by main
 ```
 
