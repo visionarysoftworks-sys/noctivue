@@ -111,7 +111,7 @@ export struct PreField:
 // should not import them. They are defined above their callers because
 // the resolver is single-pass.
 /// INTERNAL — `i` when it is a real index, otherwise `fallback`.
-export fn or_fallback(i: Int, fallback: Int) -> Int:
+derive or_fallback(i: Int, fallback: Int) -> Int:
     if i < 0:
         fallback
     else:
