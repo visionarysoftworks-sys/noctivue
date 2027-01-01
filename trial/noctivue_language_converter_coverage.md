@@ -4,28 +4,34 @@ Status: **limited AST-driven converter prototype**. `noct convert --report
 <file.nv>` parses explicitly selected files, reports top-level AST item counts
 and parser diagnostics, and proposes conservative changes. `noct convert
 --apply <file.nv> --output <new-file.nv>` writes a separate reparsed copy and
-never overwrites the input. The supported automatic conversions currently
-include a legacy `fn`
-whose body is a single result expression (an expression body, expression
-statement, or single `return`) composed of literals, parameters, pure
-conditionals with value-producing branches, and a whitelist of pure operators
-with primitive signatures; it preserves public/private visibility. It also
-converts non-generic, non-C-layout structs with nonempty bodies and supported
-field types to `archetype`, preserving public/private visibility. A pure
-function whose entire body is one `match` statement is also converted when it
-has only supported literal patterns, a final wildcard arm, no guards, and
-pure expression-valued arms; `match` becomes `route` and `_` becomes
-`otherwise`. Duplicate literals, unsupported patterns, missing fallback
-arms, and non-expression arms require manual review. Other functions and
-legacy enums, traits, impls, tasks, aliases, constants, statics, modules, UI
-declarations, re-exports, and unresolved bare declarations are left unchanged
-with a manual-review reason; `--apply` exits unsuccessfully if any such item
-remains.
+never overwrites the input.
+
+Automatic conversions currently include non-generic, non-C-layout structs
+with nonempty bodies and supported field types; public/private visibility is
+preserved. Functions are converted only when the converter proves the body
+pure: supported cases include a single result expression or return, pure
+conditionals with value-producing branches, exhaustive literal `match`
+statements (rewritten as `route`), and blocks with primitive local `let`/`var`
+declarations, plain-name assignments to local mutable variables, pure
+`for`/`while` loops over proven-pure expressions, and a final pure result.
+Loop bodies are limited to local assignments, nested pure control flow, and
+pure expression statements; loop-local declarations and effectful calls
+remain for manual review. Only supported local statement separators are
+rewritten; compound assignments, non-local assignment targets, non-primitive
+locals, effectful bodies, and unsupported expressions also remain for manual
+review. Function visibility is preserved. Duplicate match literals,
+unsupported patterns, missing fallback arms, and non-expression arms also
+require manual review. Legacy enums, traits, impls, tasks, aliases, constants,
+statics, modules, UI declarations, re-exports, and unresolved bare
+declarations are left unchanged with a manual-review reason; `--apply` exits
+unsuccessfully if any such item remains.
+
 The output status names the conversion as a supported subset, not a completed
 file migration. This is not a migration result.
 The prototype does not yet classify every legacy AST item or produce a
-repository-wide inventory. The inventory and coverage evidence below remain
-requirements for the complete converter before the old grammar is removed.
+repository-wide inventory. Converter tests and package-specific reports
+provide only partial coverage evidence; the inventory and complete coverage
+report below remain requirements before the old grammar is removed.
 
 ## Baseline
 
@@ -55,10 +61,10 @@ release. Generated build output is excluded unless it is checked in as source.
 
 ## Construct coverage matrix
 
-Coverage is currently **not measured**: there is no new-grammar converter. Each
-construct must be recognized by the converter and assigned one of these
-outcomes: converted automatically, converted with a review warning, blocked
-for manual rewrite, or excluded with a documented reason.
+Coverage is **not measured repository-wide**. Each construct must be
+recognized by the converter and assigned one of these outcomes: converted
+automatically, converted with a review warning, blocked for manual rewrite,
+or excluded with a documented reason.
 
 | Legacy construct family | Planned conversion rule | Review/blocked conditions |
 | --- | --- | --- |

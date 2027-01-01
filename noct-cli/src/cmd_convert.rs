@@ -812,6 +812,17 @@ fn local_statement_edits(
     source: &str,
 ) -> Result<Vec<SourceEdit>, &'static str> {
     let mut edits = Vec::new();
+    local_statement_edits_in_block(function_name, block, tokens, source, &mut edits)?;
+    Ok(edits)
+}
+
+fn local_statement_edits_in_block(
+    function_name: &str,
+    block: &compiler::ast::Block,
+    tokens: &[Spanned<Token>],
+    source: &str,
+    edits: &mut Vec<SourceEdit>,
+) -> Result<(), &'static str> {
     for statement in &block.stmts {
         let (name, span, search_start, replacement) = match statement {
             Stmt::Let(declaration) => (
@@ -835,7 +846,53 @@ fn local_statement_edits(
                 };
                 (target_name.as_str(), &assignment.span, target_span.end, ":")
             }
-            _ => continue,
+            _ => {
+                match statement {
+                    Stmt::If(conditional) => {
+                        local_statement_edits_in_block(
+                            function_name,
+                            &conditional.then_block,
+                            tokens,
+                            source,
+                            edits,
+                        )?;
+                        for (_, block) in &conditional.else_if_clauses {
+                            local_statement_edits_in_block(
+                                function_name,
+                                block,
+                                tokens,
+                                source,
+                                edits,
+                            )?;
+                        }
+                        if let Some(block) = &conditional.else_block {
+                            local_statement_edits_in_block(
+                                function_name,
+                                block,
+                                tokens,
+                                source,
+                                edits,
+                            )?;
+                        }
+                    }
+                    Stmt::While(statement) => local_statement_edits_in_block(
+                        function_name,
+                        &statement.body,
+                        tokens,
+                        source,
+                        edits,
+                    )?,
+                    Stmt::For(statement) => local_statement_edits_in_block(
+                        function_name,
+                        &statement.body,
+                        tokens,
+                        source,
+                        edits,
+                    )?,
+                    _ => {}
+                }
+                continue;
+            }
         };
         let Some(operator) = tokens.iter().find(|token| {
             token.span.start >= search_start
@@ -857,7 +914,7 @@ fn local_statement_edits(
             replacement: replacement.to_string(),
         });
     }
-    Ok(edits)
+    Ok(())
 }
 
 fn is_primitive_type(ty: &TypeExpr) -> bool {
@@ -941,6 +998,25 @@ fn is_proven_pure_straightline_block(
                     return false;
                 }
             }
+            Stmt::While(statement) if !is_last => {
+                if !is_proven_pure(&statement.condition, &available)
+                    || !is_proven_pure_mutation_block(&statement.body, &available, &mutable)
+                {
+                    return false;
+                }
+            }
+            Stmt::For(statement) if !is_last => {
+                if available.contains(&statement.binding)
+                    || !is_proven_pure(&statement.iterable, &available)
+                {
+                    return false;
+                }
+                let mut loop_available = available.clone();
+                loop_available.insert(statement.binding.clone());
+                if !is_proven_pure_mutation_block(&statement.body, &loop_available, &mutable) {
+                    return false;
+                }
+            }
             Stmt::Expr(expression) if is_last => {
                 return is_proven_pure(expression, &available);
             }
@@ -959,6 +1035,53 @@ fn is_proven_pure_straightline_block(
         }
     }
     false
+}
+
+fn is_proven_pure_mutation_block(
+    block: &compiler::ast::Block,
+    available: &HashSet<String>,
+    mutable: &HashSet<String>,
+) -> bool {
+    block.stmts.iter().all(|statement| match statement {
+        Stmt::Assign(assignment) => {
+            let Expr::Ident(name, _) = &assignment.target else {
+                return false;
+            };
+            assignment.op == compiler::ast::AssignOp::Eq
+                && mutable.contains(name)
+                && is_proven_pure(&assignment.value, available)
+        }
+        Stmt::If(conditional) => {
+            is_proven_pure(&conditional.condition, available)
+                && is_proven_pure_mutation_block(&conditional.then_block, available, mutable)
+                && conditional
+                    .else_if_clauses
+                    .iter()
+                    .all(|(condition, block)| {
+                        is_proven_pure(condition, available)
+                            && is_proven_pure_mutation_block(block, available, mutable)
+                    })
+                && conditional.else_block.as_ref().map_or(true, |block| {
+                    is_proven_pure_mutation_block(block, available, mutable)
+                })
+        }
+        Stmt::While(statement) => {
+            is_proven_pure(&statement.condition, available)
+                && is_proven_pure_mutation_block(&statement.body, available, mutable)
+        }
+        Stmt::For(statement) => {
+            if available.contains(&statement.binding)
+                || !is_proven_pure(&statement.iterable, available)
+            {
+                return false;
+            }
+            let mut loop_available = available.clone();
+            loop_available.insert(statement.binding.clone());
+            is_proven_pure_mutation_block(&statement.body, &loop_available, mutable)
+        }
+        Stmt::Expr(expression) => is_proven_pure(expression, available),
+        _ => false,
+    })
 }
 
 fn is_proven_pure_match(statement: &MatchStmt, parameters: &HashSet<String>) -> bool {
@@ -1021,6 +1144,9 @@ fn is_proven_pure(expression: &Expr, parameters: &HashSet<String>) -> bool {
     match expression {
         Expr::Literal(_, _) => true,
         Expr::Ident(name, _) => parameters.contains(name),
+        Expr::Range(range) => {
+            is_proven_pure(&range.start, parameters) && is_proven_pure(&range.end, parameters)
+        }
         Expr::BinOp(binary) => {
             matches!(
                 binary.op,

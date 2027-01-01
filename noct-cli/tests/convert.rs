@@ -362,6 +362,78 @@ fn report_keeps_immutable_local_assignment_for_manual_review() {
 }
 
 #[test]
+fn apply_converts_pure_loops_with_local_mutation() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    let source = "export fn sum_range(n: Int) -> Int:\n    var total: Int = 0\n    for value in 0..n:\n        total = total + value\n    total\n\nexport fn sum_to(n: Int) -> Int:\n    var total: Int = 0\n    var i: Int = 0\n    while i < n:\n        total = total + i\n        i = i + 1\n    total\n\nshift main():\n    println(\"{sum_range(5)}\")\n    println(\"{sum_to(5)}\")\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "conversion failed; stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let converted = std::fs::read_to_string(&output_path).expect("read converted source");
+    assert!(converted.contains("derive sum_range"));
+    assert!(converted.contains("total: total + value"));
+    assert!(converted.contains("derive sum_to"));
+    assert!(converted.contains("i: i + 1"));
+
+    let execution = run(&dir, &["run", output_path.to_str().expect("path is UTF-8")]);
+    assert_eq!(
+        execution.status.code(),
+        Some(0),
+        "converted program failed: {}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&execution.stdout), "10\n10\n");
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn report_keeps_effects_inside_pure_local_loops_for_review() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let source = "fn announce(n: Int) -> Int:\n    var i: Int = 0\n    while i < n:\n        println(\"{i}\")\n        i = i + 1\n    i\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--report",
+            source_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "report failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert_eq!(report["summary"]["automatic_conversion_candidates"], 0);
+    assert_eq!(report["summary"]["manual_review_items"], 1);
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn apply_converts_pure_conditional_expression() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");
