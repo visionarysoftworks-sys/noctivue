@@ -1,4 +1,4 @@
-struct Settings:
+private archetype Settings:
     dark_mode: Bool
     notifications: Bool
     language: String

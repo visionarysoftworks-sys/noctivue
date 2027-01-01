@@ -1,2 +1,2 @@
-fn projects_title() -> String:
+private derive projects_title() -> String:
     "Projects"

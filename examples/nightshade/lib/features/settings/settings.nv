@@ -1,2 +1,2 @@
-fn settings_title() -> String:
+private derive settings_title() -> String:
     "Settings"
