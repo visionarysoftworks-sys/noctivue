@@ -207,31 +207,31 @@ export fn stringify(value: Value) -> String:
             out + "\}"
 
 /// INTERNAL - a JSON string literal for `text`, escapes included.
-export fn quote(text: String) -> String:
-    var out = "\""
+derive quote(text: String) -> String:
+    var out: "\""
     for c in text:
         if c == '"':
-            out = out + "\\\""
+            out: out + "\\\""
         else:
             if c == '\\':
-                out = out + "\\\\"
+                out: out + "\\\\"
             else:
                 if c == '\n':
-                    out = out + "\\n"
+                    out: out + "\\n"
                 else:
                     if c == '\r':
-                        out = out + "\\r"
+                        out: out + "\\r"
                     else:
                         if c == '\t':
-                            out = out + "\\t"
+                            out: out + "\\t"
                         else:
-                            let code = ascii::ascii_code(c)
+                            let code: ascii::ascii_code(c)
                             if code >= 0 && code < 32:
-                                let high = ascii::hex_digit(code / 16)
-                                let low = ascii::hex_digit(code % 16)
-                                out = out + "\\u00" + high + low
+                                let high: ascii::hex_digit(code / 16)
+                                let low: ascii::hex_digit(code % 16)
+                                out: out + "\\u00" + high + low
                             else:
-                                out = out + "{c}"
+                                out: out + "{c}"
     out + "\""
 
 /// Every structural problem in `value`, as human-readable messages.
