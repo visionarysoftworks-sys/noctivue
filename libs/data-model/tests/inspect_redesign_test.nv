@@ -1,0 +1,20 @@
+import inspect
+import value
+
+shift main():
+    let empty: [value::Value] = []
+    let empty_array: value::array_value(empty)
+    assert(inspect::depth_of(empty_array) == 1, "empty container depth")
+    assert(inspect::size_of(empty_array) == 1, "empty container size")
+    let items = [value::int_value(2), value::bool_value(true)]
+    let nested: value::array_value(items)
+    let z: value::field("z", nested)
+    let a: value::field("a", value::null_value())
+    let object: value::object_value([z, a])
+    assert(inspect::depth_of(object) == 2, "nested object depth")
+    assert(inspect::size_of(object) == 5, "nested object value count")
+    assert(
+    inspect::render_debug(object) == "\{\"z\": [int(2), true], \"a\": null\}",
+    "debug rendering preserves field order",
+)
+    println("inspect redesign: ok")
