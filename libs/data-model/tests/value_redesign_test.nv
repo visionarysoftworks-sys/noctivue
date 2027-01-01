@@ -42,4 +42,9 @@ shift main():
     }
     assert(value::length(value::text_value("aé")) == 2, "text length counts characters")
     assert(value::entries(integer).length == 0, "entries is empty for scalars")
+    assert(value::equals(value::int_value(1), value::int_value(1)), "structural equality")
+    assert(
+    !value::equals(value::int_value(1), value::bool_value(true)),
+    "equality distinguishes value kinds",
+)
     println("value redesign: ok")

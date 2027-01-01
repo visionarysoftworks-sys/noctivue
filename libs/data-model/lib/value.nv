@@ -312,78 +312,100 @@ derive is_empty(value: Value) -> Bool:
 ## `Float(1.0)`.
 ##
 ## Both inputs are consumed.
-export fn equals(a: Value, b: Value) -> Bool:
-    match a:
-        Null():
-            match b:
-                Null(): true
-                _: false
-        Bool(a_value):
-            match b:
-                Bool(b_value): a_value == b_value
-                _: false
-        Int(a_value):
-            match b:
-                Int(b_value): a_value == b_value
-                _: false
-        Float(a_value):
-            match b:
-                Float(b_value): a_value == b_value
-                _: false
-        Text(a_value):
-            match b:
-                Text(b_value): a_value == b_value
-                _: false
-        Bytes(a_items):
-            match b:
-                Bytes(b_items): int_list_equals(a_items, b_items)
-                _: false
-        Array(a_items):
-            match b:
-                Array(b_items): value_list_equals(a_items, b_items)
-                _: false
-        Object(a_fields):
-            match b:
-                Object(b_fields): fields_equal(a_fields, b_fields)
-                _: false
+derive equals(a: Value, b: Value) -> Bool:
+    route a: {
+        Value.Null(): {
+            route b: {
+                Value.Null(): true
+                otherwise: false
+            }
+        }
+        Value.Bool(a_value): {
+            route b: {
+                Value.Bool(b_value): a_value == b_value
+                otherwise: false
+            }
+        }
+        Value.Int(a_value): {
+            route b: {
+                Value.Int(b_value): a_value == b_value
+                otherwise: false
+            }
+        }
+        Value.Float(a_value): {
+            route b: {
+                Value.Float(b_value): a_value == b_value
+                otherwise: false
+            }
+        }
+        Value.Text(a_value): {
+            route b: {
+                Value.Text(b_value): a_value == b_value
+                otherwise: false
+            }
+        }
+        Value.Bytes(a_items): {
+            route b: {
+                Value.Bytes(b_items): int_list_equals(a_items, b_items)
+                otherwise: false
+            }
+        }
+        Value.Array(a_items): {
+            route b: {
+                Value.Array(b_items): value_list_equals(a_items, b_items)
+                otherwise: false
+            }
+        }
+        Value.Object(a_fields): {
+            route b: {
+                Value.Object(b_fields): fields_equal(a_fields, b_fields)
+                otherwise: false
+            }
+        }
+    }
 
 ## INTERNAL - element-wise [`equals`] for two `[Int]` sequences.
-export fn int_list_equals(xs: [Int], ys: [Int]) -> Bool:
+derive int_list_equals(xs: [Int], ys: [Int]) -> Bool:
     if xs.length != ys.length:
         false
     else:
-        var same = true; var i = 0
+        var same: true
+        var i: 0
         while i < xs.length && same:
             if xs[i] != ys[i]:
-                same = false
-            i = i + 1
+                same: false
+            i: i + 1
         same
 
 ## INTERNAL - element-wise [`equals`] for two value arrays.
-export fn value_list_equals(xs: [Value], ys: [Value]) -> Bool:
+derive value_list_equals(xs: [Value], ys: [Value]) -> Bool:
     if xs.length != ys.length:
         false
     else:
-        var same = true; var i = 0
+        var same: true
+        var i: 0
         while i < xs.length && same:
-            let x = xs[i]; let y = ys[i]
+            let x: xs[i]
+            let y: ys[i]
             if !equals(x, y):
-                same = false
-            i = i + 1
+                same: false
+            i: i + 1
         same
 
 ## INTERNAL - field-wise [`equals`] for two objects, order included.
-export fn fields_equal(xs: [Field], ys: [Field]) -> Bool:
+derive fields_equal(xs: [Field], ys: [Field]) -> Bool:
     if xs.length != ys.length:
         false
     else:
-        var same = true; var i = 0
+        var same: true
+        var i: 0
         while i < xs.length && same:
             if xs[i].key != ys[i].key:
-                same = false
+                same: false
             else:
-                let x = xs[i].value; let y = ys[i].value
+                let x: xs[i].value
+                let y: ys[i].value
                 if !equals(x, y):
-                    same = false
-            i = i + 1
+                    same: false
+            i: i + 1
         same
