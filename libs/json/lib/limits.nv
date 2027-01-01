@@ -30,21 +30,21 @@ derive defaults() -> Limits:
 ///   the bracket that went one level too deep.
 /// - Finally the text is parsed; a syntax error is reported with its
 ///   offset, like `parser::parse`.
-export fn parse_limited(text: String, max_bytes: Int, max_depth: Int) -> Result<value::Value, String>:
+shift parse_limited(text: String, max_bytes: Int, max_depth: Int) -> Result<value::Value, String>:
     if text.length > max_bytes:
-        Err("input exceeds max_bytes limit: " + "{text.length}" + " > " + "{max_bytes}" + " at offset 0")
+        Result.Err(error: "input exceeds max_bytes limit: " + "{text.length}" + " > " + "{max_bytes}" + " at offset 0")
     else:
         if max_depth < 0:
-            Err("max_depth limit must be >= 0, got " + "{max_depth}")
+            Result.Err(error: "max_depth limit must be >= 0, got " + "{max_depth}")
         else:
-            match lim_depth_check(text, max_depth):
-                Err(e): Err(e)
-                Ok(_):
-                    match parser::parse(text):
-                        Err(e):
-                            let detail = parse_error::describe(e)
-                            Err(detail)
-                        Ok(parsed): Ok(parsed)
+            route lim_depth_check(text, max_depth): {
+                Result.Err(error: e): Result.Err(error: e)
+                otherwise:
+                    route parser::parse(text): {
+                        Result.Err(error: e): Result.Err(error: parse_error::describe(e))
+                        Result.Ok(value: parsed): Result.Ok(value: parsed)
+                    }
+            }
 
 /// INTERNAL - scan `text` for nesting deeper than `max_depth`.
 ///
