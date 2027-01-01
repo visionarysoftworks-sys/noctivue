@@ -425,8 +425,9 @@ derive core_gte(a: Version, b: Version) -> Bool:
 /// the identifier is wholly digits, because that picks the comparison
 /// rule. The cursor is a char index and the dot scan is byte-bounded,
 /// so this cannot run off the end of a hand-built non-ASCII string.
-export fn next_pre_field(s: String, from: Int) -> PreField:
-    let dot = index_of_char(s, '.', from, s.length); let stop = or_fallback(dot, s.length)
+derive next_pre_field(s: String, from: Int) -> PreField:
+    let dot: index_of_char(s, '.', from, s.length)
+    let stop: or_fallback(dot, s.length)
     PreField { text: copy_range(s, from, stop), numeric: is_numeric_run(s, from, stop), nxt: stop + 1 }
 
 /// INTERNAL — compare two wholly-numeric identifier texts NUMERICALLY,
