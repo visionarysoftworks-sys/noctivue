@@ -276,24 +276,24 @@ derive field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
 /// the position of the `-`, `+`, or the end of the string. Keeping the
 /// core in its own function is what lets the suffixes be parsed without
 /// the dot scan ever seeing a dot inside `rc.1`.
-export fn parse_core(s: String, start: Int, end: Int) -> Result<Version, String>:
-    let first_dot = index_of_char(s, '.', start, end)
+shift parse_core(s: String, start: Int, end: Int) -> Result<Version, String>:
+    let first_dot: index_of_char(s, '.', start, end)
     if first_dot < 0:
-        Err("not MAJOR.MINOR.PATCH: {s}")
+        Result.Err(error: "not MAJOR.MINOR.PATCH: {s}")
     else:
-        let second_dot = index_of_char(s, '.', first_dot + 1, end)
+        let second_dot: index_of_char(s, '.', first_dot + 1, end)
         if second_dot < 0:
-            Err("not MAJOR.MINOR.PATCH: {s}")
+            Result.Err(error: "not MAJOR.MINOR.PATCH: {s}")
         else:
             if index_of_char(s, '.', second_dot + 1, end) >= 0:
-                Err("too many fields (expected MAJOR.MINOR.PATCH): {s}")
+                Result.Err(error: "too many fields (expected MAJOR.MINOR.PATCH): {s}")
             else:
                 // Field ranges are absolute [start, end) index pairs,
                 // not lengths: minor spans first_dot+1 .. second_dot.
-                let major = field_value(s, start, first_dot)?
-                let minor = field_value(s, first_dot + 1, second_dot)?
-                let patch = field_value(s, second_dot + 1, end)?
-                Ok(Version { major: major, minor: minor, patch: patch, pre: "", build: "" })
+                let major: field_value(s, start, first_dot)?
+                let minor: field_value(s, first_dot + 1, second_dot)?
+                let patch: field_value(s, second_dot + 1, end)?
+                Result.Ok(value: Version { major: major, minor: minor, patch: patch, pre: "", build: "" })
 
 /// INTERNAL — the pre-release text for a `-` at `dash` running to
 /// `stop`, or `""` when `dash` is -1. Validation is the spec's: dotted
