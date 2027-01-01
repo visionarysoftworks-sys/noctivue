@@ -13,4 +13,15 @@ shift main():
     assert(value::is_bool(boolean), "bool predicate")
     assert(value::is_int(integer), "int predicate")
     assert(value::is_object(object), "object predicate")
+    route value::as_int(integer): {
+        Result.Ok(value: found): assert(found == 1, "as_int result payload")
+        Result.Err(error: message): assert(false, message)
+    }
+    let invalid: value::as_int(value::text_value("no"))
+    route invalid: {
+        Result.Ok(value: _): assert(false, "as_int accepts only integers")
+        Result.Err(error: message): {
+            assert(message == "as_int: expected int, got text", "as_int error")
+        }
+    }
     println("value redesign: ok")

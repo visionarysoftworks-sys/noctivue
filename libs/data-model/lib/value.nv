@@ -156,77 +156,83 @@ derive is_object(value: Value) -> Bool:
 # The actual kind is spelled out arm by arm because the value is consumed by
 # the match and cannot be inspected a second time.
 ## The `Int` inside an integer.
-export fn as_int(value: Value) -> Result[Int, String]:
-    match value:
-        Int(n): Ok(n)
-        Null(): Err("as_int: expected int, got null")
-        Bool(_): Err("as_int: expected int, got bool")
-        Float(_): Err("as_int: expected int, got float")
-        Text(_): Err("as_int: expected int, got text")
-        Bytes(_): Err("as_int: expected int, got bytes")
-        Array(_): Err("as_int: expected int, got array")
-        Object(_): Err("as_int: expected int, got object")
+derive as_int(value: Value) -> Result[Int, String]:
+    route value: {
+        Value.Int(n): Result.Ok(value: n)
+        Value.Null(): Result.Err(error: "as_int: expected int, got null")
+        Value.Bool(_): Result.Err(error: "as_int: expected int, got bool")
+        Value.Float(_): Result.Err(error: "as_int: expected int, got float")
+        Value.Text(_): Result.Err(error: "as_int: expected int, got text")
+        Value.Bytes(_): Result.Err(error: "as_int: expected int, got bytes")
+        Value.Array(_): Result.Err(error: "as_int: expected int, got array")
+        Value.Object(_): Result.Err(error: "as_int: expected int, got object")
+    }
 
 ## The `Float` inside a float.
-export fn as_float(value: Value) -> Result[Float, String]:
-    match value:
-        Float(x): Ok(x)
-        Null(): Err("as_float: expected float, got null")
-        Bool(_): Err("as_float: expected float, got bool")
-        Int(_): Err("as_float: expected float, got int")
-        Text(_): Err("as_float: expected float, got text")
-        Bytes(_): Err("as_float: expected float, got bytes")
-        Array(_): Err("as_float: expected float, got array")
-        Object(_): Err("as_float: expected float, got object")
+derive as_float(value: Value) -> Result[Float, String]:
+    route value: {
+        Value.Float(x): Result.Ok(value: x)
+        Value.Null(): Result.Err(error: "as_float: expected float, got null")
+        Value.Bool(_): Result.Err(error: "as_float: expected float, got bool")
+        Value.Int(_): Result.Err(error: "as_float: expected float, got int")
+        Value.Text(_): Result.Err(error: "as_float: expected float, got text")
+        Value.Bytes(_): Result.Err(error: "as_float: expected float, got bytes")
+        Value.Array(_): Result.Err(error: "as_float: expected float, got array")
+        Value.Object(_): Result.Err(error: "as_float: expected float, got object")
+    }
 
 ## The `String` inside text.
-export fn as_text(value: Value) -> Result[String, String]:
-    match value:
-        Text(s): Ok(s)
-        Null(): Err("as_text: expected text, got null")
-        Bool(_): Err("as_text: expected text, got bool")
-        Int(_): Err("as_text: expected text, got int")
-        Float(_): Err("as_text: expected text, got float")
-        Bytes(_): Err("as_text: expected text, got bytes")
-        Array(_): Err("as_text: expected text, got array")
-        Object(_): Err("as_text: expected text, got object")
+derive as_text(value: Value) -> Result[String, String]:
+    route value: {
+        Value.Text(s): Result.Ok(value: s)
+        Value.Null(): Result.Err(error: "as_text: expected text, got null")
+        Value.Bool(_): Result.Err(error: "as_text: expected text, got bool")
+        Value.Int(_): Result.Err(error: "as_text: expected text, got int")
+        Value.Float(_): Result.Err(error: "as_text: expected text, got float")
+        Value.Bytes(_): Result.Err(error: "as_text: expected text, got bytes")
+        Value.Array(_): Result.Err(error: "as_text: expected text, got array")
+        Value.Object(_): Result.Err(error: "as_text: expected text, got object")
+    }
 
 ## The `[Int]` inside a byte sequence. The elements are returned as stored;
 ## `validate` is what checks the `0..=255` range.
-export fn as_bytes(value: Value) -> Result[[Int], String]:
-    match value:
-        Bytes(items): Ok(items)
-        Null(): Err("as_bytes: expected bytes, got null")
-        Bool(_): Err("as_bytes: expected bytes, got bool")
-        Int(_): Err("as_bytes: expected bytes, got int")
-        Float(_): Err("as_bytes: expected bytes, got float")
-        Text(_): Err("as_bytes: expected bytes, got text")
-        Array(_): Err("as_bytes: expected bytes, got array")
-        Object(_): Err("as_bytes: expected bytes, got object")
+derive as_bytes(value: Value) -> Result[[Int], String]:
+    route value: {
+        Value.Bytes(items): Result.Ok(value: items)
+        Value.Null(): Result.Err(error: "as_bytes: expected bytes, got null")
+        Value.Bool(_): Result.Err(error: "as_bytes: expected bytes, got bool")
+        Value.Int(_): Result.Err(error: "as_bytes: expected bytes, got int")
+        Value.Float(_): Result.Err(error: "as_bytes: expected bytes, got float")
+        Value.Text(_): Result.Err(error: "as_bytes: expected bytes, got text")
+        Value.Array(_): Result.Err(error: "as_bytes: expected bytes, got array")
+        Value.Object(_): Result.Err(error: "as_bytes: expected bytes, got object")
+    }
 
 ## The `[Value]` inside an array.
-export fn as_array(value: Value) -> Result[[Value], String]:
-    match value:
-        Array(items): Ok(items)
-        Null(): Err("as_array: expected array, got null")
-        Bool(_): Err("as_array: expected array, got bool")
-        Int(_): Err("as_array: expected array, got int")
-        Float(_): Err("as_array: expected array, got float")
-        Text(_): Err("as_array: expected array, got text")
-        Bytes(_): Err("as_array: expected array, got bytes")
-        Object(_): Err("as_array: expected array, got object")
+derive as_array(value: Value) -> Result[[Value], String]:
+    route value: {
+        Value.Array(items): Result.Ok(value: items)
+        Value.Null(): Result.Err(error: "as_array: expected array, got null")
+        Value.Bool(_): Result.Err(error: "as_array: expected array, got bool")
+        Value.Int(_): Result.Err(error: "as_array: expected array, got int")
+        Value.Float(_): Result.Err(error: "as_array: expected array, got float")
+        Value.Text(_): Result.Err(error: "as_array: expected array, got text")
+        Value.Bytes(_): Result.Err(error: "as_array: expected array, got bytes")
+        Value.Object(_): Result.Err(error: "as_array: expected array, got object")
+    }
 
 ## The `[Field]` inside an object.
-export fn as_object(value: Value) -> Result[[Field], String]:
-    match value:
-        Object(fields): Ok(fields)
-        Null(): Err("as_object: expected object, got null")
-        Bool(_): Err("as_object: expected object, got bool")
-        Int(_): Err("as_object: expected object, got int")
-        Float(_): Err("as_object: expected object, got float")
-        Text(_): Err("as_object: expected object, got text")
-        Bytes(_): Err("as_object: expected object, got bytes")
-        Array(_): Err("as_object: expected object, got array")
+derive as_object(value: Value) -> Result[[Field], String]:
+    route value: {
+        Value.Object(fields): Result.Ok(value: fields)
+        Value.Null(): Result.Err(error: "as_object: expected object, got null")
+        Value.Bool(_): Result.Err(error: "as_object: expected object, got bool")
+        Value.Int(_): Result.Err(error: "as_object: expected object, got int")
+        Value.Float(_): Result.Err(error: "as_object: expected object, got float")
+        Value.Text(_): Result.Err(error: "as_object: expected object, got text")
+        Value.Bytes(_): Result.Err(error: "as_object: expected object, got bytes")
+        Value.Array(_): Result.Err(error: "as_object: expected object, got array")
+    }
 
 # ── navigation and views ──────────────────────────────────────────────────
 ## The value of object `key`, or `None` when `value` is not an object or the
