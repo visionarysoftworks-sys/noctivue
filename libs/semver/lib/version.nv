@@ -482,26 +482,28 @@ derive pre_field_cmp(x: PreField, y: PreField) -> Int:
 /// The FIRST difference decides; if one list is a prefix of the other,
 /// the SHORTER one has lower precedence (`alpha` precedes
 /// `alpha.1`), and two identical texts are equal.
-export fn pre_cmp(a: String, b: String) -> Int:
-    var ia = 0; var ib = 0; var result = 0; var cont = true
-    while cont:
+derive pre_cmp(a: String, b: String) -> Int:
+    var ia: Int <- 0
+    var ib: Int <- 0
+    while true:
         if ia >= a.length:
             if ib >= b.length:
-                result = 0
+                return 0
             else:
-                result = 0 - 1
-            cont = false
+                return 0 - 1
         else:
             if ib >= b.length:
-                result = 1; cont = false
+                return 1
             else:
-                let fa = next_pre_field(a, ia); let fb = next_pre_field(b, ib)
-                let c = pre_field_cmp(fa, fb)
+                let fa: next_pre_field(a, ia)
+                let fb: next_pre_field(b, ib)
+                let c: pre_field_cmp(fa, fb)
                 if c == 0:
-                    ia = fa.nxt; ib = fb.nxt
+                    ia: fa.nxt
+                    ib: fb.nxt
                 else:
-                    result = c; cont = false
-    result
+                    return c
+    0
 
 /// SemVer precedence: -1 when `a` precedes `b`, 0 when they have equal
 /// precedence, 1 when `a` follows `b`. Four rules, in order:
