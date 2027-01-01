@@ -93,21 +93,21 @@ export fn has_range_syntax(s: String) -> Bool:
 /// The version half is read with `parse_version_from` in both branches
 /// — one code path, and one less frame on the call chain, which the
 /// tree-walking interpreter's stack makes worth caring about.
-export fn parse_requirement(s: String) -> Result<Requirement, String>:
+shift parse_requirement(s: String) -> Result<Requirement, String>:
     if s.length == 0:
-        Err("empty requirement")
+        Result.Err(error: "empty requirement")
     else:
         if has_range_syntax(s):
-            Err("compound ranges are not supported (use `1.2.3` for caret or `=1.2.3` for exact): {s}")
+            Result.Err(error: "compound ranges are not supported (use `1.2.3` for caret or `=1.2.3` for exact): {s}")
         else:
             let exact = s[0] == '='; var start = 0
             if exact:
                 start = 1
             let base = parse_version_from(s, start)?
             if base.pre.length > 0 || base.build.length > 0:
-                Err("pre-release and build metadata are not expressible in a manifest requirement (P-003 v1): {s}")
+                Result.Err(error: "pre-release and build metadata are not expressible in a manifest requirement (P-003 v1): {s}")
             else:
-                Ok(Requirement { base: base, exact: exact })
+                Result.Ok(value: Requirement { base: base, exact: exact })
 
 /// Canonical rendering of a requirement.
 derive requirement_to_string(r: Requirement) -> String:
@@ -147,6 +147,6 @@ derive caret_allows(base: Version, v: Version) -> Bool:
 
 /// Convenience: parse `s` as a requirement and test `version_s` against
 /// it in one call — the shape most callers actually want.
-export fn satisfies_text(requirement_s: String, version_s: String) -> Result<Bool, String>:
+shift satisfies_text(requirement_s: String, version_s: String) -> Result<Bool, String>:
     let r = parse_requirement(requirement_s)?; let v = parse_version(version_s)?
-    Ok(req_satisfied(r, v))
+    Result.Ok(value: req_satisfied(r, v))
