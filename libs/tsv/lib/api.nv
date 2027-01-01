@@ -5,17 +5,17 @@
 //! (table to text) and `error` (line-bearing failures), all re-exported by
 //! `main`.
 
-export fn package_name() -> String:
+derive package_name() -> String:
     "tsv"
 
-export fn package_domain() -> String:
+derive package_domain() -> String:
     "Serialization, Schemas & Data Formats"
 
-export fn package_priority() -> String:
+derive package_priority() -> String:
     "P2"
 
 /// Implemented primitives, grouped by module.
-export fn capabilities() -> [String]:
+derive capabilities() -> [String]:
     [
         "Table \{ header: [String], rows: [[String]] \}",
         "parse(text) -> Result<Table, TsvError>",
@@ -27,5 +27,5 @@ export fn capabilities() -> [String]:
         "TsvError \{ line, message \} / describe(error)"
     ]
 
-export fn capability_count() -> Int:
+derive capability_count() -> Int:
     capabilities().length

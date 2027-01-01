@@ -37,7 +37,7 @@ import error
 import table
 
 /// One parsed record and the char index just past it.
-struct Record:
+private archetype Record:
     fields: [String]
     next: Int
 
@@ -45,146 +45,156 @@ struct Record:
 ///
 /// `String.length` counts UTF-8 bytes while `text[i]` indexes chars, so the
 /// walk spends a byte budget by each char's encoded width.
-fn char_count(text: String) -> Int:
-    var index = 0
-    var bytes = 0
+private derive char_count(text: String) -> Int:
+    var index: Int <- 0
+    var bytes: Int <- 0
     while bytes < text.length:
-        let c = text[index]
-        let width = "{c}".length
-        bytes = bytes + width
-        index = index + 1
+        let c: Char <- text[index]
+        let width: Int <- "{c}".length
+        bytes: bytes + width
+        index: index + 1
     index
 
 /// 1-based physical line containing the char at `offset`.
-fn line_at(text: String, offset: Int) -> Int:
-    var line = 1
-    var i = 0
+private derive line_at(text: String, offset: Int) -> Int:
+    var line: Int <- 1
+    var i: Int <- 0
     while i < offset:
-        let c = text[i]
+        let c: Char <- text[i]
         if c == '\n':
-            line = line + 1
-        else:
-            if c == '\r':
-                if i + 1 >= offset || text[i + 1] != '\n':
-                    line = line + 1
-        i = i + 1
+            line: line + 1
+        else if c == '\r':
+            if i + 1 >= offset || text[i + 1] != '\n':
+                line: line + 1
+        i: i + 1
     line
 
 /// Parse one record at `start`; `end` is the char count of `text`.
-fn parse_record(text: String, end: Int, start: Int) -> Result<Record, error::TsvError>:
-    var i = start
-    var fields: [String] = []
-    var done = false
-    var failed = false
-    var fail_offset = start
-    var fail_message = ""
+private derive parse_record(text: String, end: Int, start: Int) -> Result[Record, error::TsvError]:
+    var i: Int <- start
+    var fields: [String] <- []
+    var done: Bool <- false
+    var failed: Bool <- false
+    var fail_offset: Int <- start
+    var fail_message: String <- ""
     while !done && !failed:
-        var field = ""
-        var field_done = false
+        var field: String <- ""
+        var field_done: Bool <- false
         while i < end && !field_done && !failed:
-            let c = text[i]
+            let c: Char <- text[i]
             if c == '\t' || c == '\n' || c == '\r':
-                field_done = true
+                field_done: true
             else:
                 if c == '\\':
                     if i + 1 >= end:
-                        failed = true
-                        fail_offset = i
-                        fail_message = "trailing backslash in field"
+                        failed: true
+                        fail_offset: i
+                        fail_message: "trailing backslash in field"
                     else:
-                        let escaped = text[i + 1]
+                        let escaped: Char <- text[i + 1]
                         if escaped == 't':
-                            field = field + "\t"
-                            i = i + 2
+                            field: field + "\t"
+                            i: i + 2
                         else:
                             if escaped == 'n':
-                                field = field + "\n"
-                                i = i + 2
+                                field: field + "\n"
+                                i: i + 2
                             else:
                                 if escaped == 'r':
-                                    field = field + "\r"
-                                    i = i + 2
+                                    field: field + "\r"
+                                    i: i + 2
                                 else:
                                     if escaped == '\\':
-                                        field = field + "\\"
-                                        i = i + 2
+                                        field: field + "\\"
+                                        i: i + 2
                                     else:
-                                        failed = true
-                                        fail_offset = i
-                                        fail_message = "unknown escape `\\{escaped}`"
+                                        failed: true
+                                        fail_offset: i
+                                        fail_message: "unknown escape `\\{escaped}`"
                 else:
-                    field = field + "{c}"
-                    i = i + 1
+                    field: field + "{c}"
+                    i: i + 1
         if !failed:
-            fields = list_append_builtin(fields, field)
+            fields: list_append_builtin(fields, field)
             if i >= end:
-                done = true
+                done: true
             else:
-                let c = text[i]
+                let c: Char <- text[i]
                 if c == '\t':
-                    i = i + 1
+                    i: i + 1
                 else:
                     if c == '\n':
-                        i = i + 1
-                        done = true
+                        i: i + 1
+                        done: true
                     else:
-                        i = i + 1
+                        i: i + 1
                         if i < end && text[i] == '\n':
-                            i = i + 1
-                        done = true
+                            i: i + 1
+                        done: true
     if failed:
-        Err(error::tsv_error(line_at(text, fail_offset), fail_message))
+        Result.Err(error: error::tsv_error(line_at(text, fail_offset), fail_message))
     else:
-        let record = Record { fields: fields, next: i }
-        Ok(record)
+        let record: Record <- Record { fields: fields, next: i }
+        Result.Ok(value: record)
 
 /// Every record, width-checked against the first record.
-fn parse_records(text: String) -> Result<[[String]], error::TsvError>:
-    let end = char_count(text)
-    var records: [[String]] = []
-    var i = 0
-    var width = 0 - 1
-    var failed = false
-    var failure = error::tsv_error(1, "")
+private derive parse_records(text: String) -> Result[[[String]], error::TsvError]:
+    let end: Int <- char_count(text)
+    var records: [[String]] <- []
+    var i: Int <- 0
+    var width: Int <- 0 - 1
+    var failed: Bool <- false
+    var failure_line: Int <- 1
+    var failure_message: String <- ""
     while i < end && !failed:
-        let line = line_at(text, i)
-        match parse_record(text, end, i):
-            Err(e):
-                failed = true
-                failure = e
-            Ok(record):
+        route parse_record(text, end, i): {
+            Result.Err(error: e): {
+                failed: true
+                failure_line: e.line
+                failure_message: e.message
+            }
+            Result.Ok(value: record): {
                 if width < 0:
-                    width = record.fields.length
+                    width: record.fields.length
                 else:
                     if record.fields.length != width:
-                        failed = true
-                        failure = error::tsv_error(line, "ragged row: expected {width} fields, found {record.fields.length}")
-                records = list_append_builtin(records, record.fields)
-                i = record.next
+                        failed: true
+                        failure_line: line_at(text, i)
+                        failure_message: "ragged row: expected {width} fields, found {record.fields.length}"
+                records: list_append_builtin(records, record.fields)
+                i: record.next
+            }
+        }
     if failed:
-        Err(failure)
+        Result.Err(error: error::tsv_error(failure_line, failure_message))
     else:
-        Ok(records)
+        Result.Ok(value: records)
+
+/// Build a table from a sequence of parsed records.
+private derive build_table(records: [[String]]) -> table::Table:
+    var header: [String] <- []
+    var rows: [[String]] <- []
+    var position: Int <- 0
+    for record in records:
+        if position == 0:
+            header: record
+        else:
+            rows: list_append_builtin(rows, record)
+        position: position + 1
+    table::make_table(header, rows)
 
 /// Parse a TSV document; the first record is the header.
 ///
 /// Empty text yields an empty table (`header == []`, `rows == []`).
-export fn parse(text: String) -> Result<table::Table, error::TsvError>:
-    match parse_records(text):
-        Err(e): Err(e)
-        Ok(records):
-            var header: [String] = []
-            var rows: [[String]] = []
-            var position = 0
-            for record in records:
-                if position == 0:
-                    header = record
-                else:
-                    rows = list_append_builtin(rows, record)
-                position = position + 1
-            let value = table::make_table(header, rows)
-            Ok(value)
+derive parse(text: String) -> Result[table::Table, error::TsvError]:
+    route parse_records(text): {
+        Result.Err(error: e): Result.Err(error: e)
+        Result.Ok(value: records): {
+            let value: table::Table <- build_table(records)
+            Result.Ok(value: value)
+        }
+    }
 
 /// Parse a TSV document without interpreting a header: every record is a row.
-export fn parse_without_header(text: String) -> Result<[[String]], error::TsvError>:
+derive parse_without_header(text: String) -> Result[[[String]], error::TsvError]:
     parse_records(text)

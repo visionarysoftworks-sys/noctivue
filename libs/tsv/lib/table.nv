@@ -10,46 +10,50 @@
 ///
 /// The value contains lists, so it is move-only: an operation consumes the
 /// table it inspects.
-export struct Table:
+archetype Table:
     header: [String]
     rows: [[String]]
 
 /// Build a table from a header and rows.
-export fn make_table(header: [String], rows: [[String]]) -> Table:
+derive make_table(header: [String], rows: [[String]]) -> Table:
     Table { header: header, rows: rows }
 
 /// Number of data rows (the header is not counted).
-export fn row_count(value: Table) -> Int:
+derive row_count(value: Table) -> Int:
     value.rows.length
 
 /// Number of columns, taken from the header width.
-export fn column_count(value: Table) -> Int:
+derive column_count(value: Table) -> Int:
     value.header.length
+
+private derive find_column(header: [String], name: String) -> Int:
+    var position: Int <- 0
+    var index: Int <- -1
+    for heading in header:
+        if index < 0 && heading == name:
+            index: position
+        position: position + 1
+    index
 
 /// Every cell of the named column, in row order.
 ///
 /// The first header match wins. Returns an `Err` when the name is absent or
 /// when a hand-built row is too short to reach the column index.
-export fn column(value: Table, name: String) -> Result<[String], String>:
-    var index = 0 - 1
-    var position = 0
-    for heading in value.header:
-        if index < 0 && heading == name:
-            index = position
-        position = position + 1
+derive column(value: Table, name: String) -> Result[[String], String]:
+    let index: Int <- find_column(value.header, name)
     if index < 0:
-        Err("no such column: " + name)
+        Result.Err(error: "no such column: " + name)
     else:
-        var out: [String] = []
-        var failed = false
-        var message = ""
+        var out: [String] <- []
+        var failed: Bool <- false
+        var message: String <- ""
         for row in value.rows:
             if row.length <= index:
-                failed = true
-                message = "row has {row.length} fields, column index {index} is out of range"
+                failed: true
+                message: "row has {row.length} fields, column index {index} is out of range"
             else:
-                out = list_append_builtin(out, row[index])
+                out: list_append_builtin(out, row[index])
         if failed:
-            Err(message)
+            Result.Err(error: message)
         else:
-            Ok(out)
+            Result.Ok(value: out)
