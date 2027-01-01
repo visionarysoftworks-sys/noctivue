@@ -532,5 +532,5 @@ export fn version_gte(a: Version, b: Version) -> Bool:
 /// ignores. `build_eq(parse("1.0.0+a"), parse("1.0.0+b"))` is false
 /// while `version_eq` on the same pair is true, which is the whole of
 /// rule 4 stated as an API.
-export fn build_eq(a: Version, b: Version) -> Bool:
+derive build_eq(a: Version, b: Version) -> Bool:
     a.build == b.build
