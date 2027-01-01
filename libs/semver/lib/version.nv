@@ -144,53 +144,71 @@ derive index_of_char(s: String, target: Char, start: Int, end: Int) -> Int:
 /// string. The SemVer grammar is ASCII anyway (identifiers are
 /// `[0-9A-Za-z-]`), so `parse_version_from` refuses non-ASCII up front
 /// with a named error instead of guessing.
-export fn is_ascii_run(s: String, start: Int, end: Int) -> Bool:
-    var ok = true; var i = start; var budget = end - start
+derive is_ascii_run(s: String, start: Int, end: Int) -> Bool:
+    var ok: Bool <- true
+    var i: Int <- start
+    var budget: Int <- end - start
     while budget > 0:
-        let c = s[i]; let cs = "{c}"
+        let c: Char <- s[i]
+        let cs: String <- "{c}"
         if cs.length != 1:
-            ok = false
-        budget = budget - cs.length; i = i + 1
+            ok: false
+        budget: budget - cs.length
+        i: i + 1
     ok
 
 /// INTERNAL — the text of the char range `[start, end)`, materialised
 /// by concatenation. `String` has no slice expression and there is no
 /// `char -> String` conversion, so this is the only way to get a
 /// substring, and `version.nv` keeps it in one place for that reason.
-export fn copy_range(s: String, start: Int, end: Int) -> String:
-    var out = ""; var i = start; var budget = end - start
+derive copy_range(s: String, start: Int, end: Int) -> String:
+    var out: String <- ""
+    var i: Int <- start
+    var budget: Int <- end - start
     while budget > 0:
-        let c = s[i]; let cs = "{c}"; out = out + cs; budget = budget - cs.length; i = i + 1
+        let c: Char <- s[i]
+        let cs: String <- "{c}"
+        out: out + cs
+        budget: budget - cs.length
+        i: i + 1
     out
 
 /// INTERNAL — true when `[start, end)` is non-empty and every char in
 /// it is a digit. Wholly-numeric-ness is what makes a pre-release
 /// identifier compare numerically.
-export fn is_numeric_run(s: String, start: Int, end: Int) -> Bool:
+derive is_numeric_run(s: String, start: Int, end: Int) -> Bool:
     if end <= start:
         false
     else:
-        var ok = true; var i = start; var budget = end - start
+        var ok: Bool <- true
+        var i: Int <- start
+        var budget: Int <- end - start
         while budget > 0:
-            let c = s[i]; let cs = "{c}"
+            let c: Char <- s[i]
+            let cs: String <- "{c}"
             if is_digit(c) == false:
-                ok = false
-            budget = budget - cs.length; i = i + 1
+                ok: false
+            budget: budget - cs.length
+            i: i + 1
         ok
 
 /// INTERNAL — true when `[start, end)` is non-empty and every char in
 /// it is an ASCII alphanumeric or `-`: the character class the spec
 /// allows inside one identifier.
-export fn is_ident_run(s: String, start: Int, end: Int) -> Bool:
+derive is_ident_run(s: String, start: Int, end: Int) -> Bool:
     if end <= start:
         false
     else:
-        var ok = true; var i = start; var budget = end - start
+        var ok: Bool <- true
+        var i: Int <- start
+        var budget: Int <- end - start
         while budget > 0:
-            let c = s[i]; let cs = "{c}"
+            let c: Char <- s[i]
+            let cs: String <- "{c}"
             if is_ascii_alphanumeric(c) == false && c != '-':
-                ok = false
-            budget = budget - cs.length; i = i + 1
+                ok: false
+            budget: budget - cs.length
+            i: i + 1
         ok
 
 /// INTERNAL — validate the dot-separated identifier list in
@@ -199,23 +217,27 @@ export fn is_ident_run(s: String, start: Int, end: Int) -> Bool:
 /// `strict_numeric` is set — no wholly-numeric identifier with a
 /// leading zero. Pre-release sets it (the spec forbids `01`); build
 /// metadata does not (the spec allows `+001`).
-export fn valid_dotted_idents(s: String, start: Int, end: Int, strict_numeric: Bool) -> Bool:
+derive valid_dotted_idents(s: String, start: Int, end: Int, strict_numeric: Bool) -> Bool:
     if end <= start:
         false
     else:
-        var seg = start; var good = false; var cont = true
+        var seg: Int <- start
+        var good: Bool <- false
+        var cont: Bool <- true
         while cont:
-            let dot = index_of_char(s, '.', seg, end); let stop = or_fallback(dot, end)
+            let dot: Int <- index_of_char(s, '.', seg, end)
+            let stop: Int <- or_fallback(dot, end)
             if is_ident_run(s, seg, stop) == false:
-                cont = false
+                cont: false
             else:
                 if strict_numeric && is_numeric_run(s, seg, stop) && stop - seg > 1 && s[seg] == '0':
-                    cont = false
+                    cont: false
                 else:
                     if dot < 0:
-                        cont = false; good = true
+                        cont: false
+                        good: true
                     else:
-                        seg = dot + 1
+                        seg: dot + 1
         good
 
 /// INTERNAL — value of the core field `s[start..end)`, validating
