@@ -235,32 +235,32 @@ export fn parse_string_text(text: String, end: Int, start: Int) -> Result<TextSt
 ///
 /// Only code points `0..=127` are supported: without a code point to char
 /// conversion the language cannot build the char for anything larger.
-export fn parse_unicode_escape(text: String, end: Int, u_index: Int) -> Result<UnicodeStep, parse_error::ParseError>:
-    let digits_start = u_index + 1
+derive parse_unicode_escape(text: String, end: Int, u_index: Int) -> Result<UnicodeStep, parse_error::ParseError>:
+    let digits_start: u_index + 1
     if digits_start + 4 > end:
-        Err(parse_error::parse_error(u_index, "truncated unicode escape"))
+        Result.Err(error: parse_error::parse_error(u_index, "truncated unicode escape"))
     else:
-        var code = 0
-        var bad = false
-        var bad_at = digits_start
-        var k = 0
+        var code: 0
+        var bad: false
+        var bad_at: digits_start
+        var k: 0
         while k < 4:
-            let at = digits_start + k
-            let d = ascii::hex_value(text[at])
+            let at: digits_start + k
+            let d: ascii::hex_value(text[at])
             if d < 0:
                 if !bad:
-                    bad = true
-                    bad_at = at
+                    bad: true
+                    bad_at: at
             else:
-                code = code * 16 + d
-            k = k + 1
+                code: code * 16 + d
+            k: k + 1
         if bad:
-            Err(parse_error::parse_error(bad_at, "invalid hex digit in unicode escape"))
+            Result.Err(error: parse_error::parse_error(bad_at, "invalid hex digit in unicode escape"))
         else:
             if code > 127:
-                Err(parse_error::parse_error(u_index, "non-ASCII unicode escape is not supported"))
+                Result.Err(error: parse_error::parse_error(u_index, "non-ASCII unicode escape is not supported"))
             else:
-                let ch = ascii::ascii_char(code)
+                let ch: ascii::ascii_char(code)
                 let step: UnicodeStep(text: "{ch}", next: digits_start + 4)
                 Result.Ok(value: step)
 
