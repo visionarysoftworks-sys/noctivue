@@ -327,6 +327,75 @@ fn apply_converts_pure_conditional_expression() {
 }
 
 #[test]
+fn apply_converts_exhaustive_pure_literal_match_to_route() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    let source = "export fn digit(value: Int) -> String:\n    match value:\n        0: \"zero\"\n        1: \"one\"\n        _: \"other\"\n\nshift main():\n    println(\"{digit(0)}\")\n    println(\"{digit(1)}\")\n    println(\"{digit(9)}\")\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let converted = std::fs::read_to_string(&output_path).expect("read converted source");
+    assert!(converted.contains("derive digit(value: Int) -> String:\n    route value:"));
+    assert!(converted.contains("        otherwise: \"other\""));
+    let execution = run(&dir, &["run", output_path.to_str().expect("path is UTF-8")]);
+    assert_eq!(
+        execution.status.code(),
+        Some(0),
+        "converted program failed: {}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&execution.stdout),
+        "zero\none\nother\n"
+    );
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn report_keeps_match_without_final_wildcard_for_manual_review() {
+    let dir = scratch_dir();
+    let source_path = dir.join("partial.nv");
+    std::fs::write(
+        &source_path,
+        "export fn label(value: Int) -> String:\n    match value:\n        0: \"zero\"\n        1: \"one\"\n",
+    )
+    .expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--report",
+            source_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert_eq!(report["summary"]["automatic_conversion_candidates"], 0);
+    assert_eq!(report["summary"]["manual_review_items"], 1);
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn apply_rejects_conditional_without_a_value_for_every_path() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");

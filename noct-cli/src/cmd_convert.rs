@@ -1,7 +1,8 @@
 //! Report-only preflight for legacy Noctivue source conversion.
 
 use compiler::ast::{
-    BinOp, Expr, FunctionBody, FunctionDecl, FunctionEffect, Item, Stmt, TypeExpr, UnaryOp,
+    BinOp, Expr, FunctionBody, FunctionDecl, FunctionEffect, Item, Literal, MatchBody, MatchStmt,
+    Pattern, Stmt, TypeExpr, UnaryOp,
 };
 use compiler::diagnostics::{DiagnosticSink, Span};
 use compiler::lexer::{Spanned, Token};
@@ -695,6 +696,38 @@ fn convert_function(
         return;
     }
 
+    let match_edits = match &function.body {
+        FunctionBody::Block(block) => match block.stmts.as_slice() {
+            [Stmt::Match(statement)] => {
+                let Some(token) = tokens.iter().find(|token| {
+                    token.span.start == statement.span.start && matches!(&token.node, Token::Match)
+                }) else {
+                    reject(
+                        "match keyword span could not be matched to source tokens",
+                        reviews,
+                    );
+                    return;
+                };
+                let mut wildcard_spans = Vec::new();
+                for arm in &statement.arms {
+                    if let Pattern::Wildcard(span) = &arm.pattern {
+                        if source.get(span.start..span.end) != Some("_") {
+                            reject(
+                                "wildcard pattern span could not be matched to source",
+                                reviews,
+                            );
+                            return;
+                        }
+                        wildcard_spans.push(span.clone());
+                    }
+                }
+                Some((token.span.clone(), wildcard_spans))
+            }
+            _ => None,
+        },
+        FunctionBody::Expr(_) => None,
+    };
+
     let Some(function_token_index) = tokens.iter().position(|token| {
         token.span.start == function.span.start && matches!(&token.node, Token::Fn)
     }) else {
@@ -739,6 +772,23 @@ fn convert_function(
         end: function_token.span.end,
         replacement,
     });
+
+    if let Some((match_span, wildcard_spans)) = match_edits {
+        edits.push(SourceEdit {
+            name: function.name.clone(),
+            start: match_span.start,
+            end: match_span.end,
+            replacement: "route".to_string(),
+        });
+        for span in wildcard_spans {
+            edits.push(SourceEdit {
+                name: function.name.clone(),
+                start: span.start,
+                end: span.end,
+                replacement: "otherwise".to_string(),
+            });
+        }
+    }
 }
 
 fn is_primitive_type(ty: &TypeExpr) -> bool {
@@ -759,6 +809,7 @@ fn is_proven_pure_function(function: &FunctionDecl, parameters: &HashSet<String>
                 .value
                 .as_ref()
                 .is_some_and(|expression| is_proven_pure(expression, parameters)),
+            [Stmt::Match(statement)] => is_proven_pure_match(statement, parameters),
             [Stmt::If(conditional)] => is_proven_pure_if(
                 &conditional.condition,
                 &conditional.then_block,
@@ -769,6 +820,47 @@ fn is_proven_pure_function(function: &FunctionDecl, parameters: &HashSet<String>
             _ => false,
         },
     }
+}
+
+fn is_proven_pure_match(statement: &MatchStmt, parameters: &HashSet<String>) -> bool {
+    if !is_proven_pure(&statement.scrutinee, parameters) || statement.arms.len() < 2 {
+        return false;
+    }
+
+    let mut seen_literals = HashSet::new();
+    for (index, arm) in statement.arms.iter().enumerate() {
+        if arm.guard.is_some()
+            || !matches!(&arm.body, MatchBody::Expr(expr) if is_proven_pure(expr, parameters))
+        {
+            return false;
+        }
+
+        match &arm.pattern {
+            Pattern::Wildcard(_) => {
+                if index + 1 != statement.arms.len() {
+                    return false;
+                }
+            }
+            Pattern::Literal(literal, _) if index + 1 < statement.arms.len() => {
+                let key = match literal {
+                    Literal::Int(value) => format!("int:{value}"),
+                    Literal::Bool(value) => format!("bool:{value}"),
+                    Literal::String(value) => format!("string:{value:?}"),
+                    Literal::Null => "null".to_string(),
+                    Literal::Float(_) | Literal::Char(_) => return false,
+                };
+                if !seen_literals.insert(key) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+
+    matches!(
+        statement.arms.last().map(|arm| &arm.pattern),
+        Some(Pattern::Wildcard(_))
+    )
 }
 
 fn is_proven_pure_if(
