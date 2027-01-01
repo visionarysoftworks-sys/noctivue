@@ -288,6 +288,80 @@ fn apply_converts_pure_single_return_function() {
 }
 
 #[test]
+fn apply_converts_pure_local_bindings_and_mutations() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let output_path = dir.join("redesigned.nv");
+    let source = "export fn calculate(n: Int) -> Int:\n    let initial = n\n    var total: Int = initial\n    total = total + 2\n    total\n\nshift main():\n    println(\"{calculate(40)}\")\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--apply",
+            source_path.to_str().expect("path is UTF-8"),
+            "--output",
+            output_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let converted = std::fs::read_to_string(&output_path).expect("read converted source");
+    assert!(converted.contains(
+        "derive calculate(n: Int) -> Int:\n    let initial: n\n    var total: Int <- initial\n    total: total + 2"
+    ));
+
+    let execution = run(&dir, &["run", output_path.to_str().expect("path is UTF-8")]);
+    assert_eq!(
+        execution.status.code(),
+        Some(0),
+        "converted program failed: {}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&execution.stdout), "42\n");
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
+fn report_keeps_immutable_local_assignment_for_manual_review() {
+    let dir = scratch_dir();
+    let source_path = dir.join("legacy.nv");
+    let source = "fn invalid():\n    let value = 0\n    value = 1\n    value\n";
+    std::fs::write(&source_path, source).expect("write source");
+
+    let output = run(
+        &dir,
+        &[
+            "convert",
+            "--report",
+            source_path.to_str().expect("path is UTF-8"),
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "report failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid JSON report");
+    assert_eq!(report["summary"]["automatic_conversion_candidates"], 0);
+    assert_eq!(report["summary"]["manual_review_items"], 1);
+    assert!(report["files"][0]["manual_review_items"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("pure subset"));
+
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn apply_converts_pure_conditional_expression() {
     let dir = scratch_dir();
     let source_path = dir.join("legacy.nv");

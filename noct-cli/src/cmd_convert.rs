@@ -690,11 +690,24 @@ fn convert_function(
         .collect();
     if !is_proven_pure_function(function, &parameter_names) {
         reject(
-            "body is not a single pure result or contains a construct outside the whitelist",
+            "body contains effects or a construct outside the conservative pure subset",
             reviews,
         );
         return;
     }
+
+    let statement_edits = match &function.body {
+        FunctionBody::Block(block) => {
+            match local_statement_edits(&function.name, block, tokens, source) {
+                Ok(edits) => edits,
+                Err(reason) => {
+                    reject(reason, reviews);
+                    return;
+                }
+            }
+        }
+        FunctionBody::Expr(_) => Vec::new(),
+    };
 
     let match_edits = match &function.body {
         FunctionBody::Block(block) => match block.stmts.as_slice() {
@@ -772,6 +785,7 @@ fn convert_function(
         end: function_token.span.end,
         replacement,
     });
+    edits.extend(statement_edits);
 
     if let Some((match_span, wildcard_spans)) = match_edits {
         edits.push(SourceEdit {
@@ -789,6 +803,61 @@ fn convert_function(
             });
         }
     }
+}
+
+fn local_statement_edits(
+    function_name: &str,
+    block: &compiler::ast::Block,
+    tokens: &[Spanned<Token>],
+    source: &str,
+) -> Result<Vec<SourceEdit>, &'static str> {
+    let mut edits = Vec::new();
+    for statement in &block.stmts {
+        let (name, span, search_start, replacement) = match statement {
+            Stmt::Let(declaration) => (
+                declaration.name.as_str(),
+                &declaration.span,
+                declaration.span.start,
+                if declaration.ty.is_some() { "<-" } else { ":" },
+            ),
+            Stmt::Var(declaration) => (
+                declaration.name.as_str(),
+                &declaration.span,
+                declaration.span.start,
+                if declaration.ty.is_some() { "<-" } else { ":" },
+            ),
+            Stmt::Assign(assignment) => {
+                if assignment.op != compiler::ast::AssignOp::Eq {
+                    return Err("compound assignments require manual migration");
+                }
+                let Expr::Ident(target_name, target_span) = &assignment.target else {
+                    return Err("non-local assignment targets require manual migration");
+                };
+                (target_name.as_str(), &assignment.span, target_span.end, ":")
+            }
+            _ => continue,
+        };
+        let Some(operator) = tokens.iter().find(|token| {
+            token.span.start >= search_start
+                && token.span.end <= span.end
+                && matches!(&token.node, Token::Eq)
+        }) else {
+            return Err("local binding or update operator could not be matched to source");
+        };
+        let mut start = operator.span.start;
+        if replacement == ":" {
+            while start > 0 && matches!(source.as_bytes()[start - 1], b' ' | b'\t') {
+                start -= 1;
+            }
+        }
+        edits.push(SourceEdit {
+            name: format!("{function_name}.{name}"),
+            start,
+            end: operator.span.end,
+            replacement: replacement.to_string(),
+        });
+    }
+    Ok(edits)
 }
 
 fn is_primitive_type(ty: &TypeExpr) -> bool {
@@ -817,9 +886,79 @@ fn is_proven_pure_function(function: &FunctionDecl, parameters: &HashSet<String>
                 conditional.else_block.as_ref(),
                 parameters,
             ),
-            _ => false,
+            _ => is_proven_pure_straightline_block(block, parameters),
         },
     }
+}
+
+fn is_proven_pure_straightline_block(
+    block: &compiler::ast::Block,
+    parameters: &HashSet<String>,
+) -> bool {
+    if block.stmts.is_empty() {
+        return false;
+    }
+
+    let mut available = parameters.clone();
+    let mut mutable = HashSet::new();
+    let last = block.stmts.len() - 1;
+    for (index, statement) in block.stmts.iter().enumerate() {
+        let is_last = index == last;
+        match statement {
+            Stmt::Let(declaration) if !is_last => {
+                if available.contains(&declaration.name)
+                    || declaration
+                        .ty
+                        .as_ref()
+                        .is_some_and(|ty| !is_primitive_type(ty))
+                    || !is_proven_pure(&declaration.value, &available)
+                {
+                    return false;
+                }
+                available.insert(declaration.name.clone());
+            }
+            Stmt::Var(declaration) if !is_last => {
+                if available.contains(&declaration.name)
+                    || declaration
+                        .ty
+                        .as_ref()
+                        .is_some_and(|ty| !is_primitive_type(ty))
+                    || !is_proven_pure(&declaration.value, &available)
+                {
+                    return false;
+                }
+                available.insert(declaration.name.clone());
+                mutable.insert(declaration.name.clone());
+            }
+            Stmt::Assign(assignment) if !is_last => {
+                let Expr::Ident(name, _) = &assignment.target else {
+                    return false;
+                };
+                if assignment.op != compiler::ast::AssignOp::Eq
+                    || !mutable.contains(name)
+                    || !is_proven_pure(&assignment.value, &available)
+                {
+                    return false;
+                }
+            }
+            Stmt::Expr(expression) if is_last => {
+                return is_proven_pure(expression, &available);
+            }
+            Stmt::Return(statement) if is_last => {
+                return statement
+                    .value
+                    .as_ref()
+                    .is_some_and(|expression| is_proven_pure(expression, &available));
+            }
+            Stmt::Expr(expression) => {
+                if !is_proven_pure(expression, &available) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn is_proven_pure_match(statement: &MatchStmt, parameters: &HashSet<String>) -> bool {
