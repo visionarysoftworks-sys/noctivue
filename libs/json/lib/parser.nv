@@ -45,16 +45,19 @@ archetype UnicodeStep:
 /// Returns the value, or the first error with its offset. Leading and
 /// trailing whitespace is allowed; anything else after the value is an
 /// error.
-export fn parse(text: String) -> Result<value::Value, parse_error::ParseError>:
-    let end = ascii::char_count(text)
-    match parse_value(text, end, 0):
-        Err(e): Err(e)
-        Ok(parsed):
-            let after = skip_space(text, end, parsed.next)
-            if after != end:
-                Err(parse_error::parse_error(after, "trailing characters after the JSON value"))
-            else:
-                Ok(parsed.value)
+shift parse(text: String) -> Result<value::Value, parse_error::ParseError>:
+    let end: ascii::char_count(text)
+    route parse_value(text, end, 0): {
+        Result.Err(error: e): Result.Err(error: e)
+        Result.Ok(value: parsed): finish_document(text, parsed, end)
+    }
+
+private derive finish_document(text: String, parsed: Parsed, end: Int) -> Result<value::Value, parse_error::ParseError>:
+    let after: skip_space(text, end, parsed.next)
+    if after != end:
+        Result.Err(error: parse_error::parse_error(after, "trailing characters after the JSON value"))
+    else:
+        Result.Ok(value: parsed.value)
 
 /// INTERNAL - bind a value and the next index into a `Parsed`.
 derive finish(v: value::Value, next: Int) -> Result<Parsed, parse_error::ParseError>:
@@ -68,12 +71,12 @@ derive skip_space(text: String, end: Int, start: Int) -> Int:
     i
 
 /// INTERNAL - parse one value starting at or after `start`.
-export fn parse_value(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
-    let i = skip_space(text, end, start)
+shift parse_value(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    let i: skip_space(text, end, start)
     if i >= end:
-        Err(parse_error::parse_error(i, "unexpected end of input"))
+        Result.Err(error: parse_error::parse_error(i, "unexpected end of input"))
     else:
-        let c = text[i]
+        let c: text[i]
         if c == 'n':
             parse_null(text, end, i)
         else:
