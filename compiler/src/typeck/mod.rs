@@ -34,10 +34,13 @@ use crate::ast::{
 use crate::diagnostics::{Diagnostic, DiagnosticSink, Span};
 use crate::hir;
 use crate::hir::items::{
-    Const, Enum, Function, Module, Static, Struct, Trait, TypedArm, TypedExpr, TypedExprKind,
-    TypedInterpPart, TypedLit, TypedPattern, TypedStmt, TypedStmtKind,
+    Const, Enum, Function, Module, Static, Struct, Trait, TraitImplMethod as HirTraitImplMethod,
+    TypedArm, TypedExpr, TypedExprKind, TypedInterpPart, TypedLit, TypedPattern, TypedStmt,
+    TypedStmtKind,
 };
 use crate::hir::types::{Mode, Ty};
+
+const MAX_GENERIC_SPECIALIZATIONS: usize = 256;
 
 // ── Public entry point ────────────────────────────────────────────────────────
 
@@ -63,13 +66,33 @@ struct TypeChecker<'s> {
     type_aliases: HashMap<String, ast::TypeAliasDecl>,
     /// Maps trait names to their method signatures.
     trait_defs: HashMap<String, Vec<(String, (Vec<Ty>, Ty))>>,
+    /// Trait methods whose receiver is explicitly declared as a `self` parameter.
+    trait_method_explicit_self: HashSet<(String, String)>,
+    /// Concrete trait implementations, used when checking generic bounds.
+    trait_impls: Vec<(String, Ty)>,
     /// Methods with a concrete trait implementation, lowered to direct
     /// function symbols for statically resolved method calls.
     trait_impl_methods: Vec<TraitMethodImpl>,
     /// The concrete receiver currently being checked inside a trait impl.
     current_self_ty: Option<Ty>,
+    /// Bounds active while type-checking a generic function body.
+    current_generic_params: Vec<ast::GenericParam>,
+    /// Type substitutions active while checking a specialized generic body.
+    current_type_substitutions: HashMap<String, Ty>,
     /// Maps top-level function names to their signature `Ty::Fn(params, ret)`.
     fn_sigs: HashMap<String, (Vec<Ty>, Ty)>,
+    /// Generic parameters declared on top-level functions.
+    fn_generic_params: HashMap<String, Vec<ast::GenericParam>>,
+    /// Generic function declarations used as specialization templates.
+    generic_function_decls: HashMap<String, FunctionDecl>,
+    /// Generic collection primitives are polymorphic builtins, not source
+    /// templates; their type parameters are checked but never monomorphized.
+    builtin_generic_functions: HashSet<String>,
+    /// Queued concrete instantiations discovered while checking function bodies.
+    specialization_requests: Vec<(String, HashMap<String, Ty>, String, Span)>,
+    /// Maps a generic function and concrete type arguments to its HIR symbol.
+    specialized_functions: HashMap<(String, Vec<Ty>), String>,
+    next_specialization_id: usize,
     /// Compile-time effect category for callable declarations.
     fn_effects: HashMap<String, ast::FunctionEffect>,
     async_functions: HashSet<String>,
@@ -1438,6 +1461,91 @@ fn coerce_numeric_literal(expr: &mut TypedExpr, expected: &Ty) {
     }
 }
 
+fn builtin_trait_name(trait_name: &str) -> bool {
+    matches!(trait_name, "Eq" | "Hash" | "Ord")
+}
+
+fn type_contains_generic(ty: &Ty, generic_names: &HashSet<String>) -> bool {
+    match ty {
+        Ty::Named(name, args) => {
+            (args.is_empty() && generic_names.contains(name))
+                || args
+                    .iter()
+                    .any(|arg| type_contains_generic(arg, generic_names))
+        }
+        Ty::List(inner)
+        | Ty::Option(inner)
+        | Ty::TaskHandle(inner)
+        | Ty::Pointer(inner, _)
+        | Ty::Reference(inner, _) => type_contains_generic(inner, generic_names),
+        Ty::FixedArray(inner, _) => type_contains_generic(inner, generic_names),
+        Ty::Result(ok, err) => {
+            type_contains_generic(ok, generic_names) || type_contains_generic(err, generic_names)
+        }
+        Ty::Tuple(items) => items
+            .iter()
+            .any(|item| type_contains_generic(item, generic_names)),
+        Ty::Fn(params, ret) => {
+            params
+                .iter()
+                .any(|param| type_contains_generic(param, generic_names))
+                || type_contains_generic(ret, generic_names)
+        }
+        _ => false,
+    }
+}
+
+fn builtin_type_implements_trait(trait_name: &str, ty: &Ty) -> bool {
+    match trait_name {
+        "Eq" => matches!(
+            ty,
+            Ty::Int
+                | Ty::Int8
+                | Ty::Int16
+                | Ty::Int32
+                | Ty::UInt
+                | Ty::UInt8
+                | Ty::UInt16
+                | Ty::UInt32
+                | Ty::Bool
+                | Ty::Char
+                | Ty::String
+                | Ty::Unit
+        ),
+        "Hash" => matches!(
+            ty,
+            Ty::Int
+                | Ty::Int8
+                | Ty::Int16
+                | Ty::Int32
+                | Ty::UInt
+                | Ty::UInt8
+                | Ty::UInt16
+                | Ty::UInt32
+                | Ty::Bool
+                | Ty::Char
+                | Ty::String
+                | Ty::Unit
+        ),
+        "Ord" => matches!(
+            ty,
+            Ty::Int
+                | Ty::Int8
+                | Ty::Int16
+                | Ty::Int32
+                | Ty::UInt
+                | Ty::UInt8
+                | Ty::UInt16
+                | Ty::UInt32
+                | Ty::Bool
+                | Ty::Char
+                | Ty::String
+                | Ty::Unit
+        ),
+        _ => false,
+    }
+}
+
 impl<'s> TypeChecker<'s> {
     fn new(sink: &'s mut DiagnosticSink) -> Self {
         let mut tc = TypeChecker {
@@ -1445,9 +1553,19 @@ impl<'s> TypeChecker<'s> {
             type_defs: HashMap::new(),
             type_aliases: HashMap::new(),
             trait_defs: HashMap::new(),
+            trait_method_explicit_self: HashSet::new(),
+            trait_impls: Vec::new(),
             trait_impl_methods: Vec::new(),
             current_self_ty: None,
+            current_generic_params: Vec::new(),
+            current_type_substitutions: HashMap::new(),
             fn_sigs: HashMap::new(),
+            fn_generic_params: HashMap::new(),
+            generic_function_decls: HashMap::new(),
+            builtin_generic_functions: HashSet::new(),
+            specialization_requests: Vec::new(),
+            specialized_functions: HashMap::new(),
+            next_specialization_id: 0,
             fn_effects: HashMap::new(),
             async_functions: HashSet::new(),
             current_effect: ast::FunctionEffect::Unspecified,
@@ -1532,6 +1650,11 @@ impl<'s> TypeChecker<'s> {
         let byte_buffer = || Ty::Named("ByteBuffer".to_string(), vec![]);
         for (name, args, result) in [
             ("byte_buffer_new_builtin", vec![Ty::Int], byte_buffer()),
+            (
+                "byte_buffer_clone_builtin",
+                vec![byte_buffer()],
+                byte_buffer(),
+            ),
             ("byte_buffer_len_builtin", vec![byte_buffer()], Ty::Int),
             ("byte_buffer_capacity_builtin", vec![byte_buffer()], Ty::Int),
             (
@@ -1550,6 +1673,11 @@ impl<'s> TypeChecker<'s> {
                 Ty::Int,
             ),
             (
+                "byte_buffer_align_builtin",
+                vec![byte_buffer(), Ty::Int],
+                Ty::Result(Box::new(Ty::Int), Box::new(Ty::String)),
+            ),
+            (
                 "byte_buffer_snapshot_builtin",
                 vec![byte_buffer()],
                 Ty::List(Box::new(Ty::Int)),
@@ -1557,6 +1685,182 @@ impl<'s> TypeChecker<'s> {
             ("byte_buffer_release_builtin", vec![byte_buffer()], Ty::Int),
         ] {
             tc.fn_sigs.insert(name.to_string(), (args, result));
+        }
+        let byte_buffer_view = || Ty::Named("ByteBufferView".to_string(), vec![]);
+        for (name, args, result) in [
+            (
+                "byte_buffer_slice_builtin",
+                vec![byte_buffer(), Ty::Int, Ty::Int],
+                Ty::Result(Box::new(byte_buffer_view()), Box::new(Ty::String)),
+            ),
+            (
+                "byte_buffer_view_len_builtin",
+                vec![byte_buffer_view()],
+                Ty::Int,
+            ),
+            (
+                "byte_buffer_view_get_builtin",
+                vec![byte_buffer_view(), Ty::Int],
+                Ty::Int,
+            ),
+            (
+                "byte_buffer_view_release_builtin",
+                vec![byte_buffer_view()],
+                Ty::Int,
+            ),
+        ] {
+            tc.fn_sigs.insert(name.to_string(), (args, result));
+        }
+        for (suffix, value_ty) in [
+            ("u8", Ty::UInt8),
+            ("i8", Ty::Int8),
+            ("u16", Ty::UInt16),
+            ("i16", Ty::Int16),
+            ("u32", Ty::UInt32),
+            ("i32", Ty::Int32),
+            ("u64", Ty::UInt),
+            ("i64", Ty::Int),
+        ] {
+            let endians: &[&str] = if suffix.ends_with('8') {
+                &[""]
+            } else {
+                &["_le", "_be"]
+            };
+            for endian in endians {
+                let write_name = format!("byte_buffer_write_{suffix}{endian}_builtin");
+                tc.fn_sigs.insert(
+                    write_name,
+                    (
+                        vec![byte_buffer(), value_ty.clone()],
+                        Ty::Result(Box::new(Ty::Int), Box::new(Ty::String)),
+                    ),
+                );
+                let patch_name = format!("byte_buffer_patch_{suffix}{endian}_builtin");
+                tc.fn_sigs.insert(
+                    patch_name,
+                    (
+                        vec![byte_buffer(), Ty::Int, value_ty.clone()],
+                        Ty::Result(Box::new(value_ty.clone()), Box::new(Ty::String)),
+                    ),
+                );
+            }
+        }
+        let key = Ty::Named("K".to_string(), Vec::new());
+        let value = Ty::Named("V".to_string(), Vec::new());
+        let ordered_map = Ty::Named("OrderedMap".to_string(), vec![key.clone(), value.clone()]);
+        let ordered_set = Ty::Named("OrderedSet".to_string(), vec![key.clone()]);
+        let ord_key = ast::GenericParam {
+            name: "K".to_string(),
+            bounds: vec!["Ord".to_string()],
+            span: Span { start: 0, end: 0 },
+        };
+        let value_param = ast::GenericParam {
+            name: "V".to_string(),
+            bounds: Vec::new(),
+            span: Span { start: 0, end: 0 },
+        };
+        for (name, params, result, generic_params) in [
+            (
+                "ordered_map_new_builtin",
+                vec![],
+                ordered_map.clone(),
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_len_builtin",
+                vec![ordered_map.clone()],
+                Ty::Int,
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_insert_builtin",
+                vec![ordered_map.clone(), key.clone(), value.clone()],
+                Ty::Bool,
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_contains_builtin",
+                vec![ordered_map.clone(), key.clone()],
+                Ty::Bool,
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_get_or_builtin",
+                vec![ordered_map.clone(), key.clone(), value.clone()],
+                value.clone(),
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_remove_builtin",
+                vec![ordered_map.clone(), key.clone()],
+                Ty::Bool,
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_key_at_builtin",
+                vec![ordered_map.clone(), Ty::Int],
+                key.clone(),
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_value_at_builtin",
+                vec![ordered_map.clone(), Ty::Int],
+                value.clone(),
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_map_release_builtin",
+                vec![ordered_map],
+                Ty::Int,
+                vec![ord_key.clone(), value_param.clone()],
+            ),
+            (
+                "ordered_set_new_builtin",
+                vec![],
+                ordered_set.clone(),
+                vec![ord_key.clone()],
+            ),
+            (
+                "ordered_set_len_builtin",
+                vec![ordered_set.clone()],
+                Ty::Int,
+                vec![ord_key.clone()],
+            ),
+            (
+                "ordered_set_insert_builtin",
+                vec![ordered_set.clone(), key.clone()],
+                Ty::Bool,
+                vec![ord_key.clone()],
+            ),
+            (
+                "ordered_set_contains_builtin",
+                vec![ordered_set.clone(), key.clone()],
+                Ty::Bool,
+                vec![ord_key.clone()],
+            ),
+            (
+                "ordered_set_remove_builtin",
+                vec![ordered_set.clone(), key.clone()],
+                Ty::Bool,
+                vec![ord_key.clone()],
+            ),
+            (
+                "ordered_set_at_builtin",
+                vec![ordered_set.clone(), Ty::Int],
+                key,
+                vec![ord_key.clone()],
+            ),
+            (
+                "ordered_set_release_builtin",
+                vec![ordered_set],
+                Ty::Int,
+                vec![ord_key],
+            ),
+        ] {
+            tc.fn_sigs.insert(name.to_string(), (params, result));
+            tc.fn_generic_params
+                .insert(name.to_string(), generic_params);
+            tc.builtin_generic_functions.insert(name.to_string());
         }
         // Phase 5/M4 (ADR-018): list growth for derived decoding.
         // `Unknown` is compatible with every element type, so one
@@ -1945,6 +2249,11 @@ impl<'s> TypeChecker<'s> {
                 Ty::Result(Box::new(Ty::String), Box::new(Ty::String)),
             ),
         );
+        for (name, (params, _)) in &mut tc.fn_sigs {
+            if crate::hir::types::builtin_requires_world(name) {
+                params.insert(0, Ty::Named("World".to_string(), Vec::new()));
+            }
+        }
         for name in tc.fn_sigs.keys() {
             let effect = if is_pure_builtin(name) {
                 ast::FunctionEffect::Pure
@@ -1993,6 +2302,14 @@ impl<'s> TypeChecker<'s> {
         }
         for item in &program.items {
             if let Item::Alias(alias) = unwrap_export_ref(item) {
+                if alias.name == "World" {
+                    self.sink.emit(
+                        Diagnostic::error("`World` is a reserved capability type")
+                            .with_span(alias.span.clone(), "cannot redefine `World`")
+                            .with_code("E0208"),
+                    );
+                    continue;
+                }
                 if self.type_aliases.contains_key(&alias.name) {
                     self.sink.emit(
                         Diagnostic::error(format!("duplicate type alias `{}`", alias.name))
@@ -2048,6 +2365,14 @@ impl<'s> TypeChecker<'s> {
         for item in &program.items {
             match unwrap_export_ref(item) {
                 Item::Struct(s) => {
+                    if s.name == "World" {
+                        self.sink.emit(
+                            Diagnostic::error("`World` is a reserved capability type")
+                                .with_span(s.span.clone(), "cannot define `World` as a struct")
+                                .with_code("E0208"),
+                        );
+                        continue;
+                    }
                     let hir_struct = self.lower_struct(s);
                     if s.repr_c {
                         for (source_field, (field_name, field_ty)) in
@@ -2072,6 +2397,14 @@ impl<'s> TypeChecker<'s> {
                     structs.push(hir_struct);
                 }
                 Item::Enum(e) => {
+                    if e.name == "World" {
+                        self.sink.emit(
+                            Diagnostic::error("`World` is a reserved capability type")
+                                .with_span(e.span.clone(), "cannot define `World` as an enum")
+                                .with_code("E0208"),
+                        );
+                        continue;
+                    }
                     let hir_enum = self.lower_enum(e);
                     self.type_defs.insert(
                         hir_enum.name.clone(),
@@ -2116,6 +2449,16 @@ impl<'s> TypeChecker<'s> {
                 }
                 Item::Trait(t) => {
                     let hir_trait = self.lower_trait(t);
+                    for method in &t.members {
+                        if method
+                            .params
+                            .first()
+                            .is_some_and(|parameter| parameter.name == "self")
+                        {
+                            self.trait_method_explicit_self
+                                .insert((t.name.clone(), method.name.clone()));
+                        }
+                    }
                     self.trait_defs
                         .insert(hir_trait.name.clone(), hir_trait.methods.clone());
                     traits.push(hir_trait);
@@ -2353,6 +2696,12 @@ impl<'s> TypeChecker<'s> {
                         None => Ty::Unit,
                     };
                     self.fn_sigs.insert(f.name.clone(), (params, ret));
+                    if !f.generic_params.is_empty() {
+                        self.fn_generic_params
+                            .insert(f.name.clone(), f.generic_params.clone());
+                        self.generic_function_decls
+                            .insert(f.name.clone(), f.clone());
+                    }
                     self.fn_effects.insert(f.name.clone(), f.effect);
                     if f.is_async {
                         self.async_functions.insert(f.name.clone());
@@ -2378,6 +2727,10 @@ impl<'s> TypeChecker<'s> {
                                 .map(|ty| self.lower_ty(ty))
                                 .unwrap_or(Ty::Unit);
                             self.fn_sigs.insert(function.name.clone(), (params, ret));
+                            if !function.generic_params.is_empty() {
+                                self.fn_generic_params
+                                    .insert(function.name.clone(), function.generic_params.clone());
+                            }
                             self.fn_effects
                                 .insert(function.name.clone(), function.effect);
                             if function.is_async {
@@ -2646,6 +2999,51 @@ impl<'s> TypeChecker<'s> {
             self.current_self_ty = old_self_ty;
         }
 
+        let mut specialization_index = 0;
+        while specialization_index < self.specialization_requests.len() {
+            let (template_name, substitutions, specialized_name, call_span) =
+                self.specialization_requests[specialization_index].clone();
+            specialization_index += 1;
+            let Some(mut function_decl) = self.generic_function_decls.get(&template_name).cloned()
+            else {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "generic function `{template_name}` has no specialization template"
+                    ))
+                    .with_span(call_span, "cannot specialize this generic call")
+                    .with_code("E0307"),
+                );
+                continue;
+            };
+            function_decl.name = specialized_name.clone();
+            let old_substitutions =
+                std::mem::replace(&mut self.current_type_substitutions, substitutions);
+            let params = function_decl
+                .params
+                .iter()
+                .map(|param| self.lower_ty(&param.ty))
+                .collect::<Vec<_>>();
+            let return_ty = function_decl
+                .return_ty
+                .as_ref()
+                .map(|ty| self.lower_ty(ty))
+                .unwrap_or(Ty::Unit);
+            self.fn_sigs
+                .insert(specialized_name.clone(), (params, return_ty));
+            self.fn_effects
+                .insert(specialized_name.clone(), function_decl.effect);
+            let mode = if function_decl.is_managed {
+                Mode::Managed
+            } else {
+                Mode::Native
+            };
+            if let Some(mut specialized) = self.check_function(function_decl, false, mode) {
+                specialized.generic_params.clear();
+                functions.push(specialized);
+            }
+            self.current_type_substitutions = old_substitutions;
+        }
+
         let ui_pulses =
             collect_ui_pulses(&functions, &ui_pulse_spans, &self.ui_model_names, self.sink);
 
@@ -2653,6 +3051,16 @@ impl<'s> TypeChecker<'s> {
             structs,
             enums,
             traits,
+            trait_impl_methods: self
+                .trait_impl_methods
+                .iter()
+                .map(|method| HirTraitImplMethod {
+                    trait_name: method.trait_name.clone(),
+                    receiver_ty: method.receiver_ty.clone(),
+                    method_name: method.method_name.clone(),
+                    function_name: method.function_name.clone(),
+                })
+                .collect(),
             constants,
             statics,
             functions,
@@ -2777,6 +3185,16 @@ impl<'s> TypeChecker<'s> {
                 let receiver_ty = self.lower_ty(&impl_block.ty);
                 let old_self_ty = self.current_self_ty.replace(receiver_ty.clone());
                 if let Some(trait_methods) = self.trait_defs.get(trait_name).cloned() {
+                    if !self
+                        .trait_impls
+                        .iter()
+                        .any(|(implemented_trait, implemented_ty)| {
+                            implemented_trait == trait_name && implemented_ty == &receiver_ty
+                        })
+                    {
+                        self.trait_impls
+                            .push((trait_name.clone(), receiver_ty.clone()));
+                    }
                     for (trait_method_name, (trait_params, trait_ret)) in trait_methods {
                         let found = impl_block
                             .methods
@@ -2865,7 +3283,8 @@ impl<'s> TypeChecker<'s> {
     }
 
     fn lower_ty(&mut self, ty: &TypeExpr) -> Ty {
-        self.lower_ty_with_aliases(ty, &HashMap::new(), &mut HashSet::new())
+        let substitutions = self.current_type_substitutions.clone();
+        self.lower_ty_with_aliases(ty, &substitutions, &mut HashSet::new())
     }
 
     fn lower_ty_with_aliases(
@@ -2876,6 +3295,9 @@ impl<'s> TypeChecker<'s> {
     ) -> Ty {
         match ty {
             TypeExpr::Named(name, args, _) => {
+                if name == "World" && args.is_empty() {
+                    return Ty::Named("World".to_string(), Vec::new());
+                }
                 if args.is_empty() {
                     if let Some(substitution) = substitutions.get(name) {
                         return substitution.clone();
@@ -3000,6 +3422,8 @@ impl<'s> TypeChecker<'s> {
     // ── Function checking ─────────────────────────────────────────────────────
 
     fn check_function(&mut self, f: FunctionDecl, is_task: bool, mode: Mode) -> Option<Function> {
+        let previous_generic_params =
+            std::mem::replace(&mut self.current_generic_params, f.generic_params.clone());
         let previous_effect = self.current_effect;
         let previous_await_allowed = self.await_allowed;
         let previous_async = self.current_async;
@@ -3010,6 +3434,29 @@ impl<'s> TypeChecker<'s> {
         self.current_async = f.is_async;
         self.task_group_depth = 0;
         self.spawn_target_span = None;
+        if !f.generic_params.is_empty() && (f.extern_abi.is_some() || f.is_c_abi_export) {
+            self.sink.emit(
+                Diagnostic::error(
+                    "generic functions cannot be imported from or exported through the C ABI",
+                )
+                .with_span(f.span.clone(), "generic ABI declaration")
+                .with_code("E0207"),
+            );
+        }
+        for generic_param in &f.generic_params {
+            for bound in &generic_param.bounds {
+                if !builtin_trait_name(bound) && !self.trait_defs.contains_key(bound) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "generic parameter `{}` has unknown trait bound `{bound}`",
+                            generic_param.name
+                        ))
+                        .with_span(generic_param.span.clone(), "unknown trait bound")
+                        .with_code("E0301"),
+                    );
+                }
+            }
+        }
         if f.is_async {
             self.sink.emit(
                 Diagnostic::error(
@@ -3116,7 +3563,7 @@ impl<'s> TypeChecker<'s> {
                 FunctionBody::Expr(expr) => {
                     // Single-expression body — treat as `return expr`.
                     let expr_span = expr.span();
-                    let mut typed_expr = self.infer_expr(expr, &mut env);
+                    let mut typed_expr = self.infer_expr_with_expected(expr, &mut env, &return_ty);
                     coerce_numeric_literal(&mut typed_expr, &return_ty);
                     // Check return type compatibility.
                     if !typed_expr.ty.compatible_with(&return_ty) {
@@ -3141,8 +3588,10 @@ impl<'s> TypeChecker<'s> {
         self.current_async = previous_async;
         self.task_group_depth = previous_task_group_depth;
         self.spawn_target_span = previous_spawn_target_span;
+        self.current_generic_params = previous_generic_params;
         Some(Function {
             name: f.name.clone(),
+            generic_params: f.generic_params.clone(),
             params,
             return_ty,
             body: typed_body,
@@ -4124,9 +4573,13 @@ impl<'s> TypeChecker<'s> {
         match stmt {
             // ── let ──────────────────────────────────────────────────────────
             Stmt::Let(ls) => {
-                let mut value_expr = self.infer_expr(&ls.value, env);
-                let bind_ty = if let Some(ann) = &ls.ty {
-                    let ann_ty = self.lower_ty(ann);
+                let declared_ty = ls.ty.as_ref().map(|annotation| self.lower_ty(annotation));
+                let mut value_expr = if let Some(expected_ty) = &declared_ty {
+                    self.infer_expr_with_expected(&ls.value, env, expected_ty)
+                } else {
+                    self.infer_expr(&ls.value, env)
+                };
+                let bind_ty = if let Some(ann_ty) = &declared_ty {
                     coerce_numeric_literal(&mut value_expr, &ann_ty);
                     if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) =
                         (&ann_ty, &value_expr.ty)
@@ -4138,7 +4591,7 @@ impl<'s> TypeChecker<'s> {
                     if !value_expr.ty.compatible_with(&ann_ty) {
                         self.emit_mismatch(&ann_ty, &value_expr.ty, &ls.span, "let binding");
                     }
-                    ann_ty
+                    ann_ty.clone()
                 } else {
                     value_expr.ty.clone()
                 };
@@ -4156,9 +4609,13 @@ impl<'s> TypeChecker<'s> {
 
             // ── var ──────────────────────────────────────────────────────────
             Stmt::Var(vs) => {
-                let mut value_expr = self.infer_expr(&vs.value, env);
-                let bind_ty = if let Some(ann) = &vs.ty {
-                    let ann_ty = self.lower_ty(ann);
+                let declared_ty = vs.ty.as_ref().map(|annotation| self.lower_ty(annotation));
+                let mut value_expr = if let Some(expected_ty) = &declared_ty {
+                    self.infer_expr_with_expected(&vs.value, env, expected_ty)
+                } else {
+                    self.infer_expr(&vs.value, env)
+                };
+                let bind_ty = if let Some(ann_ty) = &declared_ty {
                     coerce_numeric_literal(&mut value_expr, &ann_ty);
                     if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) =
                         (&ann_ty, &value_expr.ty)
@@ -4170,7 +4627,7 @@ impl<'s> TypeChecker<'s> {
                     if !value_expr.ty.compatible_with(&ann_ty) {
                         self.emit_mismatch(&ann_ty, &value_expr.ty, &vs.span, "var binding");
                     }
-                    ann_ty
+                    ann_ty.clone()
                 } else {
                     value_expr.ty.clone()
                 };
@@ -4220,7 +4677,11 @@ impl<'s> TypeChecker<'s> {
 
             // ── return ───────────────────────────────────────────────────────
             Stmt::Return(rs) => {
-                let mut typed_val = rs.value.as_ref().map(|e| self.infer_expr(e, env));
+                let expected_return = env.return_ty.clone();
+                let mut typed_val = rs
+                    .value
+                    .as_ref()
+                    .map(|expr| self.infer_expr_with_expected(expr, env, &expected_return));
                 if let Some(value) = &mut typed_val {
                     coerce_numeric_literal(value, &env.return_ty);
                 }
@@ -5277,6 +5738,18 @@ impl<'s> TypeChecker<'s> {
 
     // ── Expression inference ──────────────────────────────────────────────────
 
+    fn infer_expr_with_expected(
+        &mut self,
+        expr: &Expr,
+        env: &mut LocalEnv,
+        expected: &Ty,
+    ) -> TypedExpr {
+        match expr {
+            Expr::Call(call) => self.infer_call(call, env, Some(expected)),
+            _ => self.infer_expr(expr, env),
+        }
+    }
+
     fn infer_expr(&mut self, expr: &Expr, env: &mut LocalEnv) -> TypedExpr {
         match expr {
             // ── Literals ─────────────────────────────────────────────────────
@@ -5358,7 +5831,7 @@ impl<'s> TypeChecker<'s> {
             }
 
             // ── Call ─────────────────────────────────────────────────────────
-            Expr::Call(call) => self.infer_call(call, env),
+            Expr::Call(call) => self.infer_call(call, env, None),
 
             // ── Member access ─────────────────────────────────────────────────
             Expr::Member(me) => {
@@ -6030,6 +6503,149 @@ impl<'s> TypeChecker<'s> {
         }
     }
 
+    fn bind_declared_generic_type(
+        bindings: &mut HashMap<String, Ty>,
+        generic_names: &HashSet<String>,
+        expected: &Ty,
+        actual: &Ty,
+    ) {
+        match (expected, actual) {
+            (Ty::Named(name, args), actual)
+                if args.is_empty()
+                    && generic_names.contains(name)
+                    && !matches!(actual, Ty::Unknown | Ty::Error) =>
+            {
+                bindings
+                    .entry(name.clone())
+                    .or_insert_with(|| actual.clone());
+            }
+            (Ty::Named(expected_name, expected_args), Ty::Named(actual_name, actual_args))
+                if expected_name == actual_name =>
+            {
+                for (expected, actual) in expected_args.iter().zip(actual_args) {
+                    Self::bind_declared_generic_type(bindings, generic_names, expected, actual);
+                }
+            }
+            (Ty::List(expected), Ty::List(actual))
+            | (Ty::Option(expected), Ty::Option(actual))
+            | (Ty::TaskHandle(expected), Ty::TaskHandle(actual)) => {
+                Self::bind_declared_generic_type(bindings, generic_names, expected, actual);
+            }
+            (Ty::FixedArray(expected, _), Ty::FixedArray(actual, _))
+            | (Ty::Pointer(expected, _), Ty::Pointer(actual, _))
+            | (Ty::Reference(expected, _), Ty::Reference(actual, _)) => {
+                Self::bind_declared_generic_type(bindings, generic_names, expected, actual);
+            }
+            (Ty::Result(expected_ok, expected_err), Ty::Result(actual_ok, actual_err)) => {
+                Self::bind_declared_generic_type(bindings, generic_names, expected_ok, actual_ok);
+                Self::bind_declared_generic_type(bindings, generic_names, expected_err, actual_err);
+            }
+            (Ty::Tuple(expected), Ty::Tuple(actual)) => {
+                for (expected, actual) in expected.iter().zip(actual) {
+                    Self::bind_declared_generic_type(bindings, generic_names, expected, actual);
+                }
+            }
+            (Ty::Fn(expected_params, expected_ret), Ty::Fn(actual_params, actual_ret)) => {
+                for (expected, actual) in expected_params.iter().zip(actual_params) {
+                    Self::bind_declared_generic_type(bindings, generic_names, expected, actual);
+                }
+                Self::bind_declared_generic_type(bindings, generic_names, expected_ret, actual_ret);
+            }
+            _ => {}
+        }
+    }
+
+    fn type_implements_trait(&self, trait_name: &str, ty: &Ty) -> bool {
+        if builtin_type_implements_trait(trait_name, ty)
+            || self
+                .trait_impls
+                .iter()
+                .any(|(implemented_trait, implemented_ty)| {
+                    implemented_trait == trait_name && implemented_ty == ty
+                })
+        {
+            return true;
+        }
+        if let Ty::Named(name, args) = ty {
+            if args.is_empty() {
+                return self.current_generic_params.iter().any(|param| {
+                    param.name == *name && param.bounds.iter().any(|bound| bound == trait_name)
+                });
+            }
+        }
+        false
+    }
+
+    fn request_specialization(
+        &mut self,
+        function_name: &str,
+        generic_params: &[ast::GenericParam],
+        bindings: &HashMap<String, Ty>,
+        call_span: &Span,
+    ) -> Option<String> {
+        if self.builtin_generic_functions.contains(function_name) {
+            return Some(function_name.to_string());
+        }
+        let mut generic_names = generic_params
+            .iter()
+            .map(|param| param.name.clone())
+            .collect::<HashSet<_>>();
+        generic_names.extend(
+            self.current_generic_params
+                .iter()
+                .map(|param| param.name.clone()),
+        );
+        let type_args = generic_params
+            .iter()
+            .map(|param| bindings.get(&param.name).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        if type_args
+            .iter()
+            .any(|ty| type_contains_generic(ty, &generic_names))
+        {
+            return None;
+        }
+
+        let key = (function_name.to_string(), type_args.clone());
+        if let Some(specialized_name) = self.specialized_functions.get(&key) {
+            return Some(specialized_name.clone());
+        }
+        if self.specialized_functions.len() >= MAX_GENERIC_SPECIALIZATIONS {
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "generic specialization limit ({MAX_GENERIC_SPECIALIZATIONS}) exceeded"
+                ))
+                .with_span(call_span.clone(), "specialization limit reached")
+                .with_code("E0308"),
+            );
+            return None;
+        }
+        let specialized_name = loop {
+            let candidate = format!(
+                "__noct_specialized_{}_{}",
+                function_name, self.next_specialization_id
+            );
+            self.next_specialization_id += 1;
+            if !self.fn_sigs.contains_key(&candidate) {
+                break candidate;
+            }
+        };
+        let substitutions = generic_params
+            .iter()
+            .zip(type_args)
+            .map(|(param, ty)| (param.name.clone(), ty))
+            .collect::<HashMap<_, _>>();
+        self.specialized_functions
+            .insert(key, specialized_name.clone());
+        self.specialization_requests.push((
+            function_name.to_string(),
+            substitutions,
+            specialized_name.clone(),
+            call_span.clone(),
+        ));
+        Some(specialized_name)
+    }
+
     fn substitute_generic_type(ty: &Ty, bindings: &HashMap<String, Ty>) -> Ty {
         match ty {
             Ty::Named(name, args) if args.is_empty() => {
@@ -6425,7 +7041,12 @@ impl<'s> TypeChecker<'s> {
         })
     }
 
-    fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
+    fn infer_call(
+        &mut self,
+        call: &ast::CallExpr,
+        env: &mut LocalEnv,
+        expected_return: Option<&Ty>,
+    ) -> TypedExpr {
         self.check_call_effect(call, env);
         if let Expr::Ident(name, _) = call.callee.as_ref() {
             let is_spawn_target = self
@@ -6449,6 +7070,33 @@ impl<'s> TypeChecker<'s> {
             return constructor;
         }
         if let Expr::Member(member) = call.callee.as_ref() {
+            if member.field == "clone" {
+                let receiver = self.infer_expr(&member.object, env);
+                if matches!(&receiver.ty, Ty::Named(name, _) if name == "ByteBuffer") {
+                    if !call.args.is_empty() {
+                        self.sink.emit(
+                            Diagnostic::error("ByteBuffer.clone() expects no arguments")
+                                .with_span(call.span.clone(), "unexpected clone arguments")
+                                .with_code("E0200"),
+                        );
+                    }
+                    return TypedExpr {
+                        ty: receiver.ty.clone(),
+                        kind: TypedExprKind::Call {
+                            callee: Box::new(TypedExpr {
+                                kind: TypedExprKind::Ident("byte_buffer_clone_builtin".to_string()),
+                                ty: Ty::Fn(
+                                    vec![receiver.ty.clone()],
+                                    Box::new(receiver.ty.clone()),
+                                ),
+                                span: member.span.clone(),
+                            }),
+                            args: vec![receiver],
+                        },
+                        span: call.span.clone(),
+                    };
+                }
+            }
             if let Some(method_call) = self.infer_trait_method_call(call, member, env) {
                 return method_call;
             }
@@ -6591,7 +7239,7 @@ impl<'s> TypeChecker<'s> {
         }
 
         // General call.
-        let callee = match call.callee.as_ref() {
+        let mut callee = match call.callee.as_ref() {
             Expr::Member(member) => {
                 let object = self.infer_expr(&member.object, env);
                 let field_ty = self.resolve_field(&object.ty, &member.field, &member.span);
@@ -6626,6 +7274,18 @@ impl<'s> TypeChecker<'s> {
             .iter()
             .map(|a| self.infer_expr(&a.value, env))
             .collect();
+        let generic_params = match call.callee.as_ref() {
+            Expr::Ident(name, _) => self
+                .fn_generic_params
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let generic_names = generic_params
+            .iter()
+            .map(|param| param.name.clone())
+            .collect::<HashSet<_>>();
 
         // Managed (ARC) builtins: infer the payload type `T` from the
         // argument instead of returning a blanket `Unknown`.
@@ -6666,7 +7326,24 @@ impl<'s> TypeChecker<'s> {
                     } else {
                         let mut bindings = HashMap::new();
                         for (arg, expected) in args.iter().zip(param_tys.iter()) {
-                            Self::bind_generic_type(&mut bindings, expected, &arg.ty);
+                            if generic_params.is_empty() {
+                                Self::bind_generic_type(&mut bindings, expected, &arg.ty);
+                            } else {
+                                Self::bind_declared_generic_type(
+                                    &mut bindings,
+                                    &generic_names,
+                                    expected,
+                                    &arg.ty,
+                                );
+                            }
+                        }
+                        if let Some(expected_return) = expected_return {
+                            Self::bind_declared_generic_type(
+                                &mut bindings,
+                                &generic_names,
+                                &ret,
+                                expected_return,
+                            );
                         }
                         for (i, (arg, expected)) in
                             args.iter_mut().zip(param_tys.iter()).enumerate()
@@ -6690,7 +7367,24 @@ impl<'s> TypeChecker<'s> {
                     }
                     let mut bindings = HashMap::new();
                     for (arg, expected) in args.iter().zip(param_tys.iter()) {
-                        Self::bind_generic_type(&mut bindings, expected, &arg.ty);
+                        if generic_params.is_empty() {
+                            Self::bind_generic_type(&mut bindings, expected, &arg.ty);
+                        } else {
+                            Self::bind_declared_generic_type(
+                                &mut bindings,
+                                &generic_names,
+                                expected,
+                                &arg.ty,
+                            );
+                        }
+                    }
+                    if let Some(expected_return) = expected_return {
+                        Self::bind_declared_generic_type(
+                            &mut bindings,
+                            &generic_names,
+                            &ret,
+                            expected_return,
+                        );
                     }
                     Self::substitute_generic_type(&ret, &bindings)
                 } else if matches!(callee.ty, Ty::Error) {
@@ -6700,6 +7394,76 @@ impl<'s> TypeChecker<'s> {
                 }
             }
         };
+
+        let mut generic_bounds_ok = true;
+        let mut generic_bindings = HashMap::new();
+        if !generic_params.is_empty() {
+            if let Some((param_tys, _)) = callable_signature(&callee.ty) {
+                for (arg, expected) in args.iter().zip(param_tys.iter()) {
+                    Self::bind_declared_generic_type(
+                        &mut generic_bindings,
+                        &generic_names,
+                        expected,
+                        &arg.ty,
+                    );
+                }
+                if let Some(expected_return) = expected_return {
+                    if let Some((_, ret)) = callable_signature(&callee.ty) {
+                        Self::bind_declared_generic_type(
+                            &mut generic_bindings,
+                            &generic_names,
+                            ret,
+                            expected_return,
+                        );
+                    }
+                }
+            }
+            for param in &generic_params {
+                match generic_bindings.get(&param.name) {
+                    Some(ty) if !matches!(ty, Ty::Unknown | Ty::Error) => {
+                        for bound in &param.bounds {
+                            if !self.type_implements_trait(bound, ty) {
+                                generic_bounds_ok = false;
+                                self.sink.emit(
+                                    Diagnostic::error(format!(
+                                        "type `{ty}` does not satisfy trait bound `{bound}` for generic parameter `{}`",
+                                        param.name
+                                    ))
+                                    .with_span(call.span.clone(), "generic bound not satisfied")
+                                    .with_code("E0305"),
+                                );
+                            }
+                        }
+                    }
+                    _ => {
+                        generic_bounds_ok = false;
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "cannot infer generic parameter `{}`",
+                                param.name
+                            ))
+                            .with_span(
+                                call.span.clone(),
+                                "provide an argument that determines this type",
+                            )
+                            .with_code("E0306"),
+                        );
+                    }
+                }
+            }
+        }
+        if !generic_params.is_empty() && generic_bounds_ok {
+            if let Expr::Ident(function_name, _) = call.callee.as_ref() {
+                if let Some(specialized_name) = self.request_specialization(
+                    function_name,
+                    &generic_params,
+                    &generic_bindings,
+                    &call.span,
+                ) {
+                    callee.kind = TypedExprKind::Ident(specialized_name);
+                }
+            }
+        }
 
         TypedExpr {
             ty: ret_ty,
@@ -6727,6 +7491,43 @@ impl<'s> TypeChecker<'s> {
 
         let receiver = self.infer_expr(&member.object, env);
         if receiver.ty.is_error() {
+            return Some(TypedExpr {
+                ty: Ty::Error,
+                kind: TypedExprKind::Ident(member.field.clone()),
+                span: call.span.clone(),
+            });
+        }
+        let generic_param = match &receiver.ty {
+            Ty::Named(name, args) if args.is_empty() => self
+                .current_generic_params
+                .iter()
+                .find(|param| param.name == *name)
+                .cloned(),
+            _ => None,
+        };
+        if let Some(generic_param) = generic_param {
+            let bound_trait = generic_param.bounds.iter().find(|bound| {
+                self.trait_defs
+                    .get(*bound)
+                    .is_some_and(|methods| methods.iter().any(|(name, _)| name == &member.field))
+            });
+            if let Some(trait_name) = bound_trait.cloned() {
+                return Some(self.infer_generic_bound_trait_method_call(
+                    call,
+                    member,
+                    env,
+                    &receiver,
+                    &trait_name,
+                ));
+            }
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "generic parameter `{}` requires a trait bound for method `{}`",
+                    generic_param.name, member.field
+                ))
+                .with_span(member.span.clone(), "missing generic trait bound")
+                .with_code("E0305"),
+            );
             return Some(TypedExpr {
                 ty: Ty::Error,
                 kind: TypedExprKind::Ident(member.field.clone()),
@@ -6893,6 +7694,145 @@ impl<'s> TypeChecker<'s> {
             },
             span: call.span.clone(),
         })
+    }
+
+    fn infer_generic_bound_trait_method_call(
+        &mut self,
+        call: &ast::CallExpr,
+        member: &ast::MemberExpr,
+        env: &mut LocalEnv,
+        receiver: &TypedExpr,
+        trait_name: &str,
+    ) -> TypedExpr {
+        let trait_method = self
+            .trait_defs
+            .get(trait_name)
+            .and_then(|methods| methods.iter().find(|(name, _)| name == &member.field))
+            .map(|(_, signature)| signature.clone());
+        let Some((trait_params, trait_return)) = trait_method else {
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "trait `{trait_name}` does not declare method `{}`",
+                    member.field
+                ))
+                .with_span(member.span.clone(), "unknown trait method")
+                .with_code("E0305"),
+            );
+            return TypedExpr {
+                ty: Ty::Error,
+                kind: TypedExprKind::Ident(member.field.clone()),
+                span: call.span.clone(),
+            };
+        };
+        let has_explicit_self = self
+            .trait_method_explicit_self
+            .contains(&(trait_name.to_string(), member.field.clone()));
+        let method_params = trait_params
+            .iter()
+            .skip(usize::from(has_explicit_self))
+            .map(|ty| substitute_trait_self(ty, &receiver.ty))
+            .collect::<Vec<_>>();
+        let return_ty = substitute_trait_self(&trait_return, &receiver.ty);
+        let self_param_ty = if has_explicit_self {
+            trait_params
+                .first()
+                .map(|ty| substitute_trait_self(ty, &receiver.ty))
+                .unwrap_or_else(|| receiver.ty.clone())
+        } else {
+            receiver.ty.clone()
+        };
+        let receiver_argument = match &self_param_ty {
+            Ty::Reference(inner, mutable) if !matches!(receiver.ty, Ty::Reference(_, _)) => {
+                if !inner.compatible_with(&receiver.ty) {
+                    self.emit_mismatch(
+                        inner,
+                        &receiver.ty,
+                        &receiver.span,
+                        "trait method receiver",
+                    );
+                    receiver.clone()
+                } else if *mutable
+                    && !matches!(&receiver.kind, TypedExprKind::Ident(name) if env.is_mutable(name))
+                {
+                    self.sink.emit(
+                        Diagnostic::error("a mutable-reference method requires a mutable receiver")
+                            .with_span(receiver.span.clone(), "cannot mutably borrow this receiver")
+                            .with_code("E0200"),
+                    );
+                    receiver.clone()
+                } else {
+                    TypedExpr {
+                        ty: self_param_ty.clone(),
+                        kind: TypedExprKind::UnaryOp {
+                            op: if *mutable {
+                                UnaryOp::AddressOfMut
+                            } else {
+                                UnaryOp::AddressOf
+                            },
+                            operand: Box::new(receiver.clone()),
+                        },
+                        span: receiver.span.clone(),
+                    }
+                }
+            }
+            _ => receiver.clone(),
+        };
+        let mut explicit_args = call
+            .args
+            .iter()
+            .map(|arg| self.infer_expr(&arg.value, env))
+            .collect::<Vec<_>>();
+        if explicit_args.len() != method_params.len() {
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "trait method `{}` expects {} argument(s), found {}",
+                    member.field,
+                    method_params.len(),
+                    explicit_args.len()
+                ))
+                .with_span(call.span.clone(), "incorrect trait method argument count")
+                .with_code("E0200"),
+            );
+        } else {
+            for (index, (arg, expected)) in explicit_args.iter_mut().zip(&method_params).enumerate()
+            {
+                coerce_numeric_literal(arg, expected);
+                if !arg.ty.compatible_with(expected) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "argument {} type mismatch for trait method `{}`: expected `{}`, found `{}`",
+                            index + 1,
+                            member.field,
+                            expected,
+                            arg.ty
+                        ))
+                        .with_span(arg.span.clone(), "here")
+                        .with_code("E0200")
+                        .with_types(expected.to_string(), arg.ty.to_string()),
+                    );
+                }
+            }
+        }
+        let mut args = Vec::with_capacity(explicit_args.len() + 1);
+        args.push(receiver_argument.clone());
+        args.extend(explicit_args);
+        let mut param_tys = vec![receiver_argument.ty.clone()];
+        param_tys.extend(method_params);
+        TypedExpr {
+            ty: return_ty.clone(),
+            kind: TypedExprKind::Call {
+                callee: Box::new(TypedExpr {
+                    ty: Ty::Fn(param_tys, Box::new(return_ty)),
+                    kind: TypedExprKind::Ident(format!(
+                        "__noct_bound_trait_{trait_name}_{}",
+                        member.field
+                    )),
+                    span: member.span.clone(),
+                }),
+                args,
+            },
+            span: call.span.clone(),
+        }
     }
 
     // ── Binary op inference ───────────────────────────────────────────────────
