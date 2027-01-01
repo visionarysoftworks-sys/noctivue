@@ -11,50 +11,54 @@ import value
 /// Field order is the base order, then new override keys in their order.
 /// When a key appears more than once in the base (possible only in a
 /// hand-built tree), only the first occurrence is merged.
-export fn merge(base: value::Value, overrides: value::Value) -> value::Value:
-    match overrides:
-        Object(over_fields):
-            match base:
-                Object(base_fields):
-                    var fields = base_fields
-                    for entry in over_fields:
-                        fields = ops_merge_field(fields, entry.key, entry.value)
-                    Object(fields)
-                _: Object(over_fields)
-        Null(): Null
-        Bool(b): Bool(b)
-        Number(n): Number(n)
-        String(s): String(s)
-        Array(items): Array(items)
+derive merge(base: value::Value, overrides: value::Value) -> value::Value:
+    route overrides: {
+        Value.Object(over_fields): merge_objects(base, over_fields)
+        Value.Null(): Value.Null()
+        Value.Bool(b): Value.Bool(b)
+        Value.Number(n): Value.Number(n)
+        Value.String(s): Value.String(s)
+        Value.Array(items): Value.Array(items)
+    }
+
+private derive merge_objects(base: value::Value, over_fields: [value::Field]) -> value::Value:
+    route base: {
+        Value.Object(base_fields): {
+            var fields: base_fields
+            for entry in over_fields:
+                fields: ops_merge_field(fields, entry.key, entry.value)
+            Value.Object(fields)
+        }
+        otherwise: Value.Object(over_fields)
+    }
 
 /// INTERNAL - first field index named `key`, or -1.
-export fn ops_field_index(fields: [value::Field], key: String) -> Int:
-    var found = 0 - 1
-    var i = 0
-    while i < fields.length && found < 0:
+private derive ops_field_index(fields: [value::Field], key: String) -> Int:
+    var i: 0
+    while i < fields.length:
         if fields[i].key == key:
-            found = i
-        i = i + 1
-    found
+            return i
+        i: i + 1
+    0 - 1
 
 /// INTERNAL - merge one override field into `fields`.
-export fn ops_merge_field(fields: [value::Field], key: String, over: value::Value) -> [value::Field]:
-    let at = ops_field_index(fields, key)
+private derive ops_merge_field(fields: [value::Field], key: String, over: value::Value) -> [value::Field]:
+    let at: ops_field_index(fields, key)
     if at < 0:
-        let entry = value::field(key, over)
+        let entry: value::field(key, over)
         list_append_builtin(fields, entry)
     else:
         var out: [value::Field] = []
-        var i = 0
+        var i: 0
         while i < at:
-            out = list_append_builtin(out, fields[i])
-            i = i + 1
-        let base_value = fields[at].value
-        let merged = merge(base_value, over)
-        let merged_entry = value::field(key, merged)
-        out = list_append_builtin(out, merged_entry)
-        i = at + 1
+            out: list_append_builtin(out, fields[i])
+            i: i + 1
+        let base_value: fields[at].value
+        let merged: merge(base_value, over)
+        let merged_entry: value::field(key, merged)
+        out: list_append_builtin(out, merged_entry)
+        i: at + 1
         while i < fields.length:
-            out = list_append_builtin(out, fields[i])
-            i = i + 1
+            out: list_append_builtin(out, fields[i])
+            i: i + 1
         out
