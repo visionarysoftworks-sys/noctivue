@@ -1,5 +1,6 @@
 //! NIR lowering — convert HIR to NIR.
 
+use crate::diagnostics::Span;
 use crate::hir::items::{Function, Module, TypedArm, TypedExpr, TypedLit, TypedPattern, TypedStmt};
 use crate::hir::types::{Mode as HirMode, Ty};
 use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
@@ -39,6 +40,7 @@ pub struct LoweringContext {
     /// Defer-scope depth outside each active loop, used by break/continue
     /// to run only the scopes being exited.
     loop_defer_depths: Vec<usize>,
+    value_spans: HashMap<ValueId, Span>,
 }
 
 fn enum_expression_type(expr_type: &Ty, enum_name: &str) -> Ty {
@@ -115,6 +117,7 @@ impl LoweringContext {
             loop_cont: None,
             defer_scopes: Vec::new(),
             loop_defer_depths: Vec::new(),
+            value_spans: HashMap::new(),
         }
     }
 
@@ -303,6 +306,7 @@ impl LoweringContext {
         let name = func.name.clone();
         self.current_func = Some(name.clone());
         self.next_local_index = 0;
+        self.value_spans.clear();
 
         let func_id = self
             .func_infos
@@ -367,6 +371,7 @@ impl LoweringContext {
 
         if let Some(nir_func) = self.module.functions.iter_mut().find(|f| f.id == func_id) {
             nir_func.blocks.insert(0, block);
+            nir_func.source_spans = self.value_spans.clone();
             // Splits inside the body swap block identities (see
             // `split_current_block`): the temp now at index 0 may hold a
             // merge block while the true entry sits elsewhere. The VM
@@ -715,6 +720,30 @@ impl LoweringContext {
                 let path = self.host_arg(arg_vals, 0, true, nir_block);
                 nir_block.add_instr(Instr::DotenvLoad { dst, path });
                 Some(dst)
+            }
+            "alloc_bytes_builtin" => {
+                let bytes = self.host_arg(arg_vals, 0, false, nir_block);
+                nir_block.add_instr(Instr::RawAlloc {
+                    dst,
+                    bytes,
+                    ty: NirTy::new(Ty::Named("Ptr".to_string(), vec![Ty::UInt8]), self.mode),
+                });
+                Some(dst)
+            }
+            "realloc_bytes_builtin" => {
+                let ptr = self.host_arg(arg_vals, 0, false, nir_block);
+                let bytes = self.host_arg(arg_vals, 1, false, nir_block);
+                nir_block.add_instr(Instr::RawRealloc {
+                    dst,
+                    ptr,
+                    bytes,
+                    ty: NirTy::new(Ty::Named("Ptr".to_string(), vec![Ty::UInt8]), self.mode),
+                });
+                Some(dst)
+            }
+            "free_bytes_builtin" => {
+                let ptr = self.host_arg(arg_vals, 0, false, nir_block);
+                emit_unit(self, Instr::RawFree { ptr }, dst, nir_block)
             }
             // Phase 6/Wave 0 (ADR-020/021): monotonic clock + explicit
             // RNG. Scalar `Int` shapes (no aggregates), so these join
@@ -2105,6 +2134,7 @@ impl LoweringContext {
         let old_locals = self.local_values.clone();
         let old_addressed_locals = self.addressed_locals.clone();
         let old_next = self.next_local_index;
+        let old_value_spans = std::mem::take(&mut self.value_spans);
         self.next_local_index = 0;
         self.local_values.clear();
         self.addressed_locals.clear();
@@ -2134,6 +2164,7 @@ impl LoweringContext {
             false,
         );
         nir_func.add_block(closure_block);
+        nir_func.source_spans = std::mem::take(&mut self.value_spans);
         self.module.functions.push(nir_func);
         self.module
             .func_by_name
@@ -2142,6 +2173,7 @@ impl LoweringContext {
         self.local_values = old_locals;
         self.addressed_locals = old_addressed_locals;
         self.next_local_index = old_next;
+        self.value_spans = old_value_spans;
 
         for (_, value, _) in &captures {
             captured_values.push(*value);
@@ -2158,6 +2190,16 @@ impl LoweringContext {
     }
 
     fn lower_expr(
+        &mut self,
+        expr: &crate::hir::items::TypedExpr,
+        nir_block: &mut crate::nir::module::Block,
+    ) -> ValueId {
+        let value = self.lower_expr_inner(expr, nir_block);
+        self.value_spans.insert(value, expr.span.clone());
+        value
+    }
+
+    fn lower_expr_inner(
         &mut self,
         expr: &crate::hir::items::TypedExpr,
         nir_block: &mut crate::nir::module::Block,
@@ -2544,6 +2586,32 @@ impl LoweringContext {
                 let dst = ValueId(self.next_local_index);
                 self.next_local_index += 1;
                 match op {
+                    crate::ast::BinOp::Add if left.ty.is_raw_ptr() && right.ty.is_integer() => {
+                        nir_block.add_instr(Instr::PointerOffset {
+                            dst,
+                            base: lhs,
+                            elements: rhs,
+                            subtract: false,
+                            pointer_ty: NirTy::new(left.ty.clone(), self.mode),
+                        })
+                    }
+                    crate::ast::BinOp::Sub if left.ty.is_raw_ptr() && right.ty.is_integer() => {
+                        nir_block.add_instr(Instr::PointerOffset {
+                            dst,
+                            base: lhs,
+                            elements: rhs,
+                            subtract: true,
+                            pointer_ty: NirTy::new(left.ty.clone(), self.mode),
+                        })
+                    }
+                    crate::ast::BinOp::Sub if left.ty.is_raw_ptr() && right.ty.is_raw_ptr() => {
+                        nir_block.add_instr(Instr::PointerDifference {
+                            dst,
+                            lhs,
+                            rhs,
+                            pointer_ty: NirTy::new(left.ty.clone(), self.mode),
+                        })
+                    }
                     crate::ast::BinOp::Add => nir_block.add_instr(Instr::Add {
                         dst,
                         lhs,

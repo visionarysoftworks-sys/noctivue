@@ -1,5 +1,6 @@
 //! NIR module structure — functions, basic blocks, and module container.
 
+use crate::diagnostics::Span;
 use crate::hir::types::Ty;
 use crate::nir::instr::Instr;
 use crate::nir::types::{BlockId, FuncId, FuncSig, NirTy, ValueId};
@@ -52,6 +53,9 @@ pub struct NirFunction {
     pub hir_name: String,
     pub is_extern: bool,
     pub is_exported: bool,
+    /// Source byte ranges for expression values, used to locate backend
+    /// diagnostics without embedding source text in NIR.
+    pub source_spans: HashMap<ValueId, Span>,
 }
 
 impl NirFunction {
@@ -64,7 +68,18 @@ impl NirFunction {
             hir_name,
             is_extern,
             is_exported: false,
+            source_spans: HashMap::new(),
         }
+    }
+
+    pub fn span_for_instr(&self, instr: &Instr) -> Option<&Span> {
+        instr
+            .location_value()
+            .and_then(|value| self.source_spans.get(&value))
+    }
+
+    pub fn first_source_span(&self) -> Option<&Span> {
+        self.source_spans.values().min_by_key(|span| span.start)
     }
 
     pub fn add_block(&mut self, block: Block) {

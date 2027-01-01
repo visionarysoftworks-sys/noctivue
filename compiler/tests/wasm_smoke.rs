@@ -56,11 +56,33 @@ fn wasm_accepts_host_imports_and_string_interpolation() {
     let error = backends::compile(BackendKind::Wasm, &pointer, &BackendOptions::default())
         .expect_err("native pointers are not WASM ABI values");
     assert!(error.message.contains("Ptr"));
+    assert!(
+        error.span.is_some(),
+        "unsupported WASM pointer types should retain a source location"
+    );
 
     let interpolated = lower("main():\n    print(\"{42}\")\n");
     let artifact = backends::compile(BackendKind::Wasm, &interpolated, &BackendOptions::default())
         .expect("emit string interpolation");
     assert!(artifact.bytes.starts_with(b"\0asm\x01\0\0\0"));
+}
+
+#[test]
+fn wasm_reports_unimplemented_raw_memory_with_source_location() {
+    let module = lower(
+        "fn main() -> Int:\n    let data = alloc_bytes_builtin(4)\n    free_bytes_builtin(data)\n    0\n",
+    );
+    let error = backends::compile(BackendKind::Wasm, &module, &BackendOptions::default())
+        .expect_err("raw byte memory is not implemented for Wasm");
+    assert!(
+        error.message.contains("raw_alloc"),
+        "unexpected unsupported-feature diagnostic: {}",
+        error.message
+    );
+    assert!(
+        error.span.is_some(),
+        "unsupported Wasm memory primitives should retain a source location"
+    );
 }
 
 #[test]
@@ -74,7 +96,6 @@ fn wasm_compiles_string_value_equality() {
 }
 
 #[test]
-
 #[test]
 fn wasm_compiles_sizeof_and_alignof_intrinsics() {
     let module = lower("main():\n    let size = sizeof(1)\n    let alignment = alignof(1)\n");

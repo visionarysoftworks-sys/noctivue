@@ -60,6 +60,21 @@ pub enum Instr {
         rhs: ValueId,
         ty: NirTy,
     },
+    /// `%dst = ptr_offset %base, %elements, subtract, pointer_ty`
+    PointerOffset {
+        dst: ValueId,
+        base: ValueId,
+        elements: ValueId,
+        subtract: bool,
+        pointer_ty: NirTy,
+    },
+    /// `%dst = ptr_difference %lhs, %rhs, pointer_ty` (in pointee elements)
+    PointerDifference {
+        dst: ValueId,
+        lhs: ValueId,
+        rhs: ValueId,
+        pointer_ty: NirTy,
+    },
     /// `%dst = mul %lhs, %rhs`
     Mul {
         dst: ValueId,
@@ -150,6 +165,21 @@ pub enum Instr {
     Store { val: ValueId, ptr: ValueId },
     /// `%dst = move %src` — move semantics (native mode)
     Move { dst: ValueId, src: ValueId },
+    /// `%dst = raw_alloc %bytes` — zeroed, individually freeable storage.
+    RawAlloc {
+        dst: ValueId,
+        bytes: ValueId,
+        ty: NirTy,
+    },
+    /// `%dst = raw_realloc %ptr, %bytes` — resize raw storage.
+    RawRealloc {
+        dst: ValueId,
+        ptr: ValueId,
+        bytes: ValueId,
+        ty: NirTy,
+    },
+    /// `raw_free %ptr` — release storage created by `RawAlloc`.
+    RawFree { ptr: ValueId },
 
     // ── Memory (Managed) ────────────────────────────────────────────────────
     /// `%dst = heap_alloc %src, ty` — allocate on heap (managed mode), moving src value
@@ -545,6 +575,204 @@ pub enum Instr {
     },
 }
 
+impl Instr {
+    /// Return the SSA value defined by this instruction, if any.
+    pub fn result_value(&self) -> Option<ValueId> {
+        match self {
+            Instr::Add { dst, .. }
+            | Instr::Sub { dst, .. }
+            | Instr::PointerOffset { dst, .. }
+            | Instr::PointerDifference { dst, .. }
+            | Instr::Mul { dst, .. }
+            | Instr::Div { dst, .. }
+            | Instr::Rem { dst, .. }
+            | Instr::ICmp { dst, .. }
+            | Instr::FCmp { dst, .. }
+            | Instr::Neg { dst, .. }
+            | Instr::Not { dst, .. }
+            | Instr::BitNot { dst, .. }
+            | Instr::Bitwise { dst, .. }
+            | Instr::Cast { dst, .. }
+            | Instr::Const { dst, .. }
+            | Instr::StackAlloc { dst, .. }
+            | Instr::Load { dst, .. }
+            | Instr::Move { dst, .. }
+            | Instr::RawAlloc { dst, .. }
+            | Instr::RawRealloc { dst, .. }
+            | Instr::HeapAlloc { dst, .. }
+            | Instr::StaticLoad { dst, .. }
+            | Instr::LayoutOf { dst, .. }
+            | Instr::ArcLoad { dst, .. }
+            | Instr::ArcId { dst, .. }
+            | Instr::WeakCreate { dst, .. }
+            | Instr::WeakLoad { dst, .. }
+            | Instr::UnownedCreate { dst, .. }
+            | Instr::UnownedLoad { dst, .. }
+            | Instr::StructNew { dst, .. }
+            | Instr::FieldGet { dst, .. }
+            | Instr::FieldSet { dst, .. }
+            | Instr::ListLen { dst, .. }
+            | Instr::ListIndex { dst, .. }
+            | Instr::ListAppend { dst, .. }
+            | Instr::EnumTag { dst, .. }
+            | Instr::EnumPayload { dst, .. }
+            | Instr::EnumNew { dst, .. }
+            | Instr::FuncRef { dst, .. }
+            | Instr::Call { dst, .. }
+            | Instr::CallIndirect { dst, .. }
+            | Instr::ProcessArgs { dst }
+            | Instr::FsExists { dst, .. }
+            | Instr::HttpSend { dst, .. }
+            | Instr::HttpServerListen { dst, .. }
+            | Instr::DbOpen { dst, .. }
+            | Instr::DbExec { dst, .. }
+            | Instr::DbQuery { dst, .. }
+            | Instr::DbClose { dst, .. }
+            | Instr::FsRead { dst, .. }
+            | Instr::FsWrite { dst, .. }
+            | Instr::FsReadBytes { dst, .. }
+            | Instr::FsWriteBytes { dst, .. }
+            | Instr::FsListDir { dst, .. }
+            | Instr::FsModifiedMillis { dst, .. }
+            | Instr::EnvGet { dst, .. }
+            | Instr::ConfigGet { dst, .. }
+            | Instr::DotenvLoad { dst, .. }
+            | Instr::TimeMonoMs { dst }
+            | Instr::TimeUnixMs { dst }
+            | Instr::RngSeed { dst, .. }
+            | Instr::RngNext { dst, .. }
+            | Instr::ResultOk { dst, .. }
+            | Instr::ResultErr { dst, .. }
+            | Instr::TryUnwrap { dst, .. }
+            | Instr::OptionSome { dst, .. }
+            | Instr::OptionNone { dst, .. }
+            | Instr::ToString { dst, .. }
+            | Instr::Phi { dst, .. }
+            | Instr::ClosureNew { dst, .. }
+            | Instr::ClosureCall { dst, .. } => Some(*dst),
+            Instr::Store { .. }
+            | Instr::RawFree { .. }
+            | Instr::ArcRetain { .. }
+            | Instr::ArcRelease { .. }
+            | Instr::StaticStore { .. }
+            | Instr::Print { .. }
+            | Instr::Sleep { .. }
+            | Instr::ProcessExit { .. }
+            | Instr::IoWrite { .. }
+            | Instr::IoWriteLn { .. }
+            | Instr::EnvSet { .. }
+            | Instr::LogEmit { .. }
+            | Instr::HttpServerRegister { .. }
+            | Instr::HttpServerShutdown { .. }
+            | Instr::HttpServerServeLoop { .. }
+            | Instr::TaskCancel { .. }
+            | Instr::Branch { .. }
+            | Instr::CondBranch { .. }
+            | Instr::Switch { .. }
+            | Instr::Return { .. }
+            | Instr::Unreachable
+            | Instr::EarlyReturn { .. } => None,
+        }
+    }
+
+    pub fn location_value(&self) -> Option<ValueId> {
+        self.result_value().or_else(|| match self {
+            Instr::Store { ptr, .. } | Instr::RawFree { ptr } => Some(*ptr),
+            Instr::ArcRetain { src }
+            | Instr::ArcRelease { src }
+            | Instr::StaticStore { src, .. }
+            | Instr::Print { val: src, .. }
+            | Instr::IoWrite { src }
+            | Instr::IoWriteLn { src }
+            | Instr::HttpServerShutdown { server: src }
+            | Instr::HttpServerServeLoop { server: src }
+            | Instr::TaskCancel { handle: src }
+            | Instr::EarlyReturn { val: src } => Some(*src),
+            Instr::Sleep { ms }
+            | Instr::ProcessExit { code: ms }
+            | Instr::CondBranch { cond: ms, .. }
+            | Instr::Switch { val: ms, .. } => Some(*ms),
+            Instr::EnvSet { name, .. } => Some(*name),
+            Instr::LogEmit { level, .. } => Some(*level),
+            Instr::HttpServerRegister { server, .. } => Some(*server),
+            Instr::Return { val } => *val,
+            Instr::Add { .. }
+            | Instr::Sub { .. }
+            | Instr::PointerOffset { .. }
+            | Instr::PointerDifference { .. }
+            | Instr::Mul { .. }
+            | Instr::Div { .. }
+            | Instr::Rem { .. }
+            | Instr::ICmp { .. }
+            | Instr::FCmp { .. }
+            | Instr::Neg { .. }
+            | Instr::Not { .. }
+            | Instr::BitNot { .. }
+            | Instr::Bitwise { .. }
+            | Instr::Cast { .. }
+            | Instr::Const { .. }
+            | Instr::StackAlloc { .. }
+            | Instr::Load { .. }
+            | Instr::Move { .. }
+            | Instr::RawAlloc { .. }
+            | Instr::RawRealloc { .. }
+            | Instr::HeapAlloc { .. }
+            | Instr::StaticLoad { .. }
+            | Instr::LayoutOf { .. }
+            | Instr::ArcLoad { .. }
+            | Instr::ArcId { .. }
+            | Instr::WeakCreate { .. }
+            | Instr::WeakLoad { .. }
+            | Instr::UnownedCreate { .. }
+            | Instr::UnownedLoad { .. }
+            | Instr::StructNew { .. }
+            | Instr::FieldGet { .. }
+            | Instr::FieldSet { .. }
+            | Instr::ListLen { .. }
+            | Instr::ListIndex { .. }
+            | Instr::ListAppend { .. }
+            | Instr::EnumTag { .. }
+            | Instr::EnumPayload { .. }
+            | Instr::EnumNew { .. }
+            | Instr::FuncRef { .. }
+            | Instr::Call { .. }
+            | Instr::CallIndirect { .. }
+            | Instr::ProcessArgs { .. }
+            | Instr::FsExists { .. }
+            | Instr::HttpSend { .. }
+            | Instr::HttpServerListen { .. }
+            | Instr::DbOpen { .. }
+            | Instr::DbExec { .. }
+            | Instr::DbQuery { .. }
+            | Instr::DbClose { .. }
+            | Instr::FsRead { .. }
+            | Instr::FsWrite { .. }
+            | Instr::FsReadBytes { .. }
+            | Instr::FsWriteBytes { .. }
+            | Instr::FsListDir { .. }
+            | Instr::FsModifiedMillis { .. }
+            | Instr::EnvGet { .. }
+            | Instr::ConfigGet { .. }
+            | Instr::DotenvLoad { .. }
+            | Instr::TimeMonoMs { .. }
+            | Instr::TimeUnixMs { .. }
+            | Instr::RngSeed { .. }
+            | Instr::RngNext { .. }
+            | Instr::Branch { .. }
+            | Instr::Unreachable
+            | Instr::ResultOk { .. }
+            | Instr::ResultErr { .. }
+            | Instr::TryUnwrap { .. }
+            | Instr::OptionSome { .. }
+            | Instr::OptionNone { .. }
+            | Instr::ToString { .. }
+            | Instr::Phi { .. }
+            | Instr::ClosureNew { .. }
+            | Instr::ClosureCall { .. } => None,
+        })
+    }
+}
+
 /// Constant values in NIR.
 #[derive(Debug, Clone)]
 pub enum ConstValue {
@@ -566,6 +794,31 @@ impl fmt::Display for Instr {
             Instr::Sub { dst, lhs, rhs, ty } => {
                 write!(f, "{} = sub {}, {} : {}", dst, lhs, rhs, ty)
             }
+            Instr::PointerOffset {
+                dst,
+                base,
+                elements,
+                subtract,
+                pointer_ty,
+            } => write!(
+                f,
+                "{} = ptr_offset {}, {}, {} : {}",
+                dst,
+                base,
+                elements,
+                if *subtract { "subtract" } else { "add" },
+                pointer_ty
+            ),
+            Instr::PointerDifference {
+                dst,
+                lhs,
+                rhs,
+                pointer_ty,
+            } => write!(
+                f,
+                "{} = ptr_difference {}, {} : {}",
+                dst, lhs, rhs, pointer_ty
+            ),
             Instr::Mul { dst, lhs, rhs, ty } => {
                 write!(f, "{} = mul {}, {} : {}", dst, lhs, rhs, ty)
             }
@@ -602,6 +855,16 @@ impl fmt::Display for Instr {
             Instr::Load { dst, src, ty } => write!(f, "{} = load {} : {}", dst, src, ty),
             Instr::Store { val, ptr } => write!(f, "store {}, {}", val, ptr),
             Instr::Move { dst, src } => write!(f, "{} = move {}", dst, src),
+            Instr::RawAlloc { dst, bytes, ty } => {
+                write!(f, "{} = raw_alloc {} : {}", dst, bytes, ty)
+            }
+            Instr::RawRealloc {
+                dst,
+                ptr,
+                bytes,
+                ty,
+            } => write!(f, "{} = raw_realloc {}, {} : {}", dst, ptr, bytes, ty),
+            Instr::RawFree { ptr } => write!(f, "raw_free {}", ptr),
             Instr::HeapAlloc { dst, src, ty } => {
                 write!(f, "{} = heap_alloc {}, : {}", dst, src, ty)
             }

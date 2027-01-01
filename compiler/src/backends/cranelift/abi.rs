@@ -18,6 +18,12 @@
 pub const NOCTIVUE_RT_PRINT: &str = "noctivue_rt_print";
 /// `noctivue_rt_alloc(bytes: I64) -> I64` — zeroed native aggregate storage.
 pub const NOCTIVUE_RT_ALLOC: &str = "noctivue_rt_alloc";
+/// `noctivue_rt_alloc_bytes(bytes: I64) -> I64` — individually freeable storage.
+pub const NOCTIVUE_RT_ALLOC_BYTES: &str = "noctivue_rt_alloc_bytes";
+/// `noctivue_rt_realloc_bytes(ptr: I64, bytes: I64) -> I64`.
+pub const NOCTIVUE_RT_REALLOC_BYTES: &str = "noctivue_rt_realloc_bytes";
+/// `noctivue_rt_free_bytes(ptr: I64)`.
+pub const NOCTIVUE_RT_FREE_BYTES: &str = "noctivue_rt_free_bytes";
 /// `noctivue_rt_arc_alloc(value: I64) -> I64` — allocate an ARC header
 /// carrying one machine-word payload and return its opaque handle.
 pub const NOCTIVUE_RT_ARC_ALLOC: &str = "noctivue_rt_arc_alloc";
@@ -157,6 +163,17 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_PRINT, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ALLOC, &[clif_types::I64], &[clif_types::I64]),
     (
+        NOCTIVUE_RT_ALLOC_BYTES,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_REALLOC_BYTES,
+        &[clif_types::I64, clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (NOCTIVUE_RT_FREE_BYTES, &[clif_types::I64], &[]),
+    (
         NOCTIVUE_RT_ARC_ALLOC,
         &[clif_types::I64],
         &[clif_types::I64],
@@ -220,7 +237,6 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
         &[clif_types::I64, clif_types::I64],
         &[clif_types::I64],
     ),
-    // Phase 5/M4 host-IO scalar subset (one row per `lower.rs` arm).
     (NOCTIVUE_RT_SLEEP_MS, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_EXIT, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ARGS, &[], &[clif_types::I64]),

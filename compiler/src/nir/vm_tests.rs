@@ -86,6 +86,30 @@ main():
         );
     }
 
+    #[test]
+    fn pointer_arithmetic_uses_pointee_element_offsets() {
+        let result = run_vm(
+            "fn main() -> Int:\n    let base: *const Int = null\n    let next = base + 3\n    next - base\n",
+        );
+        assert_eq!(
+            result.result.as_deref(),
+            Ok("3"),
+            "pointer difference should report pointee elements, not byte offsets"
+        );
+    }
+
+    #[test]
+    fn raw_byte_storage_builtin_allocates_resizes_and_frees() {
+        let result = run_vm(
+            "fn main() -> Int:\n    let data = alloc_bytes_builtin(4)\n    unsafe:\n        *data = 65\n        let resized = realloc_bytes_builtin(data, 8)\n        let value = *resized\n        free_bytes_builtin(resized)\n        return value\n",
+        );
+        assert_eq!(
+            result.result.as_deref(),
+            Ok("65"),
+            "raw byte storage should preserve its contents across resize and free"
+        );
+    }
+
     /// Simple program that should work identically in both paths.
     #[test]
     fn differential_simple_arithmetic() {

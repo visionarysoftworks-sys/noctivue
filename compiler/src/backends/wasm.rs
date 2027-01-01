@@ -31,7 +31,8 @@ impl CodegenBackend for WasmBackend {
     ) -> Result<BackendArtifact, BackendError> {
         let target = wasm_target(options)?;
         if let Some(issue) = support_issue(module) {
-            return Err(wasm_error(issue));
+            let span = support_issue_span(module, &issue);
+            return Err(wasm_error(issue).with_span(span));
         }
 
         let static_data = StaticData::collect(module)?;
@@ -564,6 +565,32 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
     None
 }
 
+fn support_issue_span(module: &NirModule, issue: &str) -> Option<crate::diagnostics::Span> {
+    for function in &module.functions {
+        for instruction in function
+            .blocks
+            .iter()
+            .flat_map(|block| block.instrs.iter().chain(block.terminator.iter()))
+        {
+            let expected = format!(
+                "instruction `{instruction}` in function `{}` is not supported by the WASM backend",
+                function.name
+            );
+            if issue == expected {
+                return function.span_for_instr(instruction).cloned();
+            }
+        }
+    }
+    module
+        .functions
+        .iter()
+        .find(|function| {
+            issue.contains(&format!("function `{}`", function.name))
+                || (function.name == "main" && issue.contains("`main`"))
+        })
+        .and_then(|function| function.first_source_span().cloned())
+}
+
 fn wasm_target(options: &BackendOptions) -> Result<String, BackendError> {
     let target = match &options.target {
         TargetSpec::Host => "wasm32-unknown-unknown".to_string(),
@@ -628,6 +655,8 @@ fn instruction_nir_type(instruction: &Instr) -> Option<&NirTy> {
         | Instr::Bitwise { ty, .. }
         | Instr::Cast { to_ty: ty, .. }
         | Instr::Call { ret_ty: ty, .. }
+        | Instr::RawAlloc { ty, .. }
+        | Instr::RawRealloc { ty, .. }
         | Instr::Phi { ty, .. } => Some(ty),
         Instr::StructNew { ty, .. }
         | Instr::FieldGet { ty, .. }
@@ -2549,6 +2578,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 | Instr::OptionNone { dst, ty }
                 | Instr::ResultOk { dst, ty, .. }
                 | Instr::ResultErr { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::RawAlloc { dst, ty, .. } | Instr::RawRealloc { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::FieldGet { dst, ty, .. } | Instr::ListIndex { dst, ty, .. } => {

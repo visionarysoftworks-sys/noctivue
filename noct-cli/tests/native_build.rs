@@ -68,6 +68,35 @@ fn native_list_lowering() {
 }
 
 #[test]
+fn native_raw_byte_memory_builtins_link_and_run() {
+    let source = "fn main() -> Int:\n    let data = alloc_bytes_builtin(4)\n    unsafe:\n        *data = 65\n        let resized = realloc_bytes_builtin(data, 16)\n        let value = *resized\n        free_bytes_builtin(resized)\n        print(\"{value}\")\n        return 0\n";
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM raw byte memory build: clang is unavailable");
+            continue;
+        }
+        let output =
+            build_and_run_with_backend(&format!("raw_memory_{backend}"), source, Some(backend));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{backend}] expected successful byte memory run; stderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "65",
+            "[{backend}] byte written before realloc should survive the resize"
+        );
+    }
+}
+
+#[test]
 fn native_binary_file_io_runs_on_available_backends() {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let path = std::env::temp_dir().join(format!(
@@ -77,7 +106,7 @@ fn native_binary_file_io_runs_on_available_backends() {
     let path = path.to_string_lossy().replace('\\', "/");
     let invalid_path = format!("{path}.invalid");
     let source = format!(
-        "main():\n    match fs_write_bytes(\"{path}\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"{path}\"):\n                Ok(bytes):\n                    print(\"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\")\n                Err(e):\n                    print(\"read:{{e}}\")\n        Err(e):\n            print(\"write:{{e}}\")\n    match fs_write_bytes(\"{invalid_path}\", [256]):\n        Ok(_):\n            print(\":unexpected\")\n        Err(e):\n            print(\":err:{{e}}\")\n"
+        "main():\n    match fs_write_bytes(\"{path}\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"{path}\"):\n                Ok(bytes):\n                    print(\"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\")\n                Err(e):\n                    print(\"read:{{e}}\")\n        Err(e):\n            print(\"write:{{e}}\")\n    match fs_write_bytes(\"{invalid_path}\", [256]):\n        Ok(_):\n            print(\":unexpected\")\n        Err(e):\n            print(\":err:{{e}}\")\n    let present = fs_exists(\"{path}\")\n    let absent = fs_exists(\"{invalid_path}\")\n    print(\":exists:{{present}}:{{absent}}\")\n"
     );
     let clang_available = Command::new("clang")
         .arg("--version")
@@ -103,7 +132,7 @@ fn native_binary_file_io_runs_on_available_backends() {
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "4:0:127:128:255:err:fs_write_bytes: element at index 0 is not an Int in 0..=255",
+            "4:0:127:128:255:err:fs_write_bytes: element at index 0 is not an Int in 0..=255:exists:true:false",
             "[{backend}] binary I/O output"
         );
         assert!(
@@ -1784,6 +1813,36 @@ fn native_build_rejects_vm_only_hostio_loudly() {
             );
         }
     }
+}
+
+#[test]
+fn native_backend_errors_render_their_source_location() {
+    let _guard = BUILD_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let source = "fn main():\n    let base = 40\n    let callback = \\[base](value: Int) => base + value\n    let result = callback(2)\n";
+    let (src, exe) = write_case("located_backend_error", source);
+    let build = run_with_timeout({
+        let mut command = Command::new(noct_bin());
+        command
+            .arg("build")
+            .arg(&src)
+            .arg("--backend")
+            .arg("cranelift")
+            .arg("-o")
+            .arg(&exe);
+        command
+    });
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    let _ = std::fs::remove_dir_all(src.parent().expect("temporary case directory"));
+
+    assert_eq!(build.status.code(), Some(1), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains(":3:20"),
+        "backend diagnostic should identify the closure source line: {stderr}"
+    );
+    assert!(
+        stderr.contains("closure_new") || stderr.contains("capturing closure"),
+        "backend diagnostic should identify the unsupported closure: {stderr}"
+    );
 }
 
 #[test]

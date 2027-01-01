@@ -900,6 +900,7 @@ pub struct Vm {
     call_stack: Vec<CallFrame>,
     globals: HashMap<FuncId, VmValue>,
     heap: Vec<VmValue>,
+    raw_allocations: HashMap<usize, usize>,
     static_values: HashMap<u64, VmValue>,
     /// UI-S0: Managed mode (ARC) heap registry
     managed_heap: RefCell<VmHeapRegistry>,
@@ -934,6 +935,7 @@ impl Vm {
             call_stack: Vec::new(),
             globals: HashMap::new(),
             heap: Vec::new(),
+            raw_allocations: HashMap::new(),
             static_values: HashMap::new(),
             managed_heap: RefCell::new(VmHeapRegistry::new()),
             db: RefCell::new(VmDbRegistry::default()),
@@ -1044,6 +1046,39 @@ impl Vm {
                 let b = self.get_value(frame, *rhs)?;
                 let result = normalize_numeric(self.sub_values(a, b)?, ty);
                 frame.locals[dst.0 as usize] = result;
+            }
+            Instr::PointerOffset {
+                dst,
+                base,
+                elements,
+                subtract,
+                ..
+            } => {
+                let base = self.get_value(frame, *base)?;
+                let elements = self.get_value(frame, *elements)?;
+                let (VmValue::Pointer(address), VmValue::Int(elements)) = (base, elements) else {
+                    return Err(VmError::TypeMismatch(
+                        "pointer offset expects a pointer and integer".to_string(),
+                    ));
+                };
+                let amount = elements as usize;
+                let address = if *subtract {
+                    address.wrapping_sub(amount)
+                } else {
+                    address.wrapping_add(amount)
+                };
+                frame.locals[dst.0 as usize] = VmValue::Pointer(address);
+            }
+            Instr::PointerDifference { dst, lhs, rhs, .. } => {
+                let lhs = self.get_value(frame, *lhs)?;
+                let rhs = self.get_value(frame, *rhs)?;
+                let (VmValue::Pointer(lhs), VmValue::Pointer(rhs)) = (lhs, rhs) else {
+                    return Err(VmError::TypeMismatch(
+                        "pointer difference expects two pointers".to_string(),
+                    ));
+                };
+                let difference = (lhs as isize).wrapping_sub(rhs as isize);
+                frame.locals[dst.0 as usize] = VmValue::Int(difference as i128);
             }
             Instr::Mul { dst, lhs, rhs, ty } => {
                 let a = self.get_value(frame, *lhs)?;
@@ -1177,7 +1212,12 @@ impl Vm {
                 frame.locals[dst.0 as usize] = normalize_numeric(result, to_ty);
             }
             Instr::Const { dst, value, ty } => {
-                frame.locals[dst.0 as usize] = normalize_numeric(self.const_to_value(value)?, ty);
+                let value = if matches!(value, ConstValue::Null) && ty.inner.is_raw_ptr() {
+                    VmValue::Pointer(0)
+                } else {
+                    self.const_to_value(value)?
+                };
+                frame.locals[dst.0 as usize] = normalize_numeric(value, ty);
             }
             Instr::LayoutOf { dst, ty, alignment } => {
                 let (size, align) = crate::nir::layout::type_layout(
@@ -1218,6 +1258,74 @@ impl Vm {
                     if idx < self.heap.len() {
                         self.heap[idx] = store_val;
                     }
+                }
+            }
+            Instr::RawAlloc { dst, bytes, .. } => {
+                let bytes = self.get_value(frame, *bytes)?;
+                let VmValue::Int(bytes) = bytes else {
+                    return Err(VmError::TypeMismatch(
+                        "raw allocation size must be an integer".to_string(),
+                    ));
+                };
+                let size = usize::try_from(bytes).map_err(|_| {
+                    VmError::TypeMismatch("raw allocation size must be non-negative".to_string())
+                })?;
+                let size = size.max(1);
+                self.heap.try_reserve(size).map_err(|error| {
+                    VmError::TypeMismatch(format!("raw allocation failed: {error}"))
+                })?;
+                let base = self.heap.len();
+                self.heap
+                    .extend(std::iter::repeat(VmValue::Int(0)).take(size));
+                self.raw_allocations.insert(base, size);
+                frame.locals[dst.0 as usize] = VmValue::Pointer(base);
+            }
+            Instr::RawRealloc {
+                dst, ptr, bytes, ..
+            } => {
+                let pointer = self.get_value(frame, *ptr)?;
+                let bytes = self.get_value(frame, *bytes)?;
+                let (VmValue::Pointer(base), VmValue::Int(bytes)) = (pointer, bytes) else {
+                    return Err(VmError::TypeMismatch(
+                        "raw reallocation expects a pointer and integer size".to_string(),
+                    ));
+                };
+                let old_size = self.raw_allocations.get(&base).copied().ok_or_else(|| {
+                    VmError::TypeMismatch("realloc of unowned pointer".to_string())
+                })?;
+                let new_size = usize::try_from(bytes).map_err(|_| {
+                    VmError::TypeMismatch("raw allocation size must be non-negative".to_string())
+                })?;
+                let new_size = new_size.max(1);
+                self.heap.try_reserve(new_size).map_err(|error| {
+                    VmError::TypeMismatch(format!("raw reallocation failed: {error}"))
+                })?;
+                let new_base = self.heap.len();
+                let old_values = self.heap[base..base + old_size].to_vec();
+                self.heap.extend(
+                    (0..new_size)
+                        .map(|offset| old_values.get(offset).cloned().unwrap_or(VmValue::Int(0))),
+                );
+                self.raw_allocations.remove(&base);
+                for slot in &mut self.heap[base..base + old_size] {
+                    *slot = VmValue::Unit;
+                }
+                self.raw_allocations.insert(new_base, new_size);
+                frame.locals[dst.0 as usize] = VmValue::Pointer(new_base);
+            }
+            Instr::RawFree { ptr } => {
+                let pointer = self.get_value(frame, *ptr)?;
+                let VmValue::Pointer(base) = pointer else {
+                    return Err(VmError::TypeMismatch(
+                        "raw free expects a pointer".to_string(),
+                    ));
+                };
+                let size = self
+                    .raw_allocations
+                    .remove(&base)
+                    .ok_or_else(|| VmError::TypeMismatch("free of unowned pointer".to_string()))?;
+                for slot in &mut self.heap[base..base + size] {
+                    *slot = VmValue::Unit;
                 }
             }
             Instr::Move { dst, src } => {
@@ -2553,6 +2661,7 @@ impl Vm {
             (VmValue::Bool(x), VmValue::Bool(y)) => x == y,
             (VmValue::Char(x), VmValue::Char(y)) => x == y,
             (VmValue::String(x), VmValue::String(y)) => x == y,
+            (VmValue::Pointer(x), VmValue::Pointer(y)) => x == y,
             (VmValue::Unit, VmValue::Unit) => true,
             (
                 VmValue::Enum {

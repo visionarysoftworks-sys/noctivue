@@ -27,7 +27,7 @@
 //! Native allocations are tracked by a process arena and released at
 //! shutdown. Individual values remain immutable handles until then.
 
-use std::alloc::{alloc, alloc_zeroed, dealloc, Layout};
+use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::slice;
@@ -77,11 +77,19 @@ struct NvArcHeader {
 
 #[derive(Default)]
 struct AllocationArena {
-    allocations: Vec<(usize, Layout)>,
+    allocations: Vec<(usize, Layout, bool)>,
 }
 
 impl AllocationArena {
     fn allocate(&mut self, layout: Layout, zeroed: bool) -> *mut u8 {
+        self.allocate_with_kind(layout, zeroed, false)
+    }
+
+    fn allocate_freeable(&mut self, layout: Layout, zeroed: bool) -> *mut u8 {
+        self.allocate_with_kind(layout, zeroed, true)
+    }
+
+    fn allocate_with_kind(&mut self, layout: Layout, zeroed: bool, freeable: bool) -> *mut u8 {
         let pointer = unsafe {
             if zeroed {
                 alloc_zeroed(layout)
@@ -90,7 +98,7 @@ impl AllocationArena {
             }
         };
         if !pointer.is_null() {
-            self.allocations.push((pointer as usize, layout));
+            self.allocations.push((pointer as usize, layout, freeable));
         }
         pointer
     }
@@ -98,16 +106,42 @@ impl AllocationArena {
     fn release_all(&mut self) -> usize {
         let allocations = std::mem::take(&mut self.allocations);
         let count = allocations.len();
-        for (pointer, layout) in allocations {
+        for (pointer, layout, _) in allocations {
             unsafe { dealloc(pointer as *mut u8, layout) };
         }
         count
     }
 
-    fn allocation_size(&self, pointer: *const u8) -> Option<usize> {
-        self.allocations
+    fn release_freeable(&mut self, pointer: *mut u8) -> bool {
+        let Some(index) = self
+            .allocations
             .iter()
-            .find_map(|(address, layout)| (*address == pointer as usize).then_some(layout.size()))
+            .position(|(address, _, freeable)| *address == pointer as usize && *freeable)
+        else {
+            return false;
+        };
+        let (address, layout, _) = self.allocations.swap_remove(index);
+        unsafe { dealloc(address as *mut u8, layout) };
+        true
+    }
+
+    fn reallocate_freeable(&mut self, pointer: *mut u8, layout: Layout) -> Option<*mut u8> {
+        let index = self
+            .allocations
+            .iter()
+            .position(|(address, _, freeable)| *address == pointer as usize && *freeable)?;
+        let (address, old_layout, _) = self.allocations[index];
+        let resized = unsafe { realloc(address as *mut u8, old_layout, layout.size()) };
+        if !resized.is_null() {
+            self.allocations[index] = (resized as usize, layout, true);
+        }
+        Some(resized)
+    }
+
+    fn allocation_size(&self, pointer: *const u8) -> Option<usize> {
+        self.allocations.iter().find_map(|(address, layout, _)| {
+            (*address == pointer as usize).then_some(layout.size())
+        })
     }
 }
 
@@ -127,6 +161,13 @@ fn allocate_tracked(layout: Layout, zeroed: bool) -> *mut u8 {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .allocate(layout, zeroed)
+}
+
+fn allocate_user_bytes(layout: Layout) -> *mut u8 {
+    runtime_arena()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .allocate_freeable(layout, true)
 }
 
 fn tracked_allocation_size(pointer: *const u8) -> Option<usize> {
@@ -630,6 +671,66 @@ pub extern "C" fn noctivue_rt_alloc(bytes: usize) -> *mut u8 {
         runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     }
     pointer
+}
+
+/// Allocate zeroed, individually freeable storage for native data
+/// structures. `bytes == 0` still returns a unique 8-byte allocation.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_alloc_bytes(bytes: usize) -> *mut u8 {
+    let Ok(layout) = Layout::from_size_align(bytes.max(8), 8) else {
+        eprintln!("noctivue: runtime error: allocation size overflow");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let pointer = allocate_user_bytes(layout);
+    if pointer.is_null() {
+        eprintln!("noctivue: runtime error: allocation failed");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
+    pointer
+}
+
+/// Resize storage returned by `noctivue_rt_alloc_bytes`. The old allocation
+/// remains valid if the allocator reports failure.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_realloc_bytes(pointer: *mut u8, bytes: usize) -> *mut u8 {
+    if pointer.is_null() {
+        return noctivue_rt_alloc_bytes(bytes);
+    }
+    let Ok(layout) = Layout::from_size_align(bytes.max(8), 8) else {
+        eprintln!("noctivue: runtime error: allocation size overflow");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let resized = runtime_arena()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .reallocate_freeable(pointer, layout);
+    match resized {
+        Some(pointer) if !pointer.is_null() => pointer,
+        Some(_) => {
+            eprintln!("noctivue: runtime error: reallocation failed");
+            runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+        }
+        None => {
+            eprintln!("noctivue: runtime error: realloc of unowned pointer");
+            runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+        }
+    }
+}
+
+/// Release storage returned by `noctivue_rt_alloc_bytes`; null is a no-op.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_free_bytes(pointer: *mut u8) {
+    if pointer.is_null() {
+        return;
+    }
+    let released = runtime_arena()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .release_freeable(pointer);
+    if !released {
+        eprintln!("noctivue: runtime error: free of unowned pointer");
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
 }
 
 /// `noctivue_rt_list_get(list, idx)` — bounds-checked element read
@@ -1237,6 +1338,26 @@ mod tests {
 
         assert!(!arena.allocate(layout, false).is_null());
         assert_eq!(arena.release_all(), 1);
+    }
+
+    #[test]
+    fn freeable_arena_allocations_can_grow_and_be_released_once() {
+        let mut arena = AllocationArena::default();
+        let initial_layout = Layout::from_size_align(8, 8).expect("valid initial layout");
+        let pointer = arena.allocate_freeable(initial_layout, true);
+        assert!(!pointer.is_null());
+        unsafe { *(pointer as *mut u64) = 0xfeed_beef };
+
+        let grown_layout = Layout::from_size_align(64, 8).expect("valid grown layout");
+        let pointer = arena
+            .reallocate_freeable(pointer, grown_layout)
+            .expect("tracked allocations can be resized");
+        assert!(!pointer.is_null());
+        unsafe { assert_eq!(*(pointer as *const u64), 0xfeed_beef) };
+        assert_eq!(arena.allocation_size(pointer), Some(64));
+        assert!(arena.release_freeable(pointer));
+        assert!(!arena.release_freeable(pointer));
+        assert!(arena.allocations.is_empty());
     }
 
     #[test]

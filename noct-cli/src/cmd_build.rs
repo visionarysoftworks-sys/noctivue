@@ -52,7 +52,7 @@ use compiler::backends::{
     self, ArtifactFormat, BackendKind, BackendOptions, CompilationIntent, OptimizationLevel,
     TargetSpec,
 };
-use compiler::diagnostics::DiagnosticSink;
+use compiler::diagnostics::{Diagnostic, DiagnosticSink};
 use compiler::{lexer, parser, resolver, typeck};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 const ANDROID_TARGET: &str = "aarch64-linux-android";
 const WEB_TARGET: &str = "wasm32-unknown-unknown";
+
+fn report_codegen_error(
+    context: &str,
+    error: compiler::backends::BackendError,
+    files: &[(String, usize)],
+    source: &str,
+) {
+    let message = format!("{} backend: {}", error.backend, error.message);
+    if let Some(span) = error.span {
+        let mut sink = DiagnosticSink::new();
+        sink.emit(Diagnostic::error(message).with_span(span, "code generation failed"));
+        crate::cmd_run::print_diagnostics_multi(files, source, &sink);
+    } else {
+        eprintln!("noct build: {context}: {message}");
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
@@ -1013,7 +1029,7 @@ pub fn run(args: &[String]) -> i32 {
             match backends::compile(plan.backend, &nir_module, &options) {
                 Ok(artifact) => artifact,
                 Err(error) => {
-                    eprintln!("noct build: object emission failed: {error}");
+                    report_codegen_error("object emission failed", error, &files, &source);
                     return 1;
                 }
             }
@@ -1064,7 +1080,7 @@ pub fn run(args: &[String]) -> i32 {
         let artifact = match backends::compile(plan.backend, &nir_module, &options) {
             Ok(artifact) => artifact,
             Err(error) => {
-                eprintln!("noct build: WASM emission failed: {error}");
+                report_codegen_error("WASM emission failed", error, &files, &source);
                 return 1;
             }
         };
@@ -1121,7 +1137,7 @@ pub fn run(args: &[String]) -> i32 {
     let artifact = match backends::compile(plan.backend, &nir_module, &options) {
         Ok(artifact) => artifact,
         Err(e) => {
-            eprintln!("noct build: codegen failed: {e}");
+            report_codegen_error("codegen failed", e, &files, &source);
             return 1;
         }
     };

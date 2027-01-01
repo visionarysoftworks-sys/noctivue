@@ -1,0 +1,31 @@
+name: temporary Noctivue native raw-memory test
+
+on:
+  push:
+    branches:
+      - language-redesign-implementation-20261229
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-raw-memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Verify Clang
+        run: clang --version
+
+      - name: Run native allocation, resize, and release regression
+        run: cargo test -p noct-cli --test native_build native_raw_byte_memory_builtins_link_and_run -- --exact --test-threads=1 --nocapture

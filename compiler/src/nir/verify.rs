@@ -101,10 +101,23 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
         let before = types.len();
         for block in &function.blocks {
             for instruction in &block.instrs {
-                if let Instr::Move { dst, src } = instruction {
-                    if let Some(ty) = types.get(src).cloned() {
-                        types.entry(*dst).or_insert(ty);
+                match instruction {
+                    Instr::Move { dst, src } => {
+                        if let Some(ty) = types.get(src).cloned() {
+                            types.entry(*dst).or_insert(ty);
+                        }
                     }
+                    Instr::FieldSet { dst, obj, .. } => {
+                        if let Some(ty) = types.get(obj).cloned() {
+                            types.entry(*dst).or_insert(ty);
+                        }
+                    }
+                    Instr::RawAlloc { dst, ty, .. } | Instr::RawRealloc { dst, ty, .. } => {
+                        if !matches!(ty.inner, Ty::Unknown) {
+                            types.entry(*dst).or_insert_with(|| ty.inner.clone());
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -204,6 +217,57 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
                     ));
                 }
             }
+            match instruction {
+                Instr::RawAlloc { bytes, ty, .. } => {
+                    let size_ty = types.get(bytes).ok_or_else(|| {
+                        format!(
+                            "function `{}` block {} raw allocation has no size type",
+                            function.name, block.id
+                        )
+                    })?;
+                    if size_ty != &Ty::Int || !ty.inner.is_raw_ptr() {
+                        return Err(format!(
+                            "function `{}` block {} raw allocation expects an Int size and pointer result",
+                            function.name, block.id
+                        ));
+                    }
+                }
+                Instr::RawRealloc { ptr, bytes, ty, .. } => {
+                    let pointer_ty = types.get(ptr).ok_or_else(|| {
+                        format!(
+                            "function `{}` block {} raw reallocation has no pointer type",
+                            function.name, block.id
+                        )
+                    })?;
+                    let size_ty = types.get(bytes).ok_or_else(|| {
+                        format!(
+                            "function `{}` block {} raw reallocation has no size type",
+                            function.name, block.id
+                        )
+                    })?;
+                    if !pointer_ty.is_raw_ptr() || size_ty != &Ty::Int || !ty.inner.is_raw_ptr() {
+                        return Err(format!(
+                            "function `{}` block {} raw reallocation expects pointer and Int operands with pointer result",
+                            function.name, block.id
+                        ));
+                    }
+                }
+                Instr::RawFree { ptr } => {
+                    let pointer_ty = types.get(ptr).ok_or_else(|| {
+                        format!(
+                            "function `{}` block {} raw free has no pointer type",
+                            function.name, block.id
+                        )
+                    })?;
+                    if !pointer_ty.is_raw_ptr() {
+                        return Err(format!(
+                            "function `{}` block {} raw free expects a pointer",
+                            function.name, block.id
+                        ));
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -214,6 +278,11 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
     let ty = match instruction {
         Instr::Add { dst, ty, .. }
         | Instr::Sub { dst, ty, .. }
+        | Instr::PointerOffset {
+            dst,
+            pointer_ty: ty,
+            ..
+        }
         | Instr::Mul { dst, ty, .. }
         | Instr::Div { dst, ty, .. }
         | Instr::Rem { dst, ty, .. }
@@ -222,6 +291,8 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::Bitwise { dst, ty, .. }
         | Instr::StackAlloc { dst, ty }
         | Instr::Load { dst, ty, .. }
+        | Instr::RawAlloc { dst, ty, .. }
+        | Instr::RawRealloc { dst, ty, .. }
         | Instr::HeapAlloc { dst, ty, .. }
         | Instr::ArcLoad { dst, ty, .. }
         | Instr::WeakCreate { dst, ty, .. }
@@ -252,6 +323,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
             dst, ret_ty: ty, ..
         } => (*dst, ty.inner.clone()),
         Instr::Cast { dst, to_ty, .. } => (*dst, to_ty.inner.clone()),
+        Instr::PointerDifference { dst, .. } => (*dst, Ty::Int),
         Instr::Const { dst, value, ty } => {
             let ty = match &ty.inner {
                 Ty::Unknown => match value {
@@ -288,7 +360,10 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::TimeUnixMs { dst }
         | Instr::RngSeed { dst, .. }
         | Instr::RngNext { dst, .. } => (*dst, Ty::Int),
-        Instr::Move { .. } | Instr::FieldSet { .. } | Instr::Store { .. } => return None,
+        Instr::Move { .. }
+        | Instr::FieldSet { .. }
+        | Instr::Store { .. }
+        | Instr::RawFree { .. } => return None,
         Instr::ArcId { dst, .. } => (*dst, Ty::Int),
         _ => return None,
     };
@@ -299,6 +374,8 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
     match instruction {
         Instr::Add { dst, .. }
         | Instr::Sub { dst, .. }
+        | Instr::PointerOffset { dst, .. }
+        | Instr::PointerDifference { dst, .. }
         | Instr::Mul { dst, .. }
         | Instr::Div { dst, .. }
         | Instr::Rem { dst, .. }
@@ -312,6 +389,8 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::Const { dst, .. }
         | Instr::StackAlloc { dst, .. }
         | Instr::Load { dst, .. }
+        | Instr::RawAlloc { dst, .. }
+        | Instr::RawRealloc { dst, .. }
         | Instr::Move { dst, .. }
         | Instr::HeapAlloc { dst, .. }
         | Instr::ArcLoad { dst, .. }
@@ -365,6 +444,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::ClosureNew { dst, .. }
         | Instr::ClosureCall { dst, .. } => Some(*dst),
         Instr::Store { .. }
+        | Instr::RawFree { .. }
         | Instr::ArcRetain { .. }
         | Instr::ArcRelease { .. }
         | Instr::StaticStore { .. }
@@ -392,12 +472,16 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
     match instruction {
         Instr::Add { lhs, rhs, .. }
         | Instr::Sub { lhs, rhs, .. }
+        | Instr::PointerDifference { lhs, rhs, .. }
         | Instr::Mul { lhs, rhs, .. }
         | Instr::Div { lhs, rhs, .. }
         | Instr::Rem { lhs, rhs, .. }
         | Instr::ICmp { lhs, rhs, .. }
         | Instr::FCmp { lhs, rhs, .. } => vec![*lhs, *rhs],
         Instr::Bitwise { lhs, rhs, .. } => vec![*lhs, *rhs],
+        Instr::PointerOffset { base, elements, .. } => vec![*base, *elements],
+        Instr::RawAlloc { bytes, .. } => vec![*bytes],
+        Instr::RawRealloc { ptr, bytes, .. } => vec![*ptr, *bytes],
         Instr::Neg { src, .. }
         | Instr::Not { src, .. }
         | Instr::BitNot { src, .. }
@@ -437,6 +521,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         | Instr::IoWrite { src }
         | Instr::IoWriteLn { src } => vec![*src],
         Instr::Store { val, ptr } => vec![*val, *ptr],
+        Instr::RawFree { ptr } => vec![*ptr],
         Instr::FieldGet { obj, .. } => vec![*obj],
         Instr::FieldSet { obj, val, .. } => vec![*obj, *val],
         Instr::ListIndex { src, index, .. } => vec![*src, *index],

@@ -68,6 +68,15 @@ fn arithmetic_call_print_and_interp() {
 }
 
 #[test]
+fn raw_byte_memory_builtins_lower_through_native_backend() {
+    compile_source_to_object(
+        "raw-byte-memory",
+        "fn main() -> Int:\n    let data = alloc_bytes_builtin(4)\n    let resized = realloc_bytes_builtin(data, 8)\n    free_bytes_builtin(resized)\n    0\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
 fn contract_extend_method_call_lowers_to_native_code() {
     compile_source_to_object(
         "contract-extend-method",
@@ -152,6 +161,34 @@ main():
         "expected a clean unsupported-instruction error, got: {}",
         error.message
     );
+    let span = error
+        .span
+        .as_ref()
+        .expect("Cranelift unsupported-feature diagnostic should carry a source span");
+    let located_source = source
+        .get(span.start..span.end)
+        .expect("backend span should be a valid source range");
+    assert!(
+        located_source.starts_with("\\[base]"),
+        "expected the location to point at the capturing closure, found {located_source:?}"
+    );
+    assert!(error.to_string().contains("source bytes"));
+
+    let llvm_error = backends::llvm::emit_llvm_ir(&nir, &BackendOptions::default())
+        .expect_err("LLVM does not yet lower closure construction");
+    assert!(
+        llvm_error.message.contains("closure"),
+        "expected a capturing-closure diagnostic, got: {}",
+        llvm_error.message
+    );
+    let llvm_span = llvm_error
+        .span
+        .as_ref()
+        .expect("LLVM unsupported-feature diagnostic should carry a source span");
+    let llvm_source = source
+        .get(llvm_span.start..llvm_span.end)
+        .expect("LLVM backend span should be a valid source range");
+    assert!(llvm_source.starts_with("\\[base]"));
 }
 
 #[test]

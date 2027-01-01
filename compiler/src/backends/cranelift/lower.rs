@@ -141,6 +141,9 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
 #[derive(Debug, Clone, Copy)]
 pub struct RtRefs {
     pub alloc: Option<FuncRef>,
+    pub alloc_bytes: Option<FuncRef>,
+    pub realloc_bytes: Option<FuncRef>,
+    pub free_bytes: Option<FuncRef>,
     pub arc_alloc: Option<FuncRef>,
     pub arc_retain: Option<FuncRef>,
     pub arc_load: Option<FuncRef>,
@@ -183,6 +186,9 @@ impl Default for RtRefs {
     fn default() -> Self {
         Self {
             alloc: None,
+            alloc_bytes: None,
+            realloc_bytes: None,
+            free_bytes: None,
             arc_alloc: None,
             arc_retain: None,
             arc_load: None,
@@ -580,6 +586,24 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             builder.ins().store(MemFlagsData::new(), value, pointer, 0);
         }
 
+        Instr::RawAlloc { dst, bytes, .. } => {
+            let size = ctx.get(builder, *bytes);
+            let pointer = call_one(builder, ctx.rt.alloc_bytes, &[size]);
+            ctx.set(builder, *dst, pointer);
+        }
+        Instr::RawRealloc {
+            dst, ptr, bytes, ..
+        } => {
+            let pointer = ctx.get(builder, *ptr);
+            let size = ctx.get(builder, *bytes);
+            let resized = call_one(builder, ctx.rt.realloc_bytes, &[pointer, size]);
+            ctx.set(builder, *dst, resized);
+        }
+        Instr::RawFree { ptr } => {
+            let pointer = ctx.get(builder, *ptr);
+            call(builder, ctx.rt.free_bytes, &[pointer]);
+        }
+
         Instr::HeapAlloc { dst, src, .. } => {
             let Some(source_ty) = ctx.value_types.get(src) else {
                 return false;
@@ -652,10 +676,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 Ty::String => call_one(builder, ctx.rt.str_concat, &[l, r]),
                 numeric if numeric.is_float() => builder.ins().fadd(l, r),
                 numeric if numeric.is_integer() => builder.ins().iadd(l, r),
-                other => unimplemented!(
-                    "Add on {other:?}: typeck guarantees numeric-or-String operands; \
-                     reaching here means a typeck bug, not a backend gap"
-                ),
+                _ => return false,
             };
             ctx.set(builder, *dst, v);
         }
@@ -664,22 +685,98 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let v = match &ty.inner {
                 numeric if numeric.is_float() => builder.ins().fsub(l, r),
                 numeric if numeric.is_integer() => builder.ins().isub(l, r),
-                other => unimplemented!(
-                    "Sub on {other:?}: typeck guarantees numeric operands; \
-                     reaching here means a typeck bug, not a backend gap"
-                ),
+                _ => return false,
             };
             ctx.set(builder, *dst, v);
+        }
+        Instr::PointerOffset {
+            dst,
+            base,
+            elements,
+            subtract,
+            pointer_ty,
+        } => {
+            let Some(element_ty) = pointer_ty.inner.pointee() else {
+                return false;
+            };
+            let Some((element_size, _)) = crate::nir::layout::type_layout(
+                element_ty,
+                ctx.struct_fields,
+                u64::from(ctx.pointer_type.bytes()),
+            )
+            .filter(|(size, _)| *size > 0 && *size <= i64::MAX as u64) else {
+                return false;
+            };
+            let Some(index_ty) = ctx.value_types.get(elements) else {
+                return false;
+            };
+            if !index_ty.is_integer() {
+                return false;
+            }
+            let index = ctx.get(builder, *elements);
+            let index_ty_clif = builder.func.dfg.value_type(index);
+            let index = if index_ty_clif.bits() < 64 {
+                if index_ty.is_signed_integer() {
+                    builder.ins().sextend(clif_types::I64, index)
+                } else {
+                    builder.ins().uextend(clif_types::I64, index)
+                }
+            } else if index_ty_clif.bits() > 64 {
+                builder.ins().ireduce(clif_types::I64, index)
+            } else {
+                index
+            };
+            let index = if *subtract {
+                builder.ins().ineg(index)
+            } else {
+                index
+            };
+            let size = builder.ins().iconst(clif_types::I64, element_size as i64);
+            let byte_offset = builder.ins().imul(index, size);
+            let byte_offset = if ctx.pointer_type.bits() < 64 {
+                builder.ins().ireduce(ctx.pointer_type, byte_offset)
+            } else {
+                byte_offset
+            };
+            let base = ctx.get(builder, *base);
+            let result = builder.ins().iadd(base, byte_offset);
+            ctx.set(builder, *dst, result);
+        }
+        Instr::PointerDifference {
+            dst,
+            lhs,
+            rhs,
+            pointer_ty,
+        } => {
+            let Some(element_ty) = pointer_ty.inner.pointee() else {
+                return false;
+            };
+            let Some((element_size, _)) = crate::nir::layout::type_layout(
+                element_ty,
+                ctx.struct_fields,
+                u64::from(ctx.pointer_type.bytes()),
+            )
+            .filter(|(size, _)| *size > 0 && *size <= i64::MAX as u64) else {
+                return false;
+            };
+            let lhs = ctx.get(builder, *lhs);
+            let rhs = ctx.get(builder, *rhs);
+            let difference = builder.ins().isub(lhs, rhs);
+            let difference = if ctx.pointer_type.bits() < 64 {
+                builder.ins().sextend(clif_types::I64, difference)
+            } else {
+                difference
+            };
+            let size = builder.ins().iconst(clif_types::I64, element_size as i64);
+            let elements = builder.ins().sdiv(difference, size);
+            ctx.set(builder, *dst, elements);
         }
         Instr::Mul { dst, lhs, rhs, ty } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let v = match &ty.inner {
                 numeric if numeric.is_float() => builder.ins().fmul(l, r),
                 numeric if numeric.is_integer() => builder.ins().imul(l, r),
-                other => unimplemented!(
-                    "Mul on {other:?}: typeck guarantees numeric operands; \
-                     reaching here means a typeck bug, not a backend gap"
-                ),
+                _ => return false,
             };
             ctx.set(builder, *dst, v);
         }
@@ -699,10 +796,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 numeric if numeric.is_unsigned_integer() => {
                     checked_integer_binary(builder, ctx.rt.checked_udiv, &ty.inner, l, r)
                 }
-                other => unimplemented!(
-                    "Div on {other:?}: typeck guarantees numeric operands; \
-                     reaching here means a typeck bug, not a backend gap"
-                ),
+                _ => return false,
             };
             ctx.set(builder, *dst, v);
         }
@@ -727,10 +821,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 numeric if numeric.is_unsigned_integer() => {
                     checked_integer_binary(builder, ctx.rt.checked_urem, &ty.inner, l, r)
                 }
-                other => unimplemented!(
-                    "Rem on {other:?}: typeck guarantees numeric operands; \
-                     reaching here means a typeck bug, not a backend gap"
-                ),
+                _ => return false,
             };
             ctx.set(builder, *dst, v);
         }
@@ -781,7 +872,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                             builder.ins().sshr(left, shift)
                         }
                         BitwiseOp::Shr => builder.ins().ushr(left, shift),
-                        _ => unreachable!(),
+                        _ => return false,
                     }
                 }
             };
@@ -893,12 +984,9 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             args,
             ret_ty,
         } => {
-            let fref = *ctx.funcrefs.get(func).unwrap_or_else(|| {
-                panic!(
-                    "call to NIR function {func} has no precomputed FuncRef — the driver \
-                     must import every module function into every function body"
-                )
-            });
+            let Some(fref) = ctx.funcrefs.get(func).copied() else {
+                return false;
+            };
             let arg_vals: Vec<ClifValue> = args.iter().map(|a| ctx.get(builder, *a)).collect();
             let results = call(builder, Some(fref), &arg_vals);
             // Unit-returning callees declare no Cranelift return (see

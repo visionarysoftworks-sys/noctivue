@@ -48,24 +48,25 @@ use crate::backends::{
     ArtifactFormat, BackendArtifact, BackendError, BackendOptions, CodegenBackend,
     OptimizationLevel, TargetSpec,
 };
+use crate::diagnostics::Span;
 use crate::hir::types::Ty;
 use crate::nir::instr::{ConstValue, Instr};
 use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId as NirBlockId, FuncId as NirFuncId, ValueId};
 
 use super::abi::{
-    NOCTIVUE_DASHBOARD_ARITH, NOCTIVUE_DASHBOARD_ECHO, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_ARC_ALLOC,
-    NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN, NOCTIVUE_RT_ARGS,
-    NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM,
+    NOCTIVUE_DASHBOARD_ARITH, NOCTIVUE_DASHBOARD_ECHO, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_ALLOC_BYTES,
+    NOCTIVUE_RT_ARC_ALLOC, NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN,
+    NOCTIVUE_RT_ARGS, NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM,
     NOCTIVUE_RT_CHECKED_UDIV, NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_EXIT,
-    NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_FS_READ_BYTES, NOCTIVUE_RT_FS_WRITE_BYTES,
-    NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
-    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
-    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD,
-    NOCTIVUE_RT_STATIC_STORE, NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ,
-    NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR,
-    NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS,
-    RUNTIME_IMPORTS,
+    NOCTIVUE_RT_FREE_BYTES, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_FS_READ_BYTES,
+    NOCTIVUE_RT_FS_WRITE_BYTES, NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN,
+    NOCTIVUE_RT_IO_WRITE, NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET,
+    NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_REALLOC_BYTES,
+    NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD, NOCTIVUE_RT_STATIC_STORE,
+    NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT,
+    NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT,
+    NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
 };
 use super::lower::{
     cast_value, clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr,
@@ -83,6 +84,7 @@ pub enum CompileError {
     UnsupportedInstr {
         function: String,
         instr: String,
+        span: Option<Span>,
     },
     /// A function has zero blocks or an empty entry block with no
     /// terminator — malformed NIR reaching codegen, which should have
@@ -102,7 +104,9 @@ impl std::fmt::Display for CompileError {
             CompileError::FreestandingUnsupported(reason) => {
                 write!(f, "freestanding object profile does not support {reason}")
             }
-            CompileError::UnsupportedInstr { function, instr } => write!(
+            CompileError::UnsupportedInstr {
+                function, instr, ..
+            } => write!(
                 f,
                 "native backend does not yet lower `{instr}` (in function `{function}`) — \
                  this instruction belongs to a later Phase 3 step (see NIR.md §4 / \
@@ -118,6 +122,15 @@ impl std::fmt::Display for CompileError {
 }
 
 impl std::error::Error for CompileError {}
+
+impl CompileError {
+    fn source_span(&self) -> Option<Span> {
+        match self {
+            CompileError::UnsupportedInstr { span, .. } => span.clone(),
+            _ => None,
+        }
+    }
+}
 impl From<std::io::Error> for CompileError {
     fn from(e: std::io::Error) -> Self {
         CompileError::Io(e)
@@ -130,6 +143,9 @@ impl From<std::io::Error> for CompileError {
 /// link error later.
 pub struct RtIds {
     pub alloc: ClifFuncId,
+    pub alloc_bytes: ClifFuncId,
+    pub realloc_bytes: ClifFuncId,
+    pub free_bytes: ClifFuncId,
     pub arc_alloc: ClifFuncId,
     pub arc_retain: ClifFuncId,
     pub arc_load: ClifFuncId,
@@ -259,6 +275,7 @@ fn compile_object_bytes(
             CompileError::UnsupportedInstr {
                 function: function.name.clone(),
                 instr: reason,
+                span: None,
             }
         })
     };
@@ -555,8 +572,9 @@ impl CodegenBackend for CraneliftBackend {
             TargetSpec::Host => target_lexicon::HOST.to_string(),
             TargetSpec::Triple(triple) => triple.clone(),
         };
-        let bytes = compile_to_object_bytes(module, options)
-            .map_err(|error| BackendError::new("cranelift", error.to_string()))?;
+        let bytes = compile_to_object_bytes(module, options).map_err(|error| {
+            BackendError::new("cranelift", error.to_string()).with_span(error.source_span())
+        })?;
         Ok(BackendArtifact {
             format: ArtifactFormat::NativeObject,
             target,
@@ -595,6 +613,9 @@ fn declare_runtime_imports(
     };
     Ok(RtIds {
         alloc: get(NOCTIVUE_RT_ALLOC),
+        alloc_bytes: get(NOCTIVUE_RT_ALLOC_BYTES),
+        realloc_bytes: get(NOCTIVUE_RT_REALLOC_BYTES),
+        free_bytes: get(NOCTIVUE_RT_FREE_BYTES),
         arc_alloc: get(NOCTIVUE_RT_ARC_ALLOC),
         arc_retain: get(NOCTIVUE_RT_ARC_RETAIN),
         arc_load: get(NOCTIVUE_RT_ARC_LOAD),
@@ -673,6 +694,8 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::Move { .. }
         | Instr::Add { .. }
         | Instr::Sub { .. }
+        | Instr::PointerOffset { .. }
+        | Instr::PointerDifference { .. }
         | Instr::Mul { .. }
         | Instr::Div { .. }
         | Instr::Rem { .. }
@@ -690,6 +713,9 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::StackAlloc { .. }
         | Instr::Load { .. }
         | Instr::Store { .. }
+        | Instr::RawAlloc { .. }
+        | Instr::RawRealloc { .. }
+        | Instr::RawFree { .. }
         | Instr::HeapAlloc { .. }
         | Instr::ArcRetain { .. }
         | Instr::ArcLoad { .. }
@@ -1025,6 +1051,11 @@ fn collect_value_types(
                 }
                 Instr::Add { dst, ty, .. }
                 | Instr::Sub { dst, ty, .. }
+                | Instr::PointerOffset {
+                    dst,
+                    pointer_ty: ty,
+                    ..
+                }
                 | Instr::Mul { dst, ty, .. }
                 | Instr::Div { dst, ty, .. }
                 | Instr::Rem { dst, ty, .. }
@@ -1036,6 +1067,9 @@ fn collect_value_types(
                 Instr::Cast { dst, to_ty, .. } => {
                     types.insert(*dst, to_ty.inner.clone());
                 }
+                Instr::PointerDifference { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
                 Instr::Not { dst, .. } | Instr::ICmp { dst, .. } | Instr::FCmp { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
                 }
@@ -1043,6 +1077,8 @@ fn collect_value_types(
                     types.insert(*dst, ret_ty.inner.clone());
                 }
                 Instr::HeapAlloc { dst, ty, .. }
+                | Instr::RawAlloc { dst, ty, .. }
+                | Instr::RawRealloc { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
                 | Instr::Load { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
@@ -1279,6 +1315,7 @@ fn compile_function(
             return Err(CompileError::UnsupportedInstr {
                 function: nir_func.name.clone(),
                 instr: "main with parameters (native has no argv story yet)".to_string(),
+                span: nir_func.first_source_span().cloned(),
             });
         }
         let mut signature = Signature::new(call_conv);
@@ -1289,6 +1326,7 @@ fn compile_function(
             CompileError::UnsupportedInstr {
                 function: nir_func.name.clone(),
                 instr: reason,
+                span: nir_func.first_source_span().cloned(),
             }
         })?
     };
@@ -1313,6 +1351,7 @@ fn compile_function(
                 return Err(CompileError::UnsupportedInstr {
                     function: nir_func.name.clone(),
                     instr: format!("{instr}"),
+                    span: nir_func.span_for_instr(instr).cloned(),
                 });
             }
         }
@@ -1432,6 +1471,11 @@ fn compile_function(
             checked_urem: Some(obj_module.declare_func_in_func(rt_ids.checked_urem, &mut ctx.func)),
             frem: Some(obj_module.declare_func_in_func(rt_ids.frem, &mut ctx.func)),
             alloc: Some(obj_module.declare_func_in_func(rt_ids.alloc, &mut ctx.func)),
+            alloc_bytes: Some(obj_module.declare_func_in_func(rt_ids.alloc_bytes, &mut ctx.func)),
+            realloc_bytes: Some(
+                obj_module.declare_func_in_func(rt_ids.realloc_bytes, &mut ctx.func),
+            ),
+            free_bytes: Some(obj_module.declare_func_in_func(rt_ids.free_bytes, &mut ctx.func)),
             list_get: Some(obj_module.declare_func_in_func(rt_ids.list_get, &mut ctx.func)),
             string_char_at: Some(
                 obj_module.declare_func_in_func(rt_ids.string_char_at, &mut ctx.func),
@@ -1583,6 +1627,7 @@ fn compile_function(
                     return Err(CompileError::UnsupportedInstr {
                         function: nir_func.name.clone(),
                         instr: format!("{instr}"),
+                        span: nir_func.span_for_instr(instr).cloned(),
                     });
                 }
             }
@@ -1599,6 +1644,7 @@ fn compile_function(
                         return Err(CompileError::UnsupportedInstr {
                             function: nir_func.name.clone(),
                             instr: format!("{term}"),
+                            span: nir_func.span_for_instr(term).cloned(),
                         });
                     }
                 }
@@ -1733,12 +1779,14 @@ fn compile_function(
                     return Err(CompileError::UnsupportedInstr {
                         function: nir_func.name.clone(),
                         instr: "switch".to_string(),
+                        span: None,
                     });
                 }
                 Some(other) => {
                     return Err(CompileError::UnsupportedInstr {
                         function: nir_func.name.clone(),
                         instr: format!("{other}"),
+                        span: nir_func.span_for_instr(other).cloned(),
                     });
                 }
                 None => {

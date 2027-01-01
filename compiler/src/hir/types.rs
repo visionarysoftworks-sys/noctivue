@@ -98,12 +98,14 @@ impl Ty {
 
     pub fn is_raw_ptr(&self) -> bool {
         matches!(self, Ty::Pointer(_, _))
+            || matches!(self, Ty::Named(name, args) if name == "Ptr" && args.len() == 1)
     }
 
-    /// If `self` is `Pointer(T, _)`, return `T`. Returns `None` otherwise.
+    /// If `self` is a raw pointer type, return its pointee type.
     pub fn pointee(&self) -> Option<&Ty> {
         match self {
             Ty::Pointer(inner, _) => Some(inner),
+            Ty::Named(name, args) if name == "Ptr" && args.len() == 1 => args.first(),
             _ => None,
         }
     }

@@ -70,6 +70,7 @@ pub struct BackendArtifact {
 pub struct BackendError {
     pub backend: &'static str,
     pub message: String,
+    pub span: Option<crate::diagnostics::Span>,
 }
 
 impl BackendError {
@@ -77,13 +78,25 @@ impl BackendError {
         Self {
             backend,
             message: message.into(),
+            span: None,
         }
+    }
+
+    pub fn with_span(mut self, span: Option<crate::diagnostics::Span>) -> Self {
+        if self.span.is_none() {
+            self.span = span;
+        }
+        self
     }
 }
 
 impl fmt::Display for BackendError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} backend: {}", self.backend, self.message)
+        write!(f, "{} backend: {}", self.backend, self.message)?;
+        if let Some(span) = &self.span {
+            write!(f, " (source bytes {}..{})", span.start, span.end)?;
+        }
+        Ok(())
     }
 }
 

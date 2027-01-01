@@ -474,7 +474,8 @@ impl<'a> Emitter<'a> {
             )));
         }
         if is_entry && !function.sig.params.is_empty() {
-            return Err(llvm_error("main with parameters is not supported"));
+            return Err(llvm_error("main with parameters is not supported")
+                .with_span(function.first_source_span().cloned()));
         }
         for block in &function.blocks {
             for instr in block.instrs.iter().chain(block.terminator.iter()) {
@@ -482,7 +483,8 @@ impl<'a> Emitter<'a> {
                     return Err(llvm_error(format!(
                         "instruction `{instr}` is not yet supported in function `{}`",
                         function.name
-                    )));
+                    ))
+                    .with_span(function.span_for_instr(instr).cloned()));
                 }
             }
         }
@@ -625,7 +627,9 @@ impl<'a> FunctionEmitter<'a> {
                 if matches!(instr, Instr::Phi { .. }) {
                     continue;
                 }
-                self.emit_instr(instr)?;
+                let span = self.function.span_for_instr(instr).cloned();
+                self.emit_instr(instr)
+                    .map_err(|error| error.with_span(span))?;
             }
             let terminator = block.terminator.as_ref().ok_or_else(|| {
                 llvm_error(format!(
@@ -633,7 +637,9 @@ impl<'a> FunctionEmitter<'a> {
                     block.id, self.function.name
                 ))
             })?;
-            self.emit_terminator(block.id, terminator)?;
+            let span = self.function.span_for_instr(terminator).cloned();
+            self.emit_terminator(block.id, terminator)
+                .map_err(|error| error.with_span(span))?;
         }
         self.emit_phi_edges()?;
         Ok(())
@@ -782,6 +788,47 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("  store {value_ty} {value}, ptr {pointer}"));
                 Ok(())
             }
+            Instr::RawAlloc { dst, bytes, .. } => {
+                let (_, bytes) = self.load(*bytes)?;
+                let address = self.temp();
+                self.line(format!(
+                    "  {address} = call i64 {}(i64 {bytes})",
+                    llvm_name("noctivue_rt_alloc_bytes")
+                ));
+                let pointer = self.temp();
+                self.line(format!("  {pointer} = inttoptr i64 {address} to ptr"));
+                self.store(*dst, "ptr", &pointer);
+                Ok(())
+            }
+            Instr::RawRealloc {
+                dst, ptr, bytes, ..
+            } => {
+                let (_, pointer) = self.load(*ptr)?;
+                let (_, bytes) = self.load(*bytes)?;
+                let address = self.temp();
+                self.line(format!("  {address} = ptrtoint ptr {pointer} to i64"));
+                let resized_address = self.temp();
+                self.line(format!(
+                    "  {resized_address} = call i64 {}(i64 {address}, i64 {bytes})",
+                    llvm_name("noctivue_rt_realloc_bytes")
+                ));
+                let resized = self.temp();
+                self.line(format!(
+                    "  {resized} = inttoptr i64 {resized_address} to ptr"
+                ));
+                self.store(*dst, "ptr", &resized);
+                Ok(())
+            }
+            Instr::RawFree { ptr } => {
+                let (_, pointer) = self.load(*ptr)?;
+                let address = self.temp();
+                self.line(format!("  {address} = ptrtoint ptr {pointer} to i64"));
+                self.line(format!(
+                    "  call void {}(i64 {address})",
+                    llvm_name("noctivue_rt_free_bytes")
+                ));
+                Ok(())
+            }
             Instr::HeapAlloc { dst, src, .. } => {
                 let source_ty = self
                     .types
@@ -855,6 +902,19 @@ impl<'a> FunctionEmitter<'a> {
             | Instr::Rem { dst, lhs, rhs, ty } => {
                 self.emit_binary(*dst, *lhs, *rhs, &ty.inner, instr)
             }
+            Instr::PointerOffset {
+                dst,
+                base,
+                elements,
+                subtract,
+                pointer_ty,
+            } => self.emit_pointer_offset(*dst, *base, *elements, *subtract, &pointer_ty.inner),
+            Instr::PointerDifference {
+                dst,
+                lhs,
+                rhs,
+                pointer_ty,
+            } => self.emit_pointer_difference(*dst, *lhs, *rhs, &pointer_ty.inner),
             Instr::Neg { dst, src, ty } => {
                 let (llvm_ty, src) = self.load(*src)?;
                 let temp = self.temp();
@@ -1036,6 +1096,16 @@ impl<'a> FunctionEmitter<'a> {
                     llvm_name("noctivue_rt_args")
                 ));
                 self.store(*dst, "i64", &value);
+                Ok(())
+            }
+            Instr::FsExists { dst, path } => {
+                let (_, path) = self.load(*path)?;
+                let value = self.temp();
+                self.line(format!(
+                    "  {value} = call i8 {}(i64 {path})",
+                    llvm_name("noctivue_rt_fs_exists")
+                ));
+                self.store(*dst, "i8", &value);
                 Ok(())
             }
             Instr::FsReadBytes { dst, path } => {
@@ -1250,6 +1320,7 @@ impl<'a> FunctionEmitter<'a> {
             self.store(dst, "i64", &result);
             return Ok(());
         }
+
         let is_float = ty.is_float();
         let opcode = match instr {
             Instr::Add { .. } => {
@@ -1341,6 +1412,92 @@ impl<'a> FunctionEmitter<'a> {
         let result = self.temp();
         self.line(format!("  {result} = {opcode} {ir_ty} {lhs}, {rhs}"));
         self.store(dst, &ir_ty, &result);
+        Ok(())
+    }
+
+    fn emit_pointer_offset(
+        &mut self,
+        dst: ValueId,
+        base: ValueId,
+        elements: ValueId,
+        subtract: bool,
+        pointer_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let Some(element_ty) = pointer_ty.pointee() else {
+            return Err(llvm_error(format!(
+                "pointer offset requires a pointer type, found `{pointer_ty}`"
+            )));
+        };
+        let (_size, _) =
+            crate::nir::layout::type_layout(element_ty, self.struct_fields, self.pointer_size)
+                .filter(|(size, _)| *size > 0)
+                .ok_or_else(|| {
+                    llvm_error(format!(
+                "pointer arithmetic requires a sized, non-zero-sized pointee, found `{element_ty}`"
+            ))
+                })?;
+        let (_, base) = self.load(base)?;
+        let index_ty = self
+            .types
+            .get(&elements)
+            .cloned()
+            .ok_or_else(|| llvm_error(format!("pointer index {elements} has no type")))?;
+        let (_, index) = self.load(elements)?;
+        if !index_ty.is_integer() {
+            return Err(llvm_error(format!(
+                "pointer offset index must be an integer, found `{index_ty}`"
+            )));
+        }
+        let mut index = self.extend_integer_to_i64(&index_ty, &index)?;
+        if subtract {
+            let negated = self.temp();
+            self.line(format!("  {negated} = sub i64 0, {index}"));
+            index = negated;
+        }
+        let element_llvm_ty = llvm_ty(element_ty)?;
+        let result = self.temp();
+        self.line(format!(
+            "  {result} = getelementptr {element_llvm_ty}, ptr {base}, i64 {index}"
+        ));
+        self.store(dst, "ptr", &result);
+        Ok(())
+    }
+
+    fn emit_pointer_difference(
+        &mut self,
+        dst: ValueId,
+        lhs: ValueId,
+        rhs: ValueId,
+        pointer_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let Some(element_ty) = pointer_ty.pointee() else {
+            return Err(llvm_error(format!(
+                "pointer difference requires a pointer type, found `{pointer_ty}`"
+            )));
+        };
+        let (size, _) =
+            crate::nir::layout::type_layout(element_ty, self.struct_fields, self.pointer_size)
+                .filter(|(size, _)| *size > 0)
+                .ok_or_else(|| {
+                    llvm_error(format!(
+                "pointer difference requires a sized, non-zero-sized pointee, found `{element_ty}`"
+            ))
+                })?;
+        let (_, lhs) = self.load(lhs)?;
+        let (_, rhs) = self.load(rhs)?;
+        let lhs_int = self.temp();
+        let rhs_int = self.temp();
+        self.line(format!("  {lhs_int} = ptrtoint ptr {lhs} to i64"));
+        self.line(format!("  {rhs_int} = ptrtoint ptr {rhs} to i64"));
+        let byte_difference = self.temp();
+        self.line(format!(
+            "  {byte_difference} = sub i64 {lhs_int}, {rhs_int}"
+        ));
+        let element_difference = self.temp();
+        self.line(format!(
+            "  {element_difference} = sdiv i64 {byte_difference}, {size}"
+        ));
+        self.store(dst, "i64", &element_difference);
         Ok(())
     }
 
@@ -2449,6 +2606,11 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 }
                 Instr::Add { dst, ty, .. }
                 | Instr::Sub { dst, ty, .. }
+                | Instr::PointerOffset {
+                    dst,
+                    pointer_ty: ty,
+                    ..
+                }
                 | Instr::Mul { dst, ty, .. }
                 | Instr::Div { dst, ty, .. }
                 | Instr::Rem { dst, ty, .. }
@@ -2459,6 +2621,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 }
                 Instr::Cast { dst, to_ty, .. } => {
                     types.insert(*dst, to_ty.inner.clone());
+                }
+                Instr::PointerDifference { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
                 }
                 Instr::Not { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
@@ -2484,6 +2649,8 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::HeapAlloc { dst, ty, .. }
                 | Instr::StructNew { dst, ty, .. }
                 | Instr::FieldGet { dst, ty, .. }
+                | Instr::RawAlloc { dst, ty, .. }
+                | Instr::RawRealloc { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
@@ -2502,6 +2669,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 }
                 Instr::ProcessArgs { dst } => {
                     types.insert(*dst, Ty::List(Box::new(Ty::String)));
+                }
+                Instr::FsExists { dst, .. } => {
+                    types.insert(*dst, Ty::Bool);
                 }
                 Instr::FsReadBytes { dst, .. } => {
                     types.insert(
@@ -2657,6 +2827,8 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::ArcRelease { .. }
             | Instr::Add { .. }
             | Instr::Sub { .. }
+            | Instr::PointerOffset { .. }
+            | Instr::PointerDifference { .. }
             | Instr::Mul { .. }
             | Instr::Div { .. }
             | Instr::Rem { .. }
@@ -2675,6 +2847,9 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::StackAlloc { .. }
             | Instr::Load { .. }
             | Instr::Store { .. }
+            | Instr::RawAlloc { .. }
+            | Instr::RawRealloc { .. }
+            | Instr::RawFree { .. }
             | Instr::StructNew { .. }
             | Instr::EnumTag { .. }
             | Instr::EnumPayload { .. }
@@ -2690,6 +2865,7 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::ListIndex { .. }
             | Instr::ListAppend { .. }
             | Instr::ProcessArgs { .. }
+            | Instr::FsExists { .. }
             | Instr::FsReadBytes { .. }
             | Instr::FsWriteBytes { .. }
             | Instr::Print { .. }

@@ -1539,6 +1539,19 @@ impl<'s> TypeChecker<'s> {
                 Ty::List(Box::new(Ty::Unknown)),
             ),
         );
+        let byte_ptr = || Ty::Named("Ptr".to_string(), vec![Ty::UInt8]);
+        tc.fn_sigs.insert(
+            "alloc_bytes_builtin".to_string(),
+            (vec![Ty::Int], byte_ptr()),
+        );
+        tc.fn_sigs.insert(
+            "realloc_bytes_builtin".to_string(),
+            (vec![byte_ptr(), Ty::Int], byte_ptr()),
+        );
+        tc.fn_sigs.insert(
+            "free_bytes_builtin".to_string(),
+            (vec![byte_ptr()], Ty::Unit),
+        );
         // Phase 6.5 / UI-S0 (managed mode, ARC): the managed-heap
         // builtins. The heap value types are *named* types rather than
         // new `Ty` variants: `Arc<T>` is `Ty::Named("Arc", [T])`, which
@@ -5515,6 +5528,18 @@ impl<'s> TypeChecker<'s> {
                             }
                             inner.as_ref().clone()
                         }
+                        Ty::Named(name, args) if name == "Ptr" && args.len() == 1 => {
+                            if self.unsafe_depth == 0 {
+                                self.sink.emit(
+                                    Diagnostic::error(
+                                        "dereferencing a raw pointer requires an `unsafe` block",
+                                    )
+                                    .with_span(uo.span.clone(), "unsafe operation")
+                                    .with_code("E0206"),
+                                );
+                            }
+                            args[0].clone()
+                        }
                         _ => {
                             self.sink.emit(
                                 Diagnostic::error(format!(
@@ -6921,7 +6946,7 @@ impl<'s> TypeChecker<'s> {
             BinOp::Add => {
                 if left.ty == Ty::String && right.ty == Ty::String {
                     Ty::String
-                } else if matches!(left.ty, Ty::Pointer(_, _)) && right.ty.is_integer() {
+                } else if left.ty.is_raw_ptr() && right.ty.is_integer() {
                     left.ty.clone()
                 } else if !left.ty.compatible_with(&right.ty) {
                     self.emit_mismatch(&left.ty, &right.ty, &bo.span, "binary operands");
@@ -6946,14 +6971,11 @@ impl<'s> TypeChecker<'s> {
                 }
             }
             BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                if matches!(&bo.op, BinOp::Sub)
-                    && matches!(left.ty, Ty::Pointer(_, _))
-                    && right.ty.is_integer()
-                {
+                if matches!(&bo.op, BinOp::Sub) && left.ty.is_raw_ptr() && right.ty.is_integer() {
                     left.ty.clone()
                 } else if matches!(&bo.op, BinOp::Sub)
-                    && matches!(left.ty, Ty::Pointer(_, _))
-                    && matches!(right.ty, Ty::Pointer(_, _))
+                    && left.ty.is_raw_ptr()
+                    && right.ty.is_raw_ptr()
                 {
                     Ty::Int
                 } else {

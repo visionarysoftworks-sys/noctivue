@@ -23,6 +23,9 @@ boundaries as pointers to these records.
 | --- | --- | --- |
 | `noctivue_rt_print` | `(i64) -> ()` | Write a string to stdout without a newline. |
 | `noctivue_rt_alloc` | `(i64) -> i64` | Return zeroed, 8-byte-aligned aggregate storage, released by runtime shutdown. |
+| `noctivue_rt_alloc_bytes` | `(i64) -> i64` | Return zeroed, individually freeable byte storage aligned to 8 bytes. |
+| `noctivue_rt_realloc_bytes` | `(i64, i64) -> i64` | Resize byte storage created by `noctivue_rt_alloc_bytes`, preserving its prefix. |
+| `noctivue_rt_free_bytes` | `(i64) -> ()` | Release byte storage created by `noctivue_rt_alloc_bytes`; null is a no-op. |
 | `noctivue_rt_arc_alloc` | `(i64) -> i64` | Allocate an ARC header holding one machine-word payload with a strong count of one. |
 | `noctivue_rt_arc_retain` | `(i64) -> ()` | Add one strong reference to a live ARC handle; invalid handles terminate the process. |
 | `noctivue_rt_arc_load` | `(i64) -> i64` | Read the machine-word payload of a live ARC handle. |
@@ -86,6 +89,11 @@ boundaries as pointers to these records.
   aligned to 8 bytes, reserving at least 8 bytes even for a zero-sized
   request. Struct field offsets and total sizes are selected by the
   compiler target layout; this helper does not encode a struct schema.
+- **Raw byte allocation:** `noctivue_rt_alloc_bytes` returns zeroed,
+  8-byte-aligned storage and reserves at least 8 bytes for zero-sized
+  requests. Reallocation preserves the prefix and keeps the original
+  allocation valid if allocation fails. Reallocation/free of unowned
+  pointers terminates the process; freeing null is a no-op.
 - **ARC handle:** a pointer to a header containing `(strong: AtomicUsize,
   value: u64)`. Allocation starts with one strong reference; retain and
   release update the count, and the final release frees the header. The

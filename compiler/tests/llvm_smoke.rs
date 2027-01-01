@@ -49,6 +49,22 @@ fn entry_returns_int_for_the_process_exit_status() {
 }
 
 #[test]
+fn emits_raw_byte_memory_runtime_calls() {
+    let module = lower(
+        "fn main() -> Int:\n    let data = alloc_bytes_builtin(4)\n    let resized = realloc_bytes_builtin(data, 8)\n    free_bytes_builtin(resized)\n    0\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for raw byte memory builtins");
+
+    assert!(ir.contains("call i64 @noctivue_rt_alloc_bytes(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_realloc_bytes(i64"));
+    assert!(ir.contains("call void @noctivue_rt_free_bytes(i64"));
+    assert!(ir.contains("inttoptr i64"));
+    assert!(ir.contains("ptrtoint ptr"));
+}
+
+#[test]
 fn emits_result_with_empty_list_payload() {
     let module = lower(
         "fn empty_items() -> Result<[Int], String>:\n    Ok([])\n\nmain():\n    let result = empty_items()\n",
@@ -62,7 +78,7 @@ fn emits_result_with_empty_list_payload() {
 #[test]
 fn emits_native_binary_io_with_list_and_result_aggregate_values() {
     let module = lower(
-        "main():\n    match fs_write_bytes(\"fixture.bin\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"fixture.bin\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n",
+        "main():\n    match fs_write_bytes(\"fixture.bin\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"fixture.bin\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n    let exists = fs_exists(\"fixture.bin\")\n    print(\"{exists}\")\n",
     );
     assert_eq!(compiler::backends::llvm::support_issue(&module), None);
     let ir = emit_llvm_ir(&module, &BackendOptions::default())
@@ -71,6 +87,7 @@ fn emits_native_binary_io_with_list_and_result_aggregate_values() {
     assert!(ir.contains("call i64 @noctivue_rt_fs_write_bytes(i64"));
     assert!(ir.contains("call i64 @noctivue_rt_fs_read_bytes(i64"));
     assert!(ir.contains("call i64 @noctivue_rt_list_get"));
+    assert!(ir.contains("call i8 @noctivue_rt_fs_exists(i64"));
 }
 
 #[test]
@@ -109,6 +126,47 @@ fn emits_unicode_string_index_runtime_call() {
         assert_eq!(artifact.format, ArtifactFormat::NativeObject);
         assert!(!artifact.bytes.is_empty());
     }
+}
+
+#[test]
+fn lowers_pointer_offsets_and_differences_in_pointee_elements() {
+    let module = lower(
+        "fn offset(pointer: Ptr<Int>, count: Int) -> Ptr<Int>:\n    pointer + count\n\nfn byte_offset(pointer: Ptr<UInt8>, count: Int) -> Ptr<UInt8>:\n    pointer + count\n\nfn distance(left: Ptr<Int>, right: Ptr<Int>) -> Int:\n    left - right\n\nmain():\n    return\n",
+    );
+    let offset_fn = module
+        .get_function("offset")
+        .expect("pointer offset function");
+    assert!(offset_fn
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instrs)
+        .any(|instr| matches!(instr, compiler::nir::instr::Instr::PointerOffset { .. })));
+    let byte_offset_fn = module
+        .get_function("byte_offset")
+        .expect("byte pointer offset function");
+    assert!(byte_offset_fn
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instrs)
+        .any(|instr| matches!(instr, compiler::nir::instr::Instr::PointerOffset { .. })));
+    let difference_fn = module
+        .get_function("distance")
+        .expect("pointer difference function");
+    assert!(difference_fn
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instrs)
+        .any(|instr| matches!(instr, compiler::nir::instr::Instr::PointerDifference { .. })));
+
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit typed pointer arithmetic in LLVM IR");
+    assert!(ir.contains("getelementptr i64, ptr"));
+    assert!(ir.contains("getelementptr i8, ptr"));
+    assert!(ir.contains("sdiv i64"));
+
+    let artifact = backends::compile(BackendKind::Cranelift, &module, &BackendOptions::default())
+        .expect("emit typed pointer arithmetic with Cranelift");
+    assert_eq!(artifact.format, ArtifactFormat::NativeObject);
 }
 
 #[test]
