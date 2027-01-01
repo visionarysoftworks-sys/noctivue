@@ -435,24 +435,27 @@ fn render_comment(c: &Comment, level: usize) -> String {
     let pad = INDENT.repeat(level);
     match c.kind {
         CommentKind::Line => {
-            if c.text.is_empty() {
+            let text = c.text.trim();
+            if text.is_empty() {
                 format!("{pad}#")
             } else {
-                format!("{pad}# {}", c.text)
+                format!("{pad}# {text}")
             }
         }
         CommentKind::Doc => {
-            if c.text.is_empty() {
+            let text = c.text.trim();
+            if text.is_empty() {
                 format!("{pad}##")
             } else {
-                format!("{pad}## {}", c.text)
+                format!("{pad}## {text}")
             }
         }
         CommentKind::ModDoc => {
-            if c.text.is_empty() {
+            let text = c.text.trim();
+            if text.is_empty() {
                 format!("{pad}#")
             } else {
-                format!("{pad}# {}", c.text)
+                format!("{pad}# {text}")
             }
         }
         CommentKind::Block => {
@@ -2491,10 +2494,13 @@ mod tests {
     #[test]
     fn redesigned_comments_use_hash_syntax() {
         let source =
-            "# module note\n## Function docs\nderive answer() -> Int:\n    42\n";
+            "# module note\n## Function docs\n#\n##\nderive answer() -> Int:\n    42\n";
         let output = format_v2(source).expect("format redesigned comments");
         assert!(output.contains("# module note\n"), "{output}");
         assert!(output.contains("## Function docs\n"), "{output}");
+        assert!(output.contains("#\n"), "{output}");
+        assert!(output.contains("##\n"), "{output}");
+        assert!(!output.contains("# \n"), "{output}");
         assert!(!output.contains("///"), "{output}");
         assert_eq!(format_v2(&output).expect("reformat comments"), output);
     }
