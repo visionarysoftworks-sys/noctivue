@@ -110,7 +110,7 @@ export fn parse_requirement(s: String) -> Result<Requirement, String>:
                 Ok(Requirement { base: base, exact: exact })
 
 /// Canonical rendering of a requirement.
-export fn requirement_to_string(r: Requirement) -> String:
+derive requirement_to_string(r: Requirement) -> String:
     if r.exact:
         "={version_to_string(r.base)}"
     else:
@@ -122,7 +122,7 @@ export fn requirement_to_string(r: Requirement) -> String:
 /// `nestpkg` crate's `req_satisfied` field-for-field, so `1.2.3-rc.1`
 /// and `1.2.3` are the same version here exactly as they are there.
 /// That is invisible to any manifest, which cannot declare the former.
-export fn req_satisfied(r: Requirement, v: Version) -> Bool:
+derive req_satisfied(r: Requirement, v: Version) -> Bool:
     if r.exact:
         core_eq(r.base, v)
     else:
@@ -132,7 +132,7 @@ export fn req_satisfied(r: Requirement, v: Version) -> Bool:
 /// A `0.x` base caps the minor, a `0.0.x` base caps the patch, and
 /// anything else caps the major. The bound is a bare core version, so
 /// it carries no pre-release and no build metadata.
-export fn caret_upper_bound(r: Version) -> Version:
+derive caret_upper_bound(r: Version) -> Version:
     if r.major > 0:
         Version { major: r.major + 1, minor: 0, patch: 0, pre: "", build: "" }
     else:
@@ -142,7 +142,7 @@ export fn caret_upper_bound(r: Version) -> Version:
             Version { major: 0, minor: 0, patch: r.patch + 1, pre: "", build: "" }
 
 /// True when `v` falls in `base .. upper` for the caret bound.
-export fn caret_allows(base: Version, v: Version) -> Bool:
+derive caret_allows(base: Version, v: Version) -> Bool:
     core_gte(v, base) && core_lt(v, caret_upper_bound(base))
 
 /// Convenience: parse `s` as a requirement and test `version_s` against
