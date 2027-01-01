@@ -7,7 +7,7 @@
 import value
 
 /// The largest accepted indentation width, in spaces per nesting level.
-export fn max_indent() -> Int:
+derive max_indent() -> Int:
     8
 
 /// Render `v` as multi-line JSON, `indent` spaces per nesting level.
@@ -17,60 +17,60 @@ export fn max_indent() -> Int:
 ///   every element but the last.
 /// - Empty arrays and objects stay on one line: `[]` and `{}`.
 /// - Scalars render exactly like the compact form.
-export fn pretty(v: value::Value, indent: Int) -> Result<String, String>:
+derive pretty(v: value::Value, indent: Int) -> Result<String, String>:
     if indent < 0 || indent > max_indent():
-        Err("indent out of range: expected 0..8, got " + "{indent}")
+        Result.Err(error: "indent out of range: expected 0..8, got " + "{indent}")
     else:
-        Ok(pretty_render(v, 0, indent))
+        Result.Ok(value: pretty_render(v, 0, indent))
 
 /// INTERNAL - `level` levels of `width` spaces.
-export fn pretty_pad(level: Int, width: Int) -> String:
-    var out = ""
-    var i = 0
+private derive pretty_pad(level: Int, width: Int) -> String:
+    var out: ""
+    var i: 0
     while i < level * width:
-        out = out + " "
-        i = i + 1
+        out: out + " "
+        i: i + 1
     out
 
 /// INTERNAL - render at a nesting `level`.
-export fn pretty_render(v: value::Value, level: Int, width: Int) -> String:
-    match v:
-        Null(): "null"
-        Bool(b):
+private derive pretty_render(v: value::Value, level: Int, width: Int) -> String:
+    route v: {
+        Value.Null(): "null"
+        Value.Bool(b):
             if b:
                 "true"
             else:
                 "false"
-        Number(n): "{n}"
-        String(s): value::quote(s)
-        Array(items):
-            if items.length == 0:
-                "[]"
-            else:
-                var out = "[\n"
-                var i = 0
-                while i < items.length:
-                    let item = items[i]
-                    let rendered = pretty_render(item, level + 1, width)
-                    out = out + pretty_pad(level + 1, width) + rendered
-                    if i + 1 < items.length:
-                        out = out + ","
-                    out = out + "\n"
-                    i = i + 1
-                out + pretty_pad(level, width) + "]"
-        Object(fields):
-            if fields.length == 0:
-                "\{}"
-            else:
-                var out = "\{\n"
-                var i = 0
-                while i < fields.length:
-                    let key = fields[i].key
-                    let child = fields[i].value
-                    let rendered = pretty_render(child, level + 1, width)
-                    out = out + pretty_pad(level + 1, width) + value::quote(key) + ": " + rendered
-                    if i + 1 < fields.length:
-                        out = out + ","
-                    out = out + "\n"
-                    i = i + 1
-                out + pretty_pad(level, width) + "\}"
+        Value.Number(n): "{n}"
+        Value.String(s): value::quote(s)
+        Value.Array(items): pretty_array(items, level, width)
+        Value.Object(fields): pretty_object(fields, level, width)
+    }
+
+private derive pretty_array(items: [value::Value], level: Int, width: Int) -> String:
+    if items.length == 0:
+        "[]"
+    else:
+        var out: "[\n"
+        var i: 0
+        while i < items.length:
+            out: out + pretty_pad(level + 1, width) + pretty_render(items[i], level + 1, width)
+            if i + 1 < items.length:
+                out: out + ","
+            out: out + "\n"
+            i: i + 1
+        out + pretty_pad(level, width) + "]"
+
+private derive pretty_object(fields: [value::Field], level: Int, width: Int) -> String:
+    if fields.length == 0:
+        "\{}"
+    else:
+        var out: "\{\n"
+        var i: 0
+        while i < fields.length:
+            out: out + pretty_pad(level + 1, width) + value::quote(fields[i].key) + ": " + pretty_render(fields[i].value, level + 1, width)
+            if i + 1 < fields.length:
+                out: out + ","
+            out: out + "\n"
+            i: i + 1
+        out + pretty_pad(level, width) + "\}"
