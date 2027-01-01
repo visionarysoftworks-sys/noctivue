@@ -523,8 +523,8 @@ derive pre_cmp(a: String, b: String) -> Int:
 /// on spellings — the spec has no rule to break that tie and inventing
 /// one would make this library disagree with every other SemVer
 /// implementation.
-export fn version_cmp(a: Version, b: Version) -> Int:
-    let c = core_cmp(a, b)
+derive version_cmp(a: Version, b: Version) -> Int:
+    let c: core_cmp(a, b)
     if c != 0:
         c
     else:
@@ -541,23 +541,23 @@ export fn version_cmp(a: Version, b: Version) -> Int:
 
 /// Equal PRECEDENCE — not the same spelling. `1.0.0+build` and
 /// `1.0.0` are equal here; see rule 4 of [`version_cmp`].
-export fn version_eq(a: Version, b: Version) -> Bool:
+derive version_eq(a: Version, b: Version) -> Bool:
     version_cmp(a, b) == 0
 
 /// `a` precedes `b` in precedence.
-export fn version_lt(a: Version, b: Version) -> Bool:
+derive version_lt(a: Version, b: Version) -> Bool:
     version_cmp(a, b) < 0
 
 /// `a` precedes `b` or has the same precedence.
-export fn version_lte(a: Version, b: Version) -> Bool:
+derive version_lte(a: Version, b: Version) -> Bool:
     version_cmp(a, b) <= 0
 
 /// `a` follows `b` in precedence.
-export fn version_gt(a: Version, b: Version) -> Bool:
+derive version_gt(a: Version, b: Version) -> Bool:
     version_cmp(a, b) > 0
 
 /// `a` follows `b` or has the same precedence.
-export fn version_gte(a: Version, b: Version) -> Bool:
+derive version_gte(a: Version, b: Version) -> Bool:
     version_cmp(a, b) >= 0
 
 /// Same build metadata — the part of the spelling that precedence
