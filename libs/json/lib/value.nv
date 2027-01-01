@@ -39,43 +39,44 @@ export struct Field:
     value: Value
 
 /// The JSON null value.
-export fn null_value() -> Value:
-    Null
+derive null_value() -> Value:
+    Value.Null()
 
 /// A JSON boolean.
-export fn bool_value(b: Bool) -> Value:
-    Bool(b)
+derive bool_value(b: Bool) -> Value:
+    Value.Bool(b)
 
 /// A JSON number. The language has one numeric type, a signed 64-bit
 /// `Int`, so JSON numbers are integers only.
-export fn number_value(n: Int) -> Value:
-    Number(n)
+derive number_value(n: Int) -> Value:
+    Value.Number(n)
 
 /// A JSON string.
-export fn string_value(s: String) -> Value:
-    String(s)
+derive string_value(s: String) -> Value:
+    Value.String(s)
 
 /// A JSON array.
-export fn array(items: [Value]) -> Value:
-    Array(items)
+derive array(items: [Value]) -> Value:
+    Value.Array(items)
 
 /// A JSON object from ordered fields.
-export fn object(fields: [Field]) -> Value:
-    Object(fields)
+derive object(fields: [Field]) -> Value:
+    Value.Object(fields)
 
 /// One object field.
-export fn field(key: String, value: Value) -> Field:
-    Field { key: key, value: value }
+derive field(key: String, value: Value) -> Field:
+    Field(key: key, value: value)
 
 /// Variant name: `null`, `bool`, `number`, `string`, `array` or `object`.
-export fn kind_name(value: Value) -> String:
-    match value:
-        Null(): "null"
-        Bool(_): "bool"
-        Number(_): "number"
-        String(_): "string"
-        Array(_): "array"
-        Object(_): "object"
+derive kind_name(value: Value) -> String:
+    route value: {
+        Value.Null(): "null"
+        Value.Bool(_): "bool"
+        Value.Number(_): "number"
+        Value.String(_): "string"
+        Value.Array(_): "array"
+        Value.Object(_): "object"
+    }
 
 /// Structural equality.
 ///
