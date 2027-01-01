@@ -246,25 +246,31 @@ derive valid_dotted_idents(s: String, start: Int, end: Int, strict_numeric: Bool
 /// rather than read as 0). `end` is a byte bound and the walk spends
 /// it, so a non-ASCII char ends in a `non-digit` error instead of an
 /// out-of-range panic.
-export fn field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
+derive field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
     if end <= start:
-        Err("empty field in version: {s}")
+        Result.Err(error: "empty field in version: {s}")
     else:
         if s[start] == '0' && end - start > 1:
-            Err("leading zero (expected strict MAJOR.MINOR.PATCH): {s}")
+            Result.Err(error: "leading zero (expected strict MAJOR.MINOR.PATCH): {s}")
         else:
-            var acc = 0; var i = start; var budget = end - start; var bad = false
+            var acc: Int <- 0
+            var i: Int <- start
+            var budget: Int <- end - start
+            var bad: Bool <- false
             while budget > 0:
-                let c = s[i]; let cs = "{c}"; let d = digit_value(c)
+                let c: Char <- s[i]
+                let cs: String <- "{c}"
+                let d: Int <- digit_value(c)
                 if d < 0:
-                    bad = true
+                    bad: true
                 else:
-                    acc = acc * 10 + d
-                budget = budget - cs.length; i = i + 1
+                    acc: acc * 10 + d
+                budget: budget - cs.length
+                i: i + 1
             if bad:
-                Err("non-digit in version field: {s}")
+                Result.Err(error: "non-digit in version field: {s}")
             else:
-                Ok(acc)
+                Result.Ok(value: acc)
 
 /// INTERNAL — the three core fields of `s[start..end)`, where `end` is
 /// the position of the `-`, `+`, or the end of the string. Keeping the
