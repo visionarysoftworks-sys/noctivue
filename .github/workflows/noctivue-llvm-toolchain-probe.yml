@@ -126,6 +126,29 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (!(Test-Path -LiteralPath bootstrap.exe)) { throw "lld-link did not produce bootstrap.exe" }
             Get-Item -LiteralPath bootstrap.exe | Select-Object Name, Length
+
+            $bytes = [System.IO.File]::ReadAllBytes((Join-Path $work "bootstrap.exe"))
+            if ($bytes.Length -lt 2 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+              throw "bootstrap.exe does not have a PE/MZ header"
+            }
+
+            $output = (& (Join-Path $work "bootstrap.exe") 2>&1 | Out-String).Trim()
+            $exitCode = $LASTEXITCODE
+            if ($exitCode -ne 0) {
+              throw "bootstrap.exe exited with $exitCode; output='$output'"
+            }
+            if ($output -ne "ok") {
+              throw "bootstrap.exe output='$output'; expected 'ok'"
+            }
+            Write-Output "bootstrap.exe clean-VM output='$output'; exit=$exitCode"
           } finally {
             Pop-Location
           }
+
+      - name: Upload bootstrap executable
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: noctivue-runtime-bootstrap
+          path: ${{ runner.temp }}\noctivue-runtime-bootstrap\bootstrap.exe
+          if-no-files-found: warn
