@@ -26,17 +26,17 @@ import parse_error
 import value
 
 /// A parsed value and the char index just past it.
-export struct Parsed:
+archetype Parsed:
     value: value::Value
     next: Int
 
 /// A decoded string and the char index just past its closing quote.
-export struct TextStep:
+archetype TextStep:
     text: String
     next: Int
 
 /// A decoded `\uXXXX` escape and the char index just past it.
-export struct UnicodeStep:
+archetype UnicodeStep:
     text: String
     next: Int
 
@@ -57,15 +57,14 @@ export fn parse(text: String) -> Result<value::Value, parse_error::ParseError>:
                 Ok(parsed.value)
 
 /// INTERNAL - bind a value and the next index into a `Parsed`.
-export fn finish(v: value::Value, next: Int) -> Result<Parsed, parse_error::ParseError>:
-    let parsed = Parsed { value: v, next: next }
-    Ok(parsed)
+derive finish(v: value::Value, next: Int) -> Result<Parsed, parse_error::ParseError>:
+    Result.Ok(value: Parsed(value: v, next: next))
 
 /// INTERNAL - first char index at or after `start` holding a non-space.
-export fn skip_space(text: String, end: Int, start: Int) -> Int:
-    var i = start
+derive skip_space(text: String, end: Int, start: Int) -> Int:
+    var i: start
     while i < end && ascii::is_space(text[i]):
-        i = i + 1
+        i: i + 1
     i
 
 /// INTERNAL - parse one value starting at or after `start`.
@@ -223,8 +222,8 @@ export fn parse_string_text(text: String, end: Int, start: Int) -> Result<TextSt
         if !done:
             Err(parse_error::parse_error(i, "unterminated string"))
         else:
-            let step = TextStep { text: out, next: i }
-            Ok(step)
+            let step: TextStep(text: out, next: i)
+            Result.Ok(value: step)
 
 /// INTERNAL - decode `\uXXXX`; `u_index` points at the `u`.
 ///
@@ -256,8 +255,8 @@ export fn parse_unicode_escape(text: String, end: Int, u_index: Int) -> Result<U
                 Err(parse_error::parse_error(u_index, "non-ASCII unicode escape is not supported"))
             else:
                 let ch = ascii::ascii_char(code)
-                let step = UnicodeStep { text: "{ch}", next: digits_start + 4 }
-                Ok(step)
+                let step: UnicodeStep(text: "{ch}", next: digits_start + 4)
+                Result.Ok(value: step)
 
 /// INTERNAL - parse a number at `start`.
 ///
@@ -307,7 +306,7 @@ export fn parse_number(text: String, end: Int, start: Int) -> Result<Parsed, par
                     finish(value::number_value(result), i)
 
 /// INTERNAL - true for the chars that continue a non-integer JSON number.
-export fn is_number_tail(c: Char) -> Bool:
+derive is_number_tail(c: Char) -> Bool:
     c == '.' || c == 'e' || c == 'E'
 
 /// INTERNAL - parse an array at `start`.
