@@ -30,9 +30,15 @@ jobs:
       - name: Verify required LLVM executables
         shell: pwsh
         run: |
-          foreach ($name in @("lld-link", "llvm-objcopy", "llvm-mc", "llvm-dlltool")) {
+          foreach ($name in @("lld-link", "llvm-objcopy", "llvm-dlltool", "clang")) {
             $tool = Get-Command $name -ErrorAction Stop
             Write-Output "$name=$($tool.Source)"
+          }
+          $llvmMc = Get-Command llvm-mc -ErrorAction SilentlyContinue
+          if ($llvmMc) {
+            Write-Output "llvm-mc=$($llvmMc.Source)"
+          } else {
+            Write-Output "llvm-mc=not exposed; clang assembly fallback will be used"
           }
 
       - name: Assemble and link a no-CRT probe
@@ -55,7 +61,12 @@ jobs:
             "ExitProcess"
           ) | Set-Content -Path kernel32.def -Encoding ascii
 
-          llvm-mc -filetype=obj -triple=x86_64-pc-windows-msvc probe.s -o probe.obj
+          $llvmMc = Get-Command llvm-mc -ErrorAction SilentlyContinue
+          if ($llvmMc) {
+            llvm-mc -filetype=obj -triple=x86_64-pc-windows-msvc probe.s -o probe.obj
+          } else {
+            clang -c --target=x86_64-pc-windows-msvc probe.s -o probe.obj
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           llvm-objcopy --redefine-sym probe=renamed_probe probe.obj probe-renamed.obj
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
