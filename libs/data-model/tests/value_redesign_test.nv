@@ -1,0 +1,16 @@
+import value
+
+shift main():
+    let nil_value: value::null_value()
+    let boolean: value::bool_value(true)
+    let integer: value::int_value(1)
+    let object: value::object_value([])
+    assert(value::kind_name(nil_value) == "null", "qualified null constructor")
+    assert(value::kind_name(boolean) == "bool", "qualified bool constructor")
+    assert(value::kind_name(integer) == "int", "qualified int constructor")
+    assert(value::kind_name(object) == "object", "qualified object constructor")
+    assert(value::is_null(nil_value), "null predicate")
+    assert(value::is_bool(boolean), "bool predicate")
+    assert(value::is_int(integer), "int predicate")
+    assert(value::is_object(object), "object predicate")
+    println("value redesign: ok")
