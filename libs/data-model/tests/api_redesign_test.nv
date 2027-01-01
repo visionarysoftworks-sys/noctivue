@@ -1,0 +1,7 @@
+import api
+
+shift main():
+    assert(api::package_name() == "data_model", "package name")
+    assert(api::package_priority() == "P2", "package priority")
+    assert(api::capability_count() == api::capabilities().length, "capability count")
+    println("api redesign: ok")
