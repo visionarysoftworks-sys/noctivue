@@ -98,42 +98,45 @@ export fn parse_value(text: String, end: Int, start: Int) -> Result<Parsed, pars
                                     Err(parse_error::parse_error(i, "unexpected character"))
 
 /// INTERNAL - `null` at `start`.
-export fn parse_null(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
-    match parse_literal(text, end, start, "null"):
-        Err(e): Err(e)
-        Ok(next): finish(value::null_value(), next)
+derive parse_null(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    route parse_literal(text, end, start, "null"): {
+        Result.Err(error: e): Result.Err(error: e)
+        Result.Ok(value: next): finish(value::null_value(), next)
+    }
 
 /// INTERNAL - `true` at `start`.
-export fn parse_true(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
-    match parse_literal(text, end, start, "true"):
-        Err(e): Err(e)
-        Ok(next): finish(value::bool_value(true), next)
+derive parse_true(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    route parse_literal(text, end, start, "true"): {
+        Result.Err(error: e): Result.Err(error: e)
+        Result.Ok(value: next): finish(value::bool_value(true), next)
+    }
 
 /// INTERNAL - `false` at `start`.
-export fn parse_false(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
-    match parse_literal(text, end, start, "false"):
-        Err(e): Err(e)
-        Ok(next): finish(value::bool_value(false), next)
+derive parse_false(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    route parse_literal(text, end, start, "false"): {
+        Result.Err(error: e): Result.Err(error: e)
+        Result.Ok(value: next): finish(value::bool_value(false), next)
+    }
 
 /// INTERNAL - consume the ASCII `literal` at `start`, returning the next
 /// char index.
-export fn parse_literal(text: String, end: Int, start: Int, literal: String) -> Result<Int, parse_error::ParseError>:
-    var i = 0
-    var failure = 0 - 1
+derive parse_literal(text: String, end: Int, start: Int, literal: String) -> Result<Int, parse_error::ParseError>:
+    var i: 0
+    var failure: 0 - 1
     while i < literal.length:
-        let at = start + i
+        let at: start + i
         if at >= end:
             if failure < 0:
-                failure = at
+                failure: at
         else:
             if text[at] != literal[i]:
                 if failure < 0:
-                    failure = at
-        i = i + 1
+                    failure: at
+        i: i + 1
     if failure >= 0:
-        Err(parse_error::parse_error(failure, "expected `" + literal + "`"))
+        Result.Err(error: parse_error::parse_error(failure, "expected `" + literal + "`"))
     else:
-        Ok(start + literal.length)
+        Result.Ok(value: start + literal.length)
 
 /// INTERNAL - parse a quoted string at `start` and wrap it as a `Value`.
 export fn parse_string(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
