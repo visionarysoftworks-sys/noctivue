@@ -460,7 +460,7 @@ derive num_text_cmp(a: String, b: String) -> Int:
 /// always ranks BELOW an alphanumeric one (the spec's `1.0.0-1 <
 /// 1.0.0-alpha`, which is why `alpha` cannot be sorted by treating
 /// digits as text).
-export fn pre_field_cmp(x: PreField, y: PreField) -> Int:
+derive pre_field_cmp(x: PreField, y: PreField) -> Int:
     if x.numeric && y.numeric:
         num_text_cmp(x.text, y.text)
     else:
