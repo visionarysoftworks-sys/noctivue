@@ -65,6 +65,20 @@ fn emits_raw_byte_memory_runtime_calls() {
 }
 
 #[test]
+fn emits_byte_buffer_operations_through_runtime_abi() {
+    let module = lower(
+        "fn main() -> Int:\n    let buffer = byte_buffer_new_builtin(1)\n    byte_buffer_append_builtin(buffer, 65)\n    byte_buffer_append_builtin(buffer, 66)\n    let count = byte_buffer_len_builtin(buffer)\n    let capacity = byte_buffer_capacity_builtin(buffer)\n    let snapshot = byte_buffer_snapshot_builtin(buffer)\n    let previous = byte_buffer_set_builtin(buffer, 1, 67)\n    let current = byte_buffer_get_builtin(buffer, 1)\n    byte_buffer_release_builtin(buffer)\n    count + capacity + snapshot[1] + previous + current\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for ByteBuffer operations");
+    assert!(ir.contains("call i64 @noctivue_rt_byte_buffer_op(i64 0"));
+    assert!(ir.contains("call i64 @noctivue_rt_byte_buffer_op(i64 3"));
+    assert!(ir.contains("call i64 @noctivue_rt_byte_buffer_op(i64 6"));
+    assert!(ir.contains("call i64 @noctivue_rt_byte_buffer_op(i64 7"));
+}
+
+#[test]
 fn emits_result_with_empty_list_payload() {
     let module = lower(
         "fn empty_items() -> Result<[Int], String>:\n    Ok([])\n\nmain():\n    let result = empty_items()\n",

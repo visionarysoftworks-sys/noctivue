@@ -97,6 +97,47 @@ fn native_raw_byte_memory_builtins_link_and_run() {
 }
 
 #[test]
+fn native_byte_buffer_grows_patches_snapshots_and_releases() {
+    let source = r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(1)
+    byte_buffer_append_builtin(buffer, 65)
+    byte_buffer_append_builtin(buffer, 66)
+    let length = byte_buffer_len_builtin(buffer)
+    let grew = byte_buffer_capacity_builtin(buffer) > 1
+    let snapshot = byte_buffer_snapshot_builtin(buffer)
+    let previous = byte_buffer_set_builtin(buffer, 1, 67)
+    let current = byte_buffer_get_builtin(buffer, 1)
+    byte_buffer_release_builtin(buffer)
+    print("{length}:{grew}:{previous}:{snapshot[1]}:{current}")
+    0
+"#;
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM ByteBuffer build: clang is unavailable");
+            continue;
+        }
+        let output =
+            build_and_run_with_backend(&format!("byte_buffer_{backend}"), source, Some(backend));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{backend}] expected ByteBuffer run to succeed; stderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "2:true:66:66:67",
+            "[{backend}] ByteBuffer output"
+        );
+    }
+}
+
+#[test]
 fn native_binary_file_io_runs_on_available_backends() {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let path = std::env::temp_dir().join(format!(

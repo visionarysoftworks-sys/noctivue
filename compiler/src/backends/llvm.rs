@@ -829,6 +829,50 @@ impl<'a> FunctionEmitter<'a> {
                 ));
                 Ok(())
             }
+            Instr::ByteBuffer { dst, op, args, .. } => {
+                use crate::nir::instr::ByteBufferOp;
+                let op_code = match op {
+                    ByteBufferOp::New => 0,
+                    ByteBufferOp::Length => 1,
+                    ByteBufferOp::Capacity => 2,
+                    ByteBufferOp::Append => 3,
+                    ByteBufferOp::Get => 4,
+                    ByteBufferOp::Set => 5,
+                    ByteBufferOp::Snapshot => 6,
+                    ByteBufferOp::Release => 7,
+                };
+                let (handle, index, value) = match op {
+                    ByteBufferOp::New => ("0".to_string(), self.load(args[0])?.1, "0".to_string()),
+                    ByteBufferOp::Length
+                    | ByteBufferOp::Capacity
+                    | ByteBufferOp::Snapshot
+                    | ByteBufferOp::Release => {
+                        (self.load(args[0])?.1, "0".to_string(), "0".to_string())
+                    }
+                    ByteBufferOp::Append => (
+                        self.load(args[0])?.1,
+                        "0".to_string(),
+                        self.load(args[1])?.1,
+                    ),
+                    ByteBufferOp::Get => (
+                        self.load(args[0])?.1,
+                        self.load(args[1])?.1,
+                        "0".to_string(),
+                    ),
+                    ByteBufferOp::Set => (
+                        self.load(args[0])?.1,
+                        self.load(args[1])?.1,
+                        self.load(args[2])?.1,
+                    ),
+                };
+                let result = self.temp();
+                self.line(format!(
+                    "  {result} = call i64 {}(i64 {op_code}, i64 {handle}, i64 {index}, i64 {value})",
+                    llvm_name("noctivue_rt_byte_buffer_op")
+                ));
+                self.store(*dst, "i64", &result);
+                Ok(())
+            }
             Instr::HeapAlloc { dst, src, .. } => {
                 let source_ty = self
                     .types
@@ -2651,6 +2695,7 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 | Instr::FieldGet { dst, ty, .. }
                 | Instr::RawAlloc { dst, ty, .. }
                 | Instr::RawRealloc { dst, ty, .. }
+                | Instr::ByteBuffer { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
@@ -2850,6 +2895,7 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::RawAlloc { .. }
             | Instr::RawRealloc { .. }
             | Instr::RawFree { .. }
+            | Instr::ByteBuffer { .. }
             | Instr::StructNew { .. }
             | Instr::EnumTag { .. }
             | Instr::EnumPayload { .. }

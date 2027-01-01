@@ -57,16 +57,17 @@ use crate::nir::types::{BlockId as NirBlockId, FuncId as NirFuncId, ValueId};
 use super::abi::{
     NOCTIVUE_DASHBOARD_ARITH, NOCTIVUE_DASHBOARD_ECHO, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_ALLOC_BYTES,
     NOCTIVUE_RT_ARC_ALLOC, NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN,
-    NOCTIVUE_RT_ARGS, NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM,
-    NOCTIVUE_RT_CHECKED_UDIV, NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_EXIT,
-    NOCTIVUE_RT_FREE_BYTES, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_FS_READ_BYTES,
-    NOCTIVUE_RT_FS_WRITE_BYTES, NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN,
-    NOCTIVUE_RT_IO_WRITE, NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET,
-    NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_REALLOC_BYTES,
-    NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD, NOCTIVUE_RT_STATIC_STORE,
-    NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT,
-    NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT,
-    NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
+    NOCTIVUE_RT_ARGS, NOCTIVUE_RT_BYTE_BUFFER_OP, NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV,
+    NOCTIVUE_RT_CHECKED_SREM, NOCTIVUE_RT_CHECKED_UDIV, NOCTIVUE_RT_CHECKED_UREM,
+    NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_EXIT, NOCTIVUE_RT_FREE_BYTES, NOCTIVUE_RT_FREM,
+    NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_FS_READ_BYTES, NOCTIVUE_RT_FS_WRITE_BYTES,
+    NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
+    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
+    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_REALLOC_BYTES, NOCTIVUE_RT_SLEEP_MS,
+    NOCTIVUE_RT_STATIC_LOAD, NOCTIVUE_RT_STATIC_STORE, NOCTIVUE_RT_STRING_CHAR_AT,
+    NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL,
+    NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT,
+    NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
 };
 use super::lower::{
     cast_value, clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr,
@@ -146,6 +147,7 @@ pub struct RtIds {
     pub alloc_bytes: ClifFuncId,
     pub realloc_bytes: ClifFuncId,
     pub free_bytes: ClifFuncId,
+    pub byte_buffer_op: ClifFuncId,
     pub arc_alloc: ClifFuncId,
     pub arc_retain: ClifFuncId,
     pub arc_load: ClifFuncId,
@@ -616,6 +618,7 @@ fn declare_runtime_imports(
         alloc_bytes: get(NOCTIVUE_RT_ALLOC_BYTES),
         realloc_bytes: get(NOCTIVUE_RT_REALLOC_BYTES),
         free_bytes: get(NOCTIVUE_RT_FREE_BYTES),
+        byte_buffer_op: get(NOCTIVUE_RT_BYTE_BUFFER_OP),
         arc_alloc: get(NOCTIVUE_RT_ARC_ALLOC),
         arc_retain: get(NOCTIVUE_RT_ARC_RETAIN),
         arc_load: get(NOCTIVUE_RT_ARC_LOAD),
@@ -716,6 +719,7 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::RawAlloc { .. }
         | Instr::RawRealloc { .. }
         | Instr::RawFree { .. }
+        | Instr::ByteBuffer { .. }
         | Instr::HeapAlloc { .. }
         | Instr::ArcRetain { .. }
         | Instr::ArcLoad { .. }
@@ -1079,6 +1083,7 @@ fn collect_value_types(
                 Instr::HeapAlloc { dst, ty, .. }
                 | Instr::RawAlloc { dst, ty, .. }
                 | Instr::RawRealloc { dst, ty, .. }
+                | Instr::ByteBuffer { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
                 | Instr::Load { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
@@ -1476,6 +1481,9 @@ fn compile_function(
                 obj_module.declare_func_in_func(rt_ids.realloc_bytes, &mut ctx.func),
             ),
             free_bytes: Some(obj_module.declare_func_in_func(rt_ids.free_bytes, &mut ctx.func)),
+            byte_buffer_op: Some(
+                obj_module.declare_func_in_func(rt_ids.byte_buffer_op, &mut ctx.func),
+            ),
             list_get: Some(obj_module.declare_func_in_func(rt_ids.list_get, &mut ctx.func)),
             string_char_at: Some(
                 obj_module.declare_func_in_func(rt_ids.string_char_at, &mut ctx.func),

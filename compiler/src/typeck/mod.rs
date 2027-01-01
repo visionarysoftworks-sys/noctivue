@@ -1529,6 +1529,35 @@ impl<'s> TypeChecker<'s> {
             .insert("rng_seed_builtin".to_string(), (vec![Ty::Int], Ty::Int));
         tc.fn_sigs
             .insert("rng_next_builtin".to_string(), (vec![Ty::Int], Ty::Int));
+        let byte_buffer = || Ty::Named("ByteBuffer".to_string(), vec![]);
+        for (name, args, result) in [
+            ("byte_buffer_new_builtin", vec![Ty::Int], byte_buffer()),
+            ("byte_buffer_len_builtin", vec![byte_buffer()], Ty::Int),
+            ("byte_buffer_capacity_builtin", vec![byte_buffer()], Ty::Int),
+            (
+                "byte_buffer_append_builtin",
+                vec![byte_buffer(), Ty::Int],
+                Ty::Int,
+            ),
+            (
+                "byte_buffer_get_builtin",
+                vec![byte_buffer(), Ty::Int],
+                Ty::Int,
+            ),
+            (
+                "byte_buffer_set_builtin",
+                vec![byte_buffer(), Ty::Int, Ty::Int],
+                Ty::Int,
+            ),
+            (
+                "byte_buffer_snapshot_builtin",
+                vec![byte_buffer()],
+                Ty::List(Box::new(Ty::Int)),
+            ),
+            ("byte_buffer_release_builtin", vec![byte_buffer()], Ty::Int),
+        ] {
+            tc.fn_sigs.insert(name.to_string(), (args, result));
+        }
         // Phase 5/M4 (ADR-018): list growth for derived decoding.
         // `Unknown` is compatible with every element type, so one
         // signature serves all `T` without generics.

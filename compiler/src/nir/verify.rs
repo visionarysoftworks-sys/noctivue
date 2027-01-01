@@ -218,6 +218,74 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
                 }
             }
             match instruction {
+                Instr::ByteBuffer { op, args, ty, .. } => {
+                    use crate::nir::instr::ByteBufferOp;
+                    let expected_count = match op {
+                        ByteBufferOp::New
+                        | ByteBufferOp::Length
+                        | ByteBufferOp::Capacity
+                        | ByteBufferOp::Snapshot
+                        | ByteBufferOp::Release => 1,
+                        ByteBufferOp::Append | ByteBufferOp::Get => 2,
+                        ByteBufferOp::Set => 3,
+                    };
+                    if args.len() != expected_count {
+                        return Err(format!(
+                            "function `{}` block {} ByteBuffer {:?} expects {expected_count} operands, got {}",
+                            function.name, block.id, op, args.len()
+                        ));
+                    }
+                    let expected_result = match op {
+                        ByteBufferOp::New => Ty::Named("ByteBuffer".to_string(), vec![]),
+                        ByteBufferOp::Snapshot => Ty::List(Box::new(Ty::Int)),
+                        ByteBufferOp::Length
+                        | ByteBufferOp::Capacity
+                        | ByteBufferOp::Append
+                        | ByteBufferOp::Get
+                        | ByteBufferOp::Set
+                        | ByteBufferOp::Release => Ty::Int,
+                    };
+                    if ty.inner != expected_result {
+                        return Err(format!(
+                            "function `{}` block {} ByteBuffer {:?} result is `{}`, expected `{expected_result}`",
+                            function.name, block.id, op, ty.inner
+                        ));
+                    }
+                    let expected_types: Vec<Ty> = match op {
+                        ByteBufferOp::New => vec![Ty::Int],
+                        ByteBufferOp::Append => {
+                            vec![Ty::Named("ByteBuffer".to_string(), vec![]), Ty::Int]
+                        }
+                        ByteBufferOp::Get => {
+                            vec![Ty::Named("ByteBuffer".to_string(), vec![]), Ty::Int]
+                        }
+                        ByteBufferOp::Set => vec![
+                            Ty::Named("ByteBuffer".to_string(), vec![]),
+                            Ty::Int,
+                            Ty::Int,
+                        ],
+                        ByteBufferOp::Length
+                        | ByteBufferOp::Capacity
+                        | ByteBufferOp::Snapshot
+                        | ByteBufferOp::Release => {
+                            vec![Ty::Named("ByteBuffer".to_string(), vec![])]
+                        }
+                    };
+                    for (arg, expected) in args.iter().zip(expected_types) {
+                        let actual = types.get(arg).ok_or_else(|| {
+                            format!(
+                                "function `{}` block {} ByteBuffer operand {} has no type",
+                                function.name, block.id, arg
+                            )
+                        })?;
+                        if actual != &expected {
+                            return Err(format!(
+                                "function `{}` block {} ByteBuffer {:?} expects `{expected}` operand, got `{actual}`",
+                                function.name, block.id, op
+                            ));
+                        }
+                    }
+                }
                 Instr::RawAlloc { bytes, ty, .. } => {
                     let size_ty = types.get(bytes).ok_or_else(|| {
                         format!(
@@ -293,6 +361,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::Load { dst, ty, .. }
         | Instr::RawAlloc { dst, ty, .. }
         | Instr::RawRealloc { dst, ty, .. }
+        | Instr::ByteBuffer { dst, ty, .. }
         | Instr::HeapAlloc { dst, ty, .. }
         | Instr::ArcLoad { dst, ty, .. }
         | Instr::WeakCreate { dst, ty, .. }
@@ -391,6 +460,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::Load { dst, .. }
         | Instr::RawAlloc { dst, .. }
         | Instr::RawRealloc { dst, .. }
+        | Instr::ByteBuffer { dst, .. }
         | Instr::Move { dst, .. }
         | Instr::HeapAlloc { dst, .. }
         | Instr::ArcLoad { dst, .. }
@@ -482,6 +552,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         Instr::PointerOffset { base, elements, .. } => vec![*base, *elements],
         Instr::RawAlloc { bytes, .. } => vec![*bytes],
         Instr::RawRealloc { ptr, bytes, .. } => vec![*ptr, *bytes],
+        Instr::ByteBuffer { args, .. } => args.clone(),
         Instr::Neg { src, .. }
         | Instr::Not { src, .. }
         | Instr::BitNot { src, .. }

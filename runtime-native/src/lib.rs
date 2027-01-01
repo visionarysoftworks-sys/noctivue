@@ -151,6 +151,13 @@ static ARC_OBJECTS: AtomicUsize = AtomicUsize::new(0);
 static ARC_HANDLES: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 static STATIC_VALUES: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
 static RUNTIME_ARENA: OnceLock<Mutex<AllocationArena>> = OnceLock::new();
+static BYTE_BUFFERS: OnceLock<Mutex<ByteBufferRegistry>> = OnceLock::new();
+
+#[derive(Default)]
+struct ByteBufferRegistry {
+    next: u64,
+    buffers: HashMap<u64, Vec<u8>>,
+}
 
 fn runtime_arena() -> &'static Mutex<AllocationArena> {
     RUNTIME_ARENA.get_or_init(|| Mutex::new(AllocationArena::default()))
@@ -180,6 +187,11 @@ fn tracked_allocation_size(pointer: *const u8) -> Option<usize> {
 /// Release all process-lifetime allocations and remaining managed ARC
 /// objects. Safe to call more than once.
 pub extern "C" fn noctivue_rt_shutdown() {
+    byte_buffer_registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .buffers
+        .clear();
     *static_values()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = HashMap::new();
@@ -731,6 +743,141 @@ pub extern "C" fn noctivue_rt_free_bytes(pointer: *mut u8) {
         eprintln!("noctivue: runtime error: free of unowned pointer");
         runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
     }
+}
+
+fn byte_buffer_registry() -> &'static Mutex<ByteBufferRegistry> {
+    BYTE_BUFFERS.get_or_init(|| Mutex::new(ByteBufferRegistry::default()))
+}
+
+/// Dispatch checked ByteBuffer operations. `op` is 0=new, 1=len,
+/// 2=capacity, 3=append, 4=get, 5=set, 6=snapshot, 7=release.
+/// Handles are process-local and become invalid after release.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_byte_buffer_op(op: u64, handle: u64, index: i64, value: i64) -> u64 {
+    let mut snapshot = None;
+    let result = {
+        let mut registry = byte_buffer_registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match op {
+            0 => {
+                let Ok(capacity) = usize::try_from(index) else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_new_builtin: capacity is out of range");
+                };
+                let mut buffer = Vec::new();
+                if buffer.try_reserve_exact(capacity).is_err() {
+                    drop(registry);
+                    runtime_trap("byte_buffer_new_builtin: capacity allocation failed");
+                }
+                let Some(id) = registry.next.checked_add(1) else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_new_builtin: handle space exhausted");
+                };
+                registry.next = id;
+                registry.buffers.insert(id, buffer);
+                id
+            }
+            1 => match registry.buffers.get(&handle) {
+                Some(buffer) => buffer.len() as u64,
+                None => runtime_trap("byte buffer handle is released or invalid"),
+            },
+            2 => match registry.buffers.get(&handle) {
+                Some(buffer) => buffer.capacity() as u64,
+                None => runtime_trap("byte buffer handle is released or invalid"),
+            },
+            3 => {
+                let Some(byte) = u8::try_from(value).ok() else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_append_builtin: byte must be between 0 and 255");
+                };
+                let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                    drop(registry);
+                    runtime_trap("byte buffer handle is released or invalid");
+                };
+                if buffer.try_reserve(1).is_err() {
+                    drop(registry);
+                    runtime_trap("byte_buffer_append_builtin: allocation failed");
+                }
+                buffer.push(byte);
+                buffer.len() as u64
+            }
+            4 | 5 => {
+                let Ok(index) = usize::try_from(index) else {
+                    drop(registry);
+                    runtime_trap("byte buffer index is out of range");
+                };
+                if op == 4 {
+                    match registry
+                        .buffers
+                        .get(&handle)
+                        .and_then(|buffer| buffer.get(index))
+                    {
+                        Some(byte) => u64::from(*byte),
+                        None => runtime_trap("byte buffer index is out of bounds"),
+                    }
+                } else {
+                    let Some(byte) = u8::try_from(value).ok() else {
+                        drop(registry);
+                        runtime_trap("byte_buffer_set_builtin: byte must be between 0 and 255");
+                    };
+                    let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                        drop(registry);
+                        runtime_trap("byte buffer handle is released or invalid");
+                    };
+                    let Some(previous) = buffer.get_mut(index) else {
+                        drop(registry);
+                        runtime_trap("byte buffer index is out of bounds");
+                    };
+                    let previous_byte = *previous;
+                    *previous = byte;
+                    u64::from(previous_byte)
+                }
+            }
+            6 => {
+                let Some(buffer) = registry.buffers.get(&handle) else {
+                    drop(registry);
+                    runtime_trap("byte buffer handle is released or invalid");
+                };
+                snapshot = Some(buffer.clone());
+                0
+            }
+            7 => {
+                if registry.buffers.remove(&handle).is_none() {
+                    drop(registry);
+                    runtime_trap("byte buffer handle is released or invalid");
+                }
+                0
+            }
+            _ => {
+                drop(registry);
+                runtime_trap("invalid ByteBuffer operation");
+            }
+        }
+    };
+    if let Some(bytes) = snapshot {
+        let Some(slots) = bytes.len().checked_add(1) else {
+            runtime_trap("byte_buffer_snapshot_builtin: size overflow");
+        };
+        let Some(size) = slots.checked_mul(std::mem::size_of::<u64>()) else {
+            runtime_trap("byte_buffer_snapshot_builtin: size overflow");
+        };
+        let list = noctivue_rt_alloc(size).cast::<u64>();
+        unsafe {
+            list.write(bytes.len() as u64);
+            for (position, byte) in bytes.into_iter().enumerate() {
+                list.add(position + 1).write(u64::from(byte));
+            }
+        }
+        list as usize as u64
+    } else {
+        result
+    }
+}
+
+fn runtime_trap(message: &str) -> ! {
+    eprintln!("noctivue: runtime error: {message}");
+    runtime_exit(NOCTIVUE_TRAP_EXIT_CODE)
 }
 
 /// `noctivue_rt_list_get(list, idx)` — bounds-checked element read
@@ -1358,6 +1505,27 @@ mod tests {
         assert!(arena.release_freeable(pointer));
         assert!(!arena.release_freeable(pointer));
         assert!(arena.allocations.is_empty());
+    }
+
+    #[test]
+    fn byte_buffer_grows_patches_snapshots_and_releases() {
+        let handle = noctivue_rt_byte_buffer_op(0, 0, 1, 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(1, handle, 0, 0), 0);
+        assert!(noctivue_rt_byte_buffer_op(2, handle, 0, 0) >= 1);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, handle, 0, 65), 1);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, handle, 0, 66), 2);
+        assert!(noctivue_rt_byte_buffer_op(2, handle, 0, 0) >= 2);
+
+        let snapshot = noctivue_rt_byte_buffer_op(6, handle, 0, 0) as *const u64;
+        unsafe {
+            assert_eq!(*snapshot, 2);
+            assert_eq!(*snapshot.add(1), 65);
+            assert_eq!(*snapshot.add(2), 66);
+        }
+        assert_eq!(noctivue_rt_byte_buffer_op(5, handle, 1, 67), 66);
+        assert_eq!(noctivue_rt_byte_buffer_op(4, handle, 1, 0), 67);
+        unsafe { assert_eq!(*snapshot.add(2), 66) };
+        assert_eq!(noctivue_rt_byte_buffer_op(7, handle, 0, 0), 0);
     }
 
     #[test]

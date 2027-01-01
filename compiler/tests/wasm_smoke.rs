@@ -86,6 +86,24 @@ fn wasm_reports_unimplemented_raw_memory_with_source_location() {
 }
 
 #[test]
+fn wasm_reports_unimplemented_byte_buffer_with_source_location() {
+    let module = lower(
+        "fn main() -> Int:\n    let buffer = byte_buffer_new_builtin(8)\n    byte_buffer_release_builtin(buffer)\n    0\n",
+    );
+    let error = backends::compile(BackendKind::Wasm, &module, &BackendOptions::default())
+        .expect_err("ByteBuffer is not yet implemented for Wasm");
+    assert!(
+        error.message.contains("byte_buffer"),
+        "unexpected unsupported-feature diagnostic: {}",
+        error.message
+    );
+    assert!(
+        error.span.is_some(),
+        "unsupported Wasm ByteBuffer operations should retain a source location"
+    );
+}
+
+#[test]
 fn wasm_compiles_string_value_equality() {
     let module = lower(
         "main():\n    let left = \"same\"\n    let right = \"same\"\n    print(\"{left == right}\")\n    print(\"{left != right}\")\n",

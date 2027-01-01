@@ -25,7 +25,7 @@ use cranelift_frontend::{FunctionBuilder, Variable};
 use std::collections::HashMap;
 
 use crate::hir::types::Ty;
-use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, ByteBufferOp, CmpOp, ConstValue, Instr};
 use crate::nir::types::{FuncId as NirFuncId, ValueId};
 
 /// Fallible native value mapping using the target's ABI pointer type.
@@ -144,6 +144,7 @@ pub struct RtRefs {
     pub alloc_bytes: Option<FuncRef>,
     pub realloc_bytes: Option<FuncRef>,
     pub free_bytes: Option<FuncRef>,
+    pub byte_buffer_op: Option<FuncRef>,
     pub arc_alloc: Option<FuncRef>,
     pub arc_retain: Option<FuncRef>,
     pub arc_load: Option<FuncRef>,
@@ -189,6 +190,7 @@ impl Default for RtRefs {
             alloc_bytes: None,
             realloc_bytes: None,
             free_bytes: None,
+            byte_buffer_op: None,
             arc_alloc: None,
             arc_retain: None,
             arc_load: None,
@@ -602,6 +604,42 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::RawFree { ptr } => {
             let pointer = ctx.get(builder, *ptr);
             call(builder, ctx.rt.free_bytes, &[pointer]);
+        }
+        Instr::ByteBuffer { dst, op, args, .. } => {
+            let zero = builder.ins().iconst(clif_types::I64, 0);
+            let (handle, index, value) = match op {
+                ByteBufferOp::New => (zero, ctx.get(builder, args[0]), zero),
+                ByteBufferOp::Length
+                | ByteBufferOp::Capacity
+                | ByteBufferOp::Snapshot
+                | ByteBufferOp::Release => (ctx.get(builder, args[0]), zero, zero),
+                ByteBufferOp::Append => {
+                    (ctx.get(builder, args[0]), zero, ctx.get(builder, args[1]))
+                }
+                ByteBufferOp::Get => (ctx.get(builder, args[0]), ctx.get(builder, args[1]), zero),
+                ByteBufferOp::Set => (
+                    ctx.get(builder, args[0]),
+                    ctx.get(builder, args[1]),
+                    ctx.get(builder, args[2]),
+                ),
+            };
+            let op_code = match op {
+                ByteBufferOp::New => 0,
+                ByteBufferOp::Length => 1,
+                ByteBufferOp::Capacity => 2,
+                ByteBufferOp::Append => 3,
+                ByteBufferOp::Get => 4,
+                ByteBufferOp::Set => 5,
+                ByteBufferOp::Snapshot => 6,
+                ByteBufferOp::Release => 7,
+            };
+            let op_code = builder.ins().iconst(clif_types::I64, op_code);
+            let result = call_one(
+                builder,
+                ctx.rt.byte_buffer_op,
+                &[op_code, handle, index, value],
+            );
+            ctx.set(builder, *dst, result);
         }
 
         Instr::HeapAlloc { dst, src, .. } => {

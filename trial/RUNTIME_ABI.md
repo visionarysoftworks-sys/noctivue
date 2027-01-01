@@ -26,6 +26,7 @@ boundaries as pointers to these records.
 | `noctivue_rt_alloc_bytes` | `(i64) -> i64` | Return zeroed, individually freeable byte storage aligned to 8 bytes. |
 | `noctivue_rt_realloc_bytes` | `(i64, i64) -> i64` | Resize byte storage created by `noctivue_rt_alloc_bytes`, preserving its prefix. |
 | `noctivue_rt_free_bytes` | `(i64) -> ()` | Release byte storage created by `noctivue_rt_alloc_bytes`; null is a no-op. |
+| `noctivue_rt_byte_buffer_op` | `(i64, i64, i64, i64) -> i64` | Dispatch checked ByteBuffer operations; opcode and argument layout are defined below. |
 | `noctivue_rt_arc_alloc` | `(i64) -> i64` | Allocate an ARC header holding one machine-word payload with a strong count of one. |
 | `noctivue_rt_arc_retain` | `(i64) -> ()` | Add one strong reference to a live ARC handle; invalid handles terminate the process. |
 | `noctivue_rt_arc_load` | `(i64) -> i64` | Read the machine-word payload of a live ARC handle. |
@@ -94,6 +95,13 @@ boundaries as pointers to these records.
   requests. Reallocation preserves the prefix and keeps the original
   allocation valid if allocation fails. Reallocation/free of unowned
   pointers terminates the process; freeing null is a no-op.
+- **ByteBuffer:** `noctivue_rt_byte_buffer_op(op, handle, index, value)`
+  uses opcodes 0–7 for create, length, capacity, append, indexed read,
+  indexed patch, immutable list snapshot, and release. It returns an
+  opaque handle, scalar value, or list pointer according to the opcode.
+  Growth is amortized through the native vector allocator; reads and
+  patches are bounds checked, bytes must be in 0–255, and use after
+  release terminates the process.
 - **ARC handle:** a pointer to a header containing `(strong: AtomicUsize,
   value: u64)`. Allocation starts with one strong reference; retain and
   release update the count, and the final release frees the header. The

@@ -4,7 +4,7 @@
 //! identical observable behavior to the M0 tree-walking interpreter.
 
 use crate::http_wire::{self, WireError};
-use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, ByteBufferOp, CmpOp, ConstValue, Instr};
 use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId, FuncId, NirTy, ValueId};
 use std::cell::RefCell;
@@ -491,6 +491,12 @@ struct VmRngRegistry {
     states: HashMap<u64, u64>,
 }
 
+#[derive(Debug, Default)]
+struct VmByteBufferRegistry {
+    next: u64,
+    buffers: HashMap<u64, Vec<u8>>,
+}
+
 impl Drop for Vm {
     /// Gauge reconcile for worker VMs (dropped, never `run`):
     /// mirrors the interpreter's `Drop` so the VM leak gauge cannot
@@ -912,6 +918,7 @@ pub struct Vm {
     /// Explicit-seed RNG states by opaque handle id (Phase 6/Wave 0:
     /// `Rng*`). Same interior-mutability story as `db`.
     rng: RefCell<VmRngRegistry>,
+    byte_buffers: RefCell<VmByteBufferRegistry>,
     arguments: Vec<String>,
 }
 
@@ -940,6 +947,7 @@ impl Vm {
             managed_heap: RefCell::new(VmHeapRegistry::new()),
             db: RefCell::new(VmDbRegistry::default()),
             rng: RefCell::new(VmRngRegistry::default()),
+            byte_buffers: RefCell::new(VmByteBufferRegistry::default()),
             arguments: std::env::args().skip(1).collect(),
         };
         for func in &vm.module.functions {
@@ -1327,6 +1335,147 @@ impl Vm {
                 for slot in &mut self.heap[base..base + size] {
                     *slot = VmValue::Unit;
                 }
+            }
+            Instr::ByteBuffer { dst, op, args, .. } => {
+                let values = args
+                    .iter()
+                    .map(|arg| self.get_value(frame, *arg))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut buffers = self.byte_buffers.borrow_mut();
+                let result = match (op, values.as_slice()) {
+                    (ByteBufferOp::New, [VmValue::Int(capacity)]) => {
+                        let capacity = usize::try_from(*capacity).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_new_builtin: capacity must be non-negative"
+                                    .to_string(),
+                            )
+                        })?;
+                        let mut buffer = Vec::new();
+                        buffer.try_reserve_exact(capacity).map_err(|error| {
+                            VmError::TypeMismatch(format!(
+                                "byte_buffer_new_builtin: capacity allocation failed: {error}"
+                            ))
+                        })?;
+                        buffers.next = buffers.next.checked_add(1).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_new_builtin: handle space exhausted".to_string(),
+                            )
+                        })?;
+                        let id = buffers.next;
+                        buffers.buffers.insert(id, buffer);
+                        VmValue::Int(id as i128)
+                    }
+                    (ByteBufferOp::Length, [VmValue::Int(handle)]) => {
+                        let buffer = buffers.buffers.get(&(*handle as u64)).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte buffer handle is released or invalid".to_string(),
+                            )
+                        })?;
+                        VmValue::Int(buffer.len() as i128)
+                    }
+                    (ByteBufferOp::Capacity, [VmValue::Int(handle)]) => {
+                        let buffer = buffers.buffers.get(&(*handle as u64)).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte buffer handle is released or invalid".to_string(),
+                            )
+                        })?;
+                        VmValue::Int(buffer.capacity() as i128)
+                    }
+                    (ByteBufferOp::Append, [VmValue::Int(handle), VmValue::Int(byte)]) => {
+                        let byte = u8::try_from(*byte).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_append_builtin: byte must be between 0 and 255"
+                                    .to_string(),
+                            )
+                        })?;
+                        let buffer =
+                            buffers.buffers.get_mut(&(*handle as u64)).ok_or_else(|| {
+                                VmError::TypeMismatch(
+                                    "byte buffer handle is released or invalid".to_string(),
+                                )
+                            })?;
+                        buffer.try_reserve(1).map_err(|error| {
+                            VmError::TypeMismatch(format!(
+                                "byte_buffer_append_builtin: allocation failed: {error}"
+                            ))
+                        })?;
+                        buffer.push(byte);
+                        VmValue::Int(buffer.len() as i128)
+                    }
+                    (ByteBufferOp::Get, [VmValue::Int(handle), VmValue::Int(index)]) => {
+                        let index = usize::try_from(*index).map_err(|_| {
+                            VmError::TypeMismatch("byte buffer index is out of bounds".to_string())
+                        })?;
+                        let byte = buffers
+                            .buffers
+                            .get(&(*handle as u64))
+                            .ok_or_else(|| {
+                                VmError::TypeMismatch(
+                                    "byte buffer handle is released or invalid".to_string(),
+                                )
+                            })?
+                            .get(index)
+                            .ok_or_else(|| {
+                                VmError::TypeMismatch(
+                                    "byte buffer index is out of bounds".to_string(),
+                                )
+                            })?;
+                        VmValue::Int(i128::from(*byte))
+                    }
+                    (
+                        ByteBufferOp::Set,
+                        [VmValue::Int(handle), VmValue::Int(index), VmValue::Int(byte)],
+                    ) => {
+                        let index = usize::try_from(*index).map_err(|_| {
+                            VmError::TypeMismatch("byte buffer index is out of bounds".to_string())
+                        })?;
+                        let byte = u8::try_from(*byte).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_set_builtin: byte must be between 0 and 255"
+                                    .to_string(),
+                            )
+                        })?;
+                        let buffer =
+                            buffers.buffers.get_mut(&(*handle as u64)).ok_or_else(|| {
+                                VmError::TypeMismatch(
+                                    "byte buffer handle is released or invalid".to_string(),
+                                )
+                            })?;
+                        let previous = buffer.get_mut(index).ok_or_else(|| {
+                            VmError::TypeMismatch("byte buffer index is out of bounds".to_string())
+                        })?;
+                        let previous_byte = *previous;
+                        *previous = byte;
+                        VmValue::Int(i128::from(previous_byte))
+                    }
+                    (ByteBufferOp::Snapshot, [VmValue::Int(handle)]) => {
+                        let buffer = buffers.buffers.get(&(*handle as u64)).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte buffer handle is released or invalid".to_string(),
+                            )
+                        })?;
+                        VmValue::List(
+                            buffer
+                                .iter()
+                                .map(|byte| VmValue::Int(i128::from(*byte)))
+                                .collect(),
+                        )
+                    }
+                    (ByteBufferOp::Release, [VmValue::Int(handle)]) => {
+                        buffers.buffers.remove(&(*handle as u64)).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte buffer handle is released or invalid".to_string(),
+                            )
+                        })?;
+                        VmValue::Int(0)
+                    }
+                    _ => {
+                        return Err(VmError::TypeMismatch(format!(
+                            "byte_buffer_{op:?}: invalid operand types"
+                        )));
+                    }
+                };
+                frame.locals[dst.0 as usize] = result;
             }
             Instr::Move { dst, src } => {
                 let val = self.get_value(frame, *src)?;

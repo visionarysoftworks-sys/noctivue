@@ -745,6 +745,42 @@ impl LoweringContext {
                 let ptr = self.host_arg(arg_vals, 0, false, nir_block);
                 emit_unit(self, Instr::RawFree { ptr }, dst, nir_block)
             }
+            "byte_buffer_new_builtin"
+            | "byte_buffer_len_builtin"
+            | "byte_buffer_capacity_builtin"
+            | "byte_buffer_append_builtin"
+            | "byte_buffer_get_builtin"
+            | "byte_buffer_set_builtin"
+            | "byte_buffer_snapshot_builtin"
+            | "byte_buffer_release_builtin" => {
+                use crate::nir::instr::ByteBufferOp;
+                let (op, arity, result_ty) = match name {
+                    "byte_buffer_new_builtin" => (
+                        ByteBufferOp::New,
+                        1,
+                        Ty::Named("ByteBuffer".to_string(), vec![]),
+                    ),
+                    "byte_buffer_len_builtin" => (ByteBufferOp::Length, 1, Ty::Int),
+                    "byte_buffer_capacity_builtin" => (ByteBufferOp::Capacity, 1, Ty::Int),
+                    "byte_buffer_append_builtin" => (ByteBufferOp::Append, 2, Ty::Int),
+                    "byte_buffer_get_builtin" => (ByteBufferOp::Get, 2, Ty::Int),
+                    "byte_buffer_set_builtin" => (ByteBufferOp::Set, 3, Ty::Int),
+                    "byte_buffer_snapshot_builtin" => {
+                        (ByteBufferOp::Snapshot, 1, Ty::List(Box::new(Ty::Int)))
+                    }
+                    _ => (ByteBufferOp::Release, 1, Ty::Int),
+                };
+                let args = (0..arity)
+                    .map(|index| self.host_arg(arg_vals, index, false, nir_block))
+                    .collect();
+                nir_block.add_instr(Instr::ByteBuffer {
+                    dst,
+                    op,
+                    args,
+                    ty: NirTy::new(result_ty, self.mode),
+                });
+                Some(dst)
+            }
             // Phase 6/Wave 0 (ADR-020/021): monotonic clock + explicit
             // RNG. Scalar `Int` shapes (no aggregates), so these join
             // the VM-executed set with interpreter-identical semantics

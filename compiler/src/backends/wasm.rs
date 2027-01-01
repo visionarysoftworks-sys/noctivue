@@ -657,6 +657,7 @@ fn instruction_nir_type(instruction: &Instr) -> Option<&NirTy> {
         | Instr::Call { ret_ty: ty, .. }
         | Instr::RawAlloc { ty, .. }
         | Instr::RawRealloc { ty, .. }
+        | Instr::ByteBuffer { ty, .. }
         | Instr::Phi { ty, .. } => Some(ty),
         Instr::StructNew { ty, .. }
         | Instr::FieldGet { ty, .. }
@@ -2581,6 +2582,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::RawAlloc { dst, ty, .. } | Instr::RawRealloc { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::ByteBuffer { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::FieldGet { dst, ty, .. } | Instr::ListIndex { dst, ty, .. } => {

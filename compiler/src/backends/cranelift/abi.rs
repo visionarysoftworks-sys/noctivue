@@ -24,6 +24,8 @@ pub const NOCTIVUE_RT_ALLOC_BYTES: &str = "noctivue_rt_alloc_bytes";
 pub const NOCTIVUE_RT_REALLOC_BYTES: &str = "noctivue_rt_realloc_bytes";
 /// `noctivue_rt_free_bytes(ptr: I64)`.
 pub const NOCTIVUE_RT_FREE_BYTES: &str = "noctivue_rt_free_bytes";
+/// `noctivue_rt_byte_buffer_op(op, handle, index, value) -> I64`.
+pub const NOCTIVUE_RT_BYTE_BUFFER_OP: &str = "noctivue_rt_byte_buffer_op";
 /// `noctivue_rt_arc_alloc(value: I64) -> I64` — allocate an ARC header
 /// carrying one machine-word payload and return its opaque handle.
 pub const NOCTIVUE_RT_ARC_ALLOC: &str = "noctivue_rt_arc_alloc";
@@ -173,6 +175,16 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
         &[clif_types::I64],
     ),
     (NOCTIVUE_RT_FREE_BYTES, &[clif_types::I64], &[]),
+    (
+        NOCTIVUE_RT_BYTE_BUFFER_OP,
+        &[
+            clif_types::I64,
+            clif_types::I64,
+            clif_types::I64,
+            clif_types::I64,
+        ],
+        &[clif_types::I64],
+    ),
     (
         NOCTIVUE_RT_ARC_ALLOC,
         &[clif_types::I64],

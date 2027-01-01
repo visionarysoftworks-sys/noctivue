@@ -147,6 +147,12 @@ struct RngRegistry {
     states: HashMap<u64, u64>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct ByteBufferRegistry {
+    next: u64,
+    buffers: HashMap<u64, Vec<u8>>,
+}
+
 /// Live per-connection server threads right now.
 pub fn live_connection_threads() -> u64 {
     INTERP_CONN_THREADS.load(Ordering::Relaxed)
@@ -915,6 +921,8 @@ pub struct Interpreter {
     /// cleared on every `run` (handles restart at 1, sequences replay
     /// from their seed).
     rng: RefCell<RngRegistry>,
+    /// Mutable byte buffers by opaque handle id; cleared on every run.
+    byte_buffers: RefCell<ByteBufferRegistry>,
     /// Outstanding spawned tasks by handle id (Phase 5/M4). Behind a
     /// `Mutex` because worker threads are joined through `&self`
     /// methods; cleared (after draining) on every `run`.
@@ -1487,6 +1495,7 @@ impl Interpreter {
             db: RefCell::new(DbRegistry::default()),
             json_docs: RefCell::new(JsonRegistry::default()),
             rng: RefCell::new(RngRegistry::default()),
+            byte_buffers: RefCell::new(ByteBufferRegistry::default()),
             tasks: Mutex::new(TaskRegistry::default()),
             task_groups: RefCell::new(Vec::new()),
             arguments: std::env::args().skip(1).collect(),
@@ -1526,6 +1535,11 @@ impl Interpreter {
             let mut rng = self.rng.borrow_mut();
             rng.states.clear();
             rng.next = 0;
+        }
+        {
+            let mut buffers = self.byte_buffers.borrow_mut();
+            buffers.buffers.clear();
+            buffers.next = 0;
         }
         {
             let mut reg = lock_tasks(&self.tasks);
@@ -2030,6 +2044,7 @@ impl Interpreter {
             db: RefCell::new(DbRegistry::default()),
             json_docs: RefCell::new(JsonRegistry::default()),
             rng: RefCell::new(RngRegistry::default()),
+            byte_buffers: RefCell::new(ByteBufferRegistry::default()),
             tasks: Mutex::new(TaskRegistry::default()),
             task_groups: RefCell::new(Vec::new()),
             arguments: self.arguments.clone(),
@@ -2162,6 +2177,7 @@ impl Interpreter {
         let previous_heap = self.heap.borrow().snapshot();
         let previous_json = self.json_docs.borrow().clone();
         let previous_rng = self.rng.borrow().clone();
+        let previous_byte_buffers = self.byte_buffers.borrow().clone();
         self.db.borrow_mut().begin_session();
         self.load_session_module(module, sink);
         let mut code;
@@ -2246,6 +2262,7 @@ impl Interpreter {
             self.heap.borrow_mut().restore(previous_heap);
             *self.json_docs.borrow_mut() = previous_json;
             *self.rng.borrow_mut() = previous_rng;
+            *self.byte_buffers.borrow_mut() = previous_byte_buffers;
             bindings.clear();
         }
         self.db.borrow_mut().finish_session(code == 0);
@@ -2765,6 +2782,14 @@ impl Interpreter {
                 | "time_unix_ms_builtin"
                 | "rng_seed_builtin"
                 | "rng_next_builtin"
+                | "byte_buffer_new_builtin"
+                | "byte_buffer_len_builtin"
+                | "byte_buffer_capacity_builtin"
+                | "byte_buffer_append_builtin"
+                | "byte_buffer_get_builtin"
+                | "byte_buffer_set_builtin"
+                | "byte_buffer_snapshot_builtin"
+                | "byte_buffer_release_builtin"
                 // Phase 6.5 / UI-S0 (managed mode, ARC). These have
                 // `eval_builtin` arms but were missing here, which made
                 // every one of them unreachable from `.nv` — a program
@@ -4028,6 +4053,181 @@ impl Interpreter {
                 }
                 _ => Some(Err(RuntimeError::Panic(
                     "rng_next_builtin: expected handle Int".to_string(),
+                ))),
+            },
+            "byte_buffer_new_builtin" => match args.first() {
+                Some(Value::Int(capacity)) => match usize::try_from(*capacity) {
+                    Ok(capacity) => {
+                        let mut buffer = Vec::new();
+                        if let Err(error) = buffer.try_reserve_exact(capacity) {
+                            return Some(Err(RuntimeError::Panic(format!(
+                                "byte_buffer_new_builtin: capacity allocation failed: {error}"
+                            ))));
+                        }
+                        let mut registry = self.byte_buffers.borrow_mut();
+                        let Some(id) = registry.next.checked_add(1) else {
+                            return Some(Err(RuntimeError::Panic(
+                                "byte_buffer_new_builtin: handle space exhausted".to_string(),
+                            )));
+                        };
+                        registry.next = id;
+                        registry.buffers.insert(id, buffer);
+                        Some(Ok(Value::Int(id as i128)))
+                    }
+                    Err(_) => Some(Err(RuntimeError::Panic(
+                        "byte_buffer_new_builtin: capacity must be non-negative".to_string(),
+                    ))),
+                },
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte_buffer_new_builtin: expected capacity Int".to_string(),
+                ))),
+            },
+            "byte_buffer_len_builtin" | "byte_buffer_capacity_builtin" => match args.first() {
+                Some(Value::Int(handle)) => {
+                    let Ok(handle) = u64::try_from(*handle) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte buffer handle is released or invalid".to_string(),
+                        )));
+                    };
+                    let registry = self.byte_buffers.borrow();
+                    match registry.buffers.get(&handle) {
+                        Some(buffer) if name == "byte_buffer_len_builtin" => {
+                            Some(Ok(Value::Int(buffer.len() as i128)))
+                        }
+                        Some(buffer) => Some(Ok(Value::Int(buffer.capacity() as i128))),
+                        None => Some(Err(RuntimeError::Panic(
+                            "byte buffer handle is released or invalid".to_string(),
+                        ))),
+                    }
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte buffer operation: expected ByteBuffer handle".to_string(),
+                ))),
+            },
+            "byte_buffer_append_builtin" => match (args.first(), args.get(1)) {
+                (Some(Value::Int(handle)), Some(Value::Int(byte))) => {
+                    let (Ok(handle), Ok(byte)) = (u64::try_from(*handle), u8::try_from(*byte))
+                    else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_append_builtin: byte must be between 0 and 255"
+                                .to_string(),
+                        )));
+                    };
+                    let mut registry = self.byte_buffers.borrow_mut();
+                    let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte buffer handle is released or invalid".to_string(),
+                        )));
+                    };
+                    if let Err(error) = buffer.try_reserve(1) {
+                        return Some(Err(RuntimeError::Panic(format!(
+                            "byte_buffer_append_builtin: allocation failed: {error}"
+                        ))));
+                    }
+                    buffer.push(byte);
+                    Some(Ok(Value::Int(buffer.len() as i128)))
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte_buffer_append_builtin: expected ByteBuffer and byte Int".to_string(),
+                ))),
+            },
+            "byte_buffer_get_builtin" | "byte_buffer_set_builtin" => {
+                match (args.first(), args.get(1)) {
+                    (Some(Value::Int(handle)), Some(Value::Int(index))) => {
+                        let (Ok(handle), Ok(index)) =
+                            (u64::try_from(*handle), usize::try_from(*index))
+                        else {
+                            return Some(Err(RuntimeError::Panic(
+                                "byte buffer index is out of bounds".to_string(),
+                            )));
+                        };
+                        let mut registry = self.byte_buffers.borrow_mut();
+                        let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                            return Some(Err(RuntimeError::Panic(
+                                "byte buffer handle is released or invalid".to_string(),
+                            )));
+                        };
+                        if name == "byte_buffer_get_builtin" {
+                            Some(buffer.get(index).map_or_else(
+                                || {
+                                    Err(RuntimeError::Panic(
+                                        "byte buffer index is out of bounds".to_string(),
+                                    ))
+                                },
+                                |byte| Ok(Value::Int(i128::from(*byte))),
+                            ))
+                        } else {
+                            let Some(Value::Int(byte)) = args.get(2) else {
+                                return Some(Err(RuntimeError::Panic(
+                                    "byte_buffer_set_builtin: expected replacement byte Int"
+                                        .to_string(),
+                                )));
+                            };
+                            let Ok(byte) = u8::try_from(*byte) else {
+                                return Some(Err(RuntimeError::Panic(
+                                    "byte_buffer_set_builtin: byte must be between 0 and 255"
+                                        .to_string(),
+                                )));
+                            };
+                            Some(buffer.get_mut(index).map_or_else(
+                                || {
+                                    Err(RuntimeError::Panic(
+                                        "byte buffer index is out of bounds".to_string(),
+                                    ))
+                                },
+                                |previous| {
+                                    let old = *previous;
+                                    *previous = byte;
+                                    Ok(Value::Int(i128::from(old)))
+                                },
+                            ))
+                        }
+                    }
+                    _ => Some(Err(RuntimeError::Panic(
+                        "byte buffer operation: expected ByteBuffer and index Int".to_string(),
+                    ))),
+                }
+            }
+            "byte_buffer_snapshot_builtin" => match args.first() {
+                Some(Value::Int(handle)) => {
+                    let Ok(handle) = u64::try_from(*handle) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte buffer handle is released or invalid".to_string(),
+                        )));
+                    };
+                    let registry = self.byte_buffers.borrow();
+                    match registry.buffers.get(&handle) {
+                        Some(buffer) => Some(Ok(Value::List(
+                            buffer
+                                .iter()
+                                .map(|byte| Value::Int(i128::from(*byte)))
+                                .collect(),
+                        ))),
+                        None => Some(Err(RuntimeError::Panic(
+                            "byte buffer handle is released or invalid".to_string(),
+                        ))),
+                    }
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte_buffer_snapshot_builtin: expected ByteBuffer handle".to_string(),
+                ))),
+            },
+            "byte_buffer_release_builtin" => match args.first() {
+                Some(Value::Int(handle)) => {
+                    let Ok(handle) = u64::try_from(*handle) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte buffer handle is released or invalid".to_string(),
+                        )));
+                    };
+                    match self.byte_buffers.borrow_mut().buffers.remove(&handle) {
+                        Some(_) => Some(Ok(Value::Int(0))),
+                        None => Some(Err(RuntimeError::Panic(
+                            "byte buffer handle is released or invalid".to_string(),
+                        ))),
+                    }
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte_buffer_release_builtin: expected ByteBuffer handle".to_string(),
                 ))),
             },
             // UI-S0 (ARC runtime): managed-mode builtins
@@ -7480,6 +7680,30 @@ fn main():
                 Value::Int(value) if value == expected
             ));
         }
+    }
+
+    #[test]
+    fn byte_buffer_builtin_growth_snapshot_patch_and_release() {
+        run_exit_code(
+            r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(1)
+    byte_buffer_append_builtin(buffer, 65)
+    byte_buffer_append_builtin(buffer, 66)
+    if byte_buffer_capacity_builtin(buffer) < 2:
+        panic("buffer did not grow")
+    let snapshot = byte_buffer_snapshot_builtin(buffer)
+    let previous = byte_buffer_set_builtin(buffer, 1, 67)
+    if snapshot[1] != 66:
+        panic("snapshot changed after patch")
+    if byte_buffer_get_builtin(buffer, 1) != 67:
+        panic("patch was not visible")
+    if byte_buffer_len_builtin(buffer) != 2:
+        panic("incorrect buffer length")
+    byte_buffer_release_builtin(buffer)
+    previous
+"#,
+            66,
+        );
     }
 
     #[test]

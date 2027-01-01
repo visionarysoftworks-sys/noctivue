@@ -180,6 +180,13 @@ pub enum Instr {
     },
     /// `raw_free %ptr` — release storage created by `RawAlloc`.
     RawFree { ptr: ValueId },
+    /// `%dst = byte_buffer <op> <args>` — checked mutable byte storage.
+    ByteBuffer {
+        dst: ValueId,
+        op: ByteBufferOp,
+        args: Vec<ValueId>,
+        ty: NirTy,
+    },
 
     // ── Memory (Managed) ────────────────────────────────────────────────────
     /// `%dst = heap_alloc %src, ty` — allocate on heap (managed mode), moving src value
@@ -575,6 +582,18 @@ pub enum Instr {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteBufferOp {
+    New,
+    Length,
+    Capacity,
+    Append,
+    Get,
+    Set,
+    Snapshot,
+    Release,
+}
+
 impl Instr {
     /// Return the SSA value defined by this instruction, if any.
     pub fn result_value(&self) -> Option<ValueId> {
@@ -599,6 +618,7 @@ impl Instr {
             | Instr::Move { dst, .. }
             | Instr::RawAlloc { dst, .. }
             | Instr::RawRealloc { dst, .. }
+            | Instr::ByteBuffer { dst, .. }
             | Instr::HeapAlloc { dst, .. }
             | Instr::StaticLoad { dst, .. }
             | Instr::LayoutOf { dst, .. }
@@ -716,6 +736,7 @@ impl Instr {
             | Instr::Move { .. }
             | Instr::RawAlloc { .. }
             | Instr::RawRealloc { .. }
+            | Instr::ByteBuffer { .. }
             | Instr::HeapAlloc { .. }
             | Instr::StaticLoad { .. }
             | Instr::LayoutOf { .. }
@@ -864,6 +885,9 @@ impl fmt::Display for Instr {
                 bytes,
                 ty,
             } => write!(f, "{} = raw_realloc {}, {} : {}", dst, ptr, bytes, ty),
+            Instr::ByteBuffer { dst, op, args, .. } => {
+                write!(f, "{} = byte_buffer {:?} {:?}", dst, op, args)
+            }
             Instr::RawFree { ptr } => write!(f, "raw_free {}", ptr),
             Instr::HeapAlloc { dst, src, ty } => {
                 write!(f, "{} = heap_alloc {}, : {}", dst, src, ty)

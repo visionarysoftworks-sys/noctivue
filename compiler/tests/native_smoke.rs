@@ -77,6 +77,15 @@ fn raw_byte_memory_builtins_lower_through_native_backend() {
 }
 
 #[test]
+fn byte_buffer_builtins_lower_through_native_backend() {
+    compile_source_to_object(
+        "byte-buffer",
+        "fn main() -> Int:\n    let buffer = byte_buffer_new_builtin(1)\n    byte_buffer_append_builtin(buffer, 65)\n    byte_buffer_append_builtin(buffer, 66)\n    let snapshot = byte_buffer_snapshot_builtin(buffer)\n    let previous = byte_buffer_set_builtin(buffer, 1, 67)\n    byte_buffer_release_builtin(buffer)\n    previous\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
 fn contract_extend_method_call_lowers_to_native_code() {
     compile_source_to_object(
         "contract-extend-method",

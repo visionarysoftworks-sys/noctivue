@@ -110,6 +110,34 @@ main():
         );
     }
 
+    #[test]
+    fn byte_buffer_growth_indexed_patch_snapshot_and_release() {
+        let result = run_vm(
+            r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(1)
+    byte_buffer_append_builtin(buffer, 65)
+    byte_buffer_append_builtin(buffer, 66)
+    if byte_buffer_capacity_builtin(buffer) < 2:
+        panic("buffer did not grow")
+    let snapshot = byte_buffer_snapshot_builtin(buffer)
+    let previous = byte_buffer_set_builtin(buffer, 1, 67)
+    if snapshot[1] != 66:
+        panic("snapshot changed after patch")
+    if byte_buffer_get_builtin(buffer, 1) != 67:
+        panic("patch was not visible")
+    if byte_buffer_len_builtin(buffer) != 2:
+        panic("incorrect buffer length")
+    byte_buffer_release_builtin(buffer)
+    previous
+"#,
+        );
+        assert_eq!(
+            result.result.as_deref(),
+            Ok("66"),
+            "ByteBuffer should grow, patch in bounds, snapshot immutably, and release"
+        );
+    }
+
     /// Simple program that should work identically in both paths.
     #[test]
     fn differential_simple_arithmetic() {
