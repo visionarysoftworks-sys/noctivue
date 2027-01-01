@@ -194,34 +194,39 @@ private derive array_item(items: [Value], i: Int) -> Option<Value>:
 /// and the remaining ASCII controls as `\u00XX`); objects keep field order.
 /// This is the exact inverse of [`parse`](parser::parse) for every value the
 /// parser produces, so `parse(stringify(v))` equals `v`.
-export fn stringify(value: Value) -> String:
-    match value:
-        Null(): "null"
-        Bool(b):
+derive stringify(value: Value) -> String:
+    route value: {
+        Value.Null(): "null"
+        Value.Bool(b):
             if b:
                 "true"
             else:
                 "false"
-        Number(n): "{n}"
-        String(s): quote(s)
-        Array(items):
-            var out = "["
-            var first = true
-            for item in items:
-                if !first:
-                    out = out + ","
-                out = out + stringify(item)
-                first = false
-            out + "]"
-        Object(fields):
-            var out = "\{"
-            var first = true
-            for entry in fields:
-                if !first:
-                    out = out + ","
-                out = out + quote(entry.key) + ":" + stringify(entry.value)
-                first = false
-            out + "\}"
+        Value.Number(n): "{n}"
+        Value.String(s): quote(s)
+        Value.Array(items): stringify_items(items)
+        Value.Object(fields): stringify_fields(fields)
+    }
+
+private derive stringify_items(items: [Value]) -> String:
+    var out: "["
+    var first: true
+    for item in items:
+        if !first:
+            out: out + ","
+        out: out + stringify(item)
+        first: false
+    out + "]"
+
+private derive stringify_fields(fields: [Field]) -> String:
+    var out: "\{"
+    var first: true
+    for entry in fields:
+        if !first:
+            out: out + ","
+        out: out + quote(entry.key) + ":" + stringify(entry.value)
+        first: false
+    out + "\}"
 
 /// INTERNAL - a JSON string literal for `text`, escapes included.
 derive quote(text: String) -> String:
