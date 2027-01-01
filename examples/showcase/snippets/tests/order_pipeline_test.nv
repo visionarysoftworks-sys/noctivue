@@ -1,0 +1,27 @@
+import order_pipeline
+
+shift main():
+    route order_pipeline::process("pen"): {
+        Result.Ok(value: message): {
+            assert(message == "shipped pen", "successful orders are dispatched")
+        }
+        Result.Err(error: message): {
+            assert(false, message)
+        }
+    }
+    route order_pipeline::process(""): {
+        Result.Err(error: message): {
+            assert(message == "empty order", "empty orders are rejected")
+        }
+        Result.Ok(value: _): {
+            assert(false, "empty orders must be rejected")
+        }
+    }
+    route order_pipeline::process("broken"): {
+        Result.Err(error: message): {
+            assert(message == "dispatch failed for broken", "dispatch errors propagate")
+        }
+        Result.Ok(value: _): {
+            assert(false, "dispatch failure must propagate")
+        }
+    }

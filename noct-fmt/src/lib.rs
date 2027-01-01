@@ -437,23 +437,23 @@ fn render_comment(c: &Comment, level: usize) -> String {
     match c.kind {
         CommentKind::Line => {
             if c.text.is_empty() {
-                format!("{pad}//")
+                format!("{pad}#")
             } else {
-                format!("{pad}// {}", c.text)
+                format!("{pad}# {}", c.text)
             }
         }
         CommentKind::Doc => {
             if c.text.is_empty() {
-                format!("{pad}///")
+                format!("{pad}##")
             } else {
-                format!("{pad}/// {}", c.text)
+                format!("{pad}## {}", c.text)
             }
         }
         CommentKind::ModDoc => {
             if c.text.is_empty() {
-                format!("{pad}//!")
+                format!("{pad}#")
             } else {
-                format!("{pad}//! {}", c.text)
+                format!("{pad}# {}", c.text)
             }
         }
         CommentKind::Block => {
@@ -2487,6 +2487,17 @@ mod tests {
         assert!(out.contains("archetype Point:"), "{out}");
         assert!(out.contains("derive twice(value: Int) -> Int:"), "{out}");
         assert!(out.contains("route value:"), "{out}");
+    }
+
+    #[test]
+    fn redesigned_comments_use_hash_syntax() {
+        let source =
+            "# module note\n## Function docs\nderive answer() -> Int:\n    42\n";
+        let output = format_v2(source).expect("format redesigned comments");
+        assert!(output.contains("# module note\n"), "{output}");
+        assert!(output.contains("## Function docs\n"), "{output}");
+        assert!(!output.contains("///"), "{output}");
+        assert_eq!(format_v2(&output).expect("reformat comments"), output);
     }
 
     #[test]
