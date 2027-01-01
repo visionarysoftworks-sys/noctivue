@@ -1,0 +1,10 @@
+import error
+
+shift main():
+    let failure: error::csv_error(3, "bad input")
+    assert(failure.line == 3, "CSV errors preserve their source line")
+    assert(failure.message == "bad input", "CSV errors preserve their message")
+    assert(
+    error::describe(failure) == "CSV error at line 3: bad input",
+    "CSV errors render consistently",
+)
