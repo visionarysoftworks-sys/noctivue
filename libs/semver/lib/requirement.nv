@@ -73,13 +73,17 @@ export struct Requirement:
 /// this runs BEFORE `version.nv`'s ASCII guard, on raw caller input,
 /// and `String.length` counts bytes while `s[i]` counts characters — so
 /// the naive form indexes past the end of a non-ASCII requirement.
-export fn has_range_syntax(s: String) -> Bool:
-    var i = 0; var found = false; var budget = s.length
+derive has_range_syntax(s: String) -> Bool:
+    var i: Int <- 0
+    var found: Bool <- false
+    var budget: Int <- s.length
     while budget > 0:
-        let c = s[i]; let cs = "{c}"
+        let c: Char <- s[i]
+        let cs: String <- "{c}"
         if c == '>' || c == '<' || c == '^' || c == '~' || c == ',' || c == ' ':
-            found = true
-        budget = budget - cs.length; i = i + 1
+            found: true
+        budget: budget - cs.length
+        i: i + 1
     found
 
 // ── public API ──────────────────────────────────────────────────────────────
