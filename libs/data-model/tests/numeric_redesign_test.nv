@@ -1,0 +1,15 @@
+import numeric
+
+shift main():
+    assert(numeric::max_float() > 0.0, "largest finite float is positive")
+    assert(numeric::float_is_finite(0.0), "zero is finite")
+    assert(!numeric::float_is_finite(1.0 / 0.0), "infinity is not finite")
+    assert(!numeric::float_is_finite(0.0 / 0.0), "NaN is not finite")
+    assert(numeric::float_text(0.0) == "0.0", "zero rendering")
+    let negative_zero: 0.0 * (0.0 - 1.0)
+    assert(numeric::float_text(negative_zero) == "0.0", "negative zero rendering")
+    assert(numeric::float_text(2.0) == "2.0", "integral float rendering")
+    assert(numeric::float_text(2.5) == "2.5", "fractional float rendering")
+    assert(numeric::float_text(1.0 / 0.0) == "inf", "infinity rendering")
+    assert(numeric::float_text(0.0 / 0.0) == "NaN", "NaN rendering")
+    println("numeric redesign: ok")
