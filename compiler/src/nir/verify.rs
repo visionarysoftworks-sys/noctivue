@@ -222,12 +222,19 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
                     use crate::nir::instr::ByteBufferOp;
                     let expected_count = match op {
                         ByteBufferOp::New
+                        | ByteBufferOp::Clone
                         | ByteBufferOp::Length
                         | ByteBufferOp::Capacity
+                        | ByteBufferOp::ViewLength
+                        | ByteBufferOp::ViewRelease
                         | ByteBufferOp::Snapshot
                         | ByteBufferOp::Release => 1,
-                        ByteBufferOp::Append | ByteBufferOp::Get => 2,
-                        ByteBufferOp::Set => 3,
+                        ByteBufferOp::Append
+                        | ByteBufferOp::Get
+                        | ByteBufferOp::ViewGet
+                        | ByteBufferOp::Write { .. } => 2,
+                        ByteBufferOp::Align => 2,
+                        ByteBufferOp::Set | ByteBufferOp::Slice | ByteBufferOp::Patch { .. } => 3,
                     };
                     if args.len() != expected_count {
                         return Err(format!(
@@ -237,13 +244,28 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
                     }
                     let expected_result = match op {
                         ByteBufferOp::New => Ty::Named("ByteBuffer".to_string(), vec![]),
+                        ByteBufferOp::Clone => Ty::Named("ByteBuffer".to_string(), vec![]),
+                        ByteBufferOp::Slice => Ty::Result(
+                            Box::new(Ty::Named("ByteBufferView".to_string(), vec![])),
+                            Box::new(Ty::String),
+                        ),
                         ByteBufferOp::Snapshot => Ty::List(Box::new(Ty::Int)),
+                        ByteBufferOp::Write { .. } => {
+                            Ty::Result(Box::new(Ty::Int), Box::new(Ty::String))
+                        }
+                        ByteBufferOp::Patch { scalar, .. } => {
+                            Ty::Result(Box::new(scalar.ty()), Box::new(Ty::String))
+                        }
+                        ByteBufferOp::Align => Ty::Result(Box::new(Ty::Int), Box::new(Ty::String)),
                         ByteBufferOp::Length
                         | ByteBufferOp::Capacity
                         | ByteBufferOp::Append
                         | ByteBufferOp::Get
                         | ByteBufferOp::Set
                         | ByteBufferOp::Release => Ty::Int,
+                        ByteBufferOp::ViewLength
+                        | ByteBufferOp::ViewGet
+                        | ByteBufferOp::ViewRelease => Ty::Int,
                     };
                     if ty.inner != expected_result {
                         return Err(format!(
@@ -253,17 +275,42 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
                     }
                     let expected_types: Vec<Ty> = match op {
                         ByteBufferOp::New => vec![Ty::Int],
+                        ByteBufferOp::Clone => {
+                            vec![Ty::Named("ByteBuffer".to_string(), vec![])]
+                        }
+                        ByteBufferOp::Slice => vec![
+                            Ty::Named("ByteBuffer".to_string(), vec![]),
+                            Ty::Int,
+                            Ty::Int,
+                        ],
+                        ByteBufferOp::ViewLength | ByteBufferOp::ViewRelease => {
+                            vec![Ty::Named("ByteBufferView".to_string(), vec![])]
+                        }
+                        ByteBufferOp::ViewGet => {
+                            vec![Ty::Named("ByteBufferView".to_string(), vec![]), Ty::Int]
+                        }
                         ByteBufferOp::Append => {
                             vec![Ty::Named("ByteBuffer".to_string(), vec![]), Ty::Int]
                         }
                         ByteBufferOp::Get => {
                             vec![Ty::Named("ByteBuffer".to_string(), vec![]), Ty::Int]
                         }
+                        ByteBufferOp::Write { scalar, .. } => {
+                            vec![Ty::Named("ByteBuffer".to_string(), vec![]), scalar.ty()]
+                        }
                         ByteBufferOp::Set => vec![
                             Ty::Named("ByteBuffer".to_string(), vec![]),
                             Ty::Int,
                             Ty::Int,
                         ],
+                        ByteBufferOp::Patch { scalar, .. } => vec![
+                            Ty::Named("ByteBuffer".to_string(), vec![]),
+                            Ty::Int,
+                            scalar.ty(),
+                        ],
+                        ByteBufferOp::Align => {
+                            vec![Ty::Named("ByteBuffer".to_string(), vec![]), Ty::Int]
+                        }
                         ByteBufferOp::Length
                         | ByteBufferOp::Capacity
                         | ByteBufferOp::Snapshot
@@ -284,6 +331,129 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
                                 function.name, block.id, op
                             ));
                         }
+                    }
+                }
+                Instr::OrderedCollection {
+                    op,
+                    args,
+                    ty,
+                    key_ty,
+                    value_ty,
+                    key_kind,
+                    compare_func,
+                    ..
+                } => {
+                    use crate::nir::instr::OrderedCollectionOp as Op;
+                    let is_map = matches!(
+                        op,
+                        Op::MapNew
+                            | Op::MapLength
+                            | Op::MapInsert
+                            | Op::MapContains
+                            | Op::MapGetOr
+                            | Op::MapRemove
+                            | Op::MapKeyAt
+                            | Op::MapValueAt
+                            | Op::MapRelease
+                    );
+                    let map_ty = Ty::Named(
+                        "OrderedMap".to_string(),
+                        vec![key_ty.clone(), value_ty.clone().unwrap_or(Ty::Error)],
+                    );
+                    let set_ty = Ty::Named("OrderedSet".to_string(), vec![key_ty.clone()]);
+                    let collection_ty = if is_map { &map_ty } else { &set_ty };
+                    let expected_result = match op {
+                        Op::MapNew => map_ty.clone(),
+                        Op::MapLength | Op::SetLength => Ty::Int,
+                        Op::MapInsert
+                        | Op::MapContains
+                        | Op::MapRemove
+                        | Op::SetInsert
+                        | Op::SetContains
+                        | Op::SetRemove => Ty::Bool,
+                        Op::MapGetOr => value_ty.clone().unwrap_or(Ty::Error),
+                        Op::MapKeyAt | Op::SetAt => key_ty.clone(),
+                        Op::MapValueAt => value_ty.clone().unwrap_or(Ty::Error),
+                        Op::MapRelease | Op::SetRelease => Ty::Int,
+                        Op::SetNew => set_ty.clone(),
+                    };
+                    if ty.inner != expected_result {
+                        return Err(format!(
+                            "function `{}` block {} ordered collection {:?} result is `{}`, expected `{expected_result}`",
+                            function.name, block.id, op, ty.inner
+                        ));
+                    }
+                    let expected_types = match op {
+                        Op::MapNew | Op::SetNew => vec![],
+                        Op::MapLength | Op::MapRelease => vec![map_ty.clone()],
+                        Op::SetLength | Op::SetRelease => vec![set_ty.clone()],
+                        Op::MapInsert => vec![
+                            map_ty.clone(),
+                            key_ty.clone(),
+                            value_ty.clone().unwrap_or(Ty::Error),
+                        ],
+                        Op::MapContains | Op::MapRemove => vec![map_ty.clone(), key_ty.clone()],
+                        Op::MapGetOr => vec![
+                            map_ty.clone(),
+                            key_ty.clone(),
+                            value_ty.clone().unwrap_or(Ty::Error),
+                        ],
+                        Op::MapKeyAt | Op::MapValueAt => vec![map_ty.clone(), Ty::Int],
+                        Op::SetInsert | Op::SetContains | Op::SetRemove => {
+                            vec![set_ty.clone(), key_ty.clone()]
+                        }
+                        Op::SetAt => vec![set_ty.clone(), Ty::Int],
+                    };
+                    if args.len() != expected_types.len() {
+                        return Err(format!(
+                            "function `{}` block {} ordered collection {:?} expects {} operands, got {}",
+                            function.name,
+                            block.id,
+                            op,
+                            expected_types.len(),
+                            args.len()
+                        ));
+                    }
+                    for (arg, expected) in args.iter().zip(expected_types) {
+                        let actual = types.get(arg).ok_or_else(|| {
+                            format!(
+                                "function `{}` block {} ordered collection operand {} has no type",
+                                function.name, block.id, arg
+                            )
+                        })?;
+                        if actual != &expected {
+                            return Err(format!(
+                                "function `{}` block {} ordered collection {:?} expects `{expected}` operand, got `{actual}`",
+                                function.name, block.id, op
+                            ));
+                        }
+                    }
+                    let expected_key_kind = match key_ty {
+                        Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 => 0,
+                        Ty::UInt | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 => 1,
+                        Ty::Bool => 2,
+                        Ty::Char => 3,
+                        Ty::String => 4,
+                        Ty::Unit => 5,
+                        _ => 6,
+                    };
+                    if *key_kind != expected_key_kind {
+                        return Err(format!(
+                            "function `{}` block {} ordered collection key kind {} does not match `{key_ty}`",
+                            function.name, block.id, key_kind
+                        ));
+                    }
+                    if expected_key_kind == 6 && compare_func.is_none() {
+                        return Err(format!(
+                            "function `{}` block {} ordered collection custom key `{key_ty}` has no Ord comparator",
+                            function.name, block.id
+                        ));
+                    }
+                    if value_ty.is_none() && is_map {
+                        return Err(format!(
+                            "function `{}` block {} ordered Map operation has no value type",
+                            function.name, block.id
+                        ));
                     }
                 }
                 Instr::RawAlloc { bytes, ty, .. } => {
@@ -362,6 +532,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::RawAlloc { dst, ty, .. }
         | Instr::RawRealloc { dst, ty, .. }
         | Instr::ByteBuffer { dst, ty, .. }
+        | Instr::OrderedCollection { dst, ty, .. }
         | Instr::HeapAlloc { dst, ty, .. }
         | Instr::ArcLoad { dst, ty, .. }
         | Instr::WeakCreate { dst, ty, .. }
@@ -391,6 +562,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::ClosureCall {
             dst, ret_ty: ty, ..
         } => (*dst, ty.inner.clone()),
+        Instr::ClosureEnvGet { dst, ty, .. } => (*dst, ty.inner.clone()),
         Instr::Cast { dst, to_ty, .. } => (*dst, to_ty.inner.clone()),
         Instr::PointerDifference { dst, .. } => (*dst, Ty::Int),
         Instr::Const { dst, value, ty } => {
@@ -439,7 +611,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
     Some(ty)
 }
 
-fn defined_value(instruction: &Instr) -> Option<ValueId> {
+pub(crate) fn defined_value(instruction: &Instr) -> Option<ValueId> {
     match instruction {
         Instr::Add { dst, .. }
         | Instr::Sub { dst, .. }
@@ -461,6 +633,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::RawAlloc { dst, .. }
         | Instr::RawRealloc { dst, .. }
         | Instr::ByteBuffer { dst, .. }
+        | Instr::OrderedCollection { dst, .. }
         | Instr::Move { dst, .. }
         | Instr::HeapAlloc { dst, .. }
         | Instr::ArcLoad { dst, .. }
@@ -512,7 +685,8 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::ToString { dst, .. }
         | Instr::Phi { dst, .. }
         | Instr::ClosureNew { dst, .. }
-        | Instr::ClosureCall { dst, .. } => Some(*dst),
+        | Instr::ClosureCall { dst, .. }
+        | Instr::ClosureEnvGet { dst, .. } => Some(*dst),
         Instr::Store { .. }
         | Instr::RawFree { .. }
         | Instr::ArcRetain { .. }
@@ -534,7 +708,13 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::Switch { .. }
         | Instr::Return { .. }
         | Instr::Unreachable
-        | Instr::EarlyReturn { .. } => None,
+        | Instr::EarlyReturn { .. }
+        | Instr::ClosureRetain { .. }
+        | Instr::WeakRetain { .. }
+        | Instr::UnownedRetain { .. }
+        | Instr::WeakRelease { .. }
+        | Instr::UnownedRelease { .. }
+        | Instr::ClosureRelease { .. } => None,
     }
 }
 
@@ -553,6 +733,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         Instr::RawAlloc { bytes, .. } => vec![*bytes],
         Instr::RawRealloc { ptr, bytes, .. } => vec![*ptr, *bytes],
         Instr::ByteBuffer { args, .. } => args.clone(),
+        Instr::OrderedCollection { args, .. } => args.clone(),
         Instr::Neg { src, .. }
         | Instr::Not { src, .. }
         | Instr::BitNot { src, .. }
@@ -659,6 +840,10 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
             values.extend(args.iter().copied());
             values
         }
+        Instr::ClosureEnvGet { env, .. } => vec![*env],
+        Instr::ClosureRetain { closure } | Instr::ClosureRelease { closure } => vec![*closure],
+        Instr::WeakRetain { weak } | Instr::WeakRelease { weak } => vec![*weak],
+        Instr::UnownedRetain { unowned } | Instr::UnownedRelease { unowned } => vec![*unowned],
         Instr::Const { .. }
         | Instr::ProcessArgs { .. }
         | Instr::StaticLoad { .. }

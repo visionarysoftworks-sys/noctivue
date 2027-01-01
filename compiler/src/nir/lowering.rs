@@ -1,16 +1,35 @@
 //! NIR lowering — convert HIR to NIR.
 
 use crate::diagnostics::Span;
-use crate::hir::items::{Function, Module, TypedArm, TypedExpr, TypedLit, TypedPattern, TypedStmt};
+use crate::hir::items::{
+    Function, Module, TraitImplMethod, TypedArm, TypedExpr, TypedLit, TypedPattern, TypedStmt,
+};
 use crate::hir::types::{Mode as HirMode, Ty};
 use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
 use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId, FuncId, FuncSig, Mode, NirTy, ValueId};
 use std::collections::HashMap;
 
+#[derive(Debug, Clone, Copy)]
+enum ScopeResource {
+    Closure,
+    Weak,
+    Unowned,
+}
+
+fn scope_resource(ty: &Ty) -> Option<ScopeResource> {
+    match ty {
+        Ty::Fn(_, _) => Some(ScopeResource::Closure),
+        Ty::Named(name, _) if name == "Weak" => Some(ScopeResource::Weak),
+        Ty::Named(name, _) if name == "Unowned" => Some(ScopeResource::Unowned),
+        _ => None,
+    }
+}
+
 pub struct LoweringContext {
     pub module: NirModule,
     hir_functions: Vec<Function>,
+    trait_impl_methods: Vec<TraitImplMethod>,
     current_func: Option<String>,
     current_block: Option<BlockId>,
     local_values: HashMap<String, ValueId>,
@@ -37,6 +56,8 @@ pub struct LoweringContext {
     /// Deferred expressions registered in the active lexical statement
     /// scopes. Each scope runs its expressions in reverse order on exit.
     defer_scopes: Vec<Vec<TypedExpr>>,
+    /// Runtime-managed handles created in each lexical statement scope.
+    resource_scopes: Vec<Vec<(ValueId, ScopeResource)>>,
     /// Defer-scope depth outside each active loop, used by break/continue
     /// to run only the scopes being exited.
     loop_defer_depths: Vec<usize>,
@@ -100,6 +121,7 @@ impl LoweringContext {
         LoweringContext {
             module: nir_module,
             hir_functions: module.functions,
+            trait_impl_methods: module.trait_impl_methods,
             current_func: None,
             current_block: None,
             local_values: HashMap::new(),
@@ -116,6 +138,7 @@ impl LoweringContext {
             loop_exit: None,
             loop_cont: None,
             defer_scopes: Vec::new(),
+            resource_scopes: Vec::new(),
             loop_defer_depths: Vec::new(),
             value_spans: HashMap::new(),
         }
@@ -257,7 +280,11 @@ impl LoweringContext {
     }
 
     pub fn lower_module(mut self) -> NirModule {
-        let functions: Vec<Function> = self.hir_functions.drain(..).collect();
+        let functions: Vec<Function> = self
+            .hir_functions
+            .drain(..)
+            .filter(|function| function.generic_params.is_empty())
+            .collect();
 
         self.func_infos = functions
             .iter()
@@ -403,6 +430,7 @@ impl LoweringContext {
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
         self.defer_scopes.push(Vec::new());
+        self.resource_scopes.push(Vec::new());
         // Mirrors the interpreter's eval_body value threading: every
         // statement updates the running value (non-value statements yield
         // Unit; previously the stale prior value leaked through, so a
@@ -460,8 +488,13 @@ impl LoweringContext {
         if !nir_block.has_terminator() {
             let scope_depth = self.defer_scopes.len() - 1;
             self.emit_defers_from(scope_depth, nir_block);
+            if let Some(value) = result {
+                self.emit_resource_retain(value, scope_resource(result_ty), nir_block);
+            }
+            self.emit_resource_cleanups_from(scope_depth, nir_block);
         }
         self.defer_scopes.pop();
+        self.resource_scopes.pop();
         result
     }
 
@@ -475,6 +508,46 @@ impl LoweringContext {
             .collect::<Vec<_>>();
         for expression in deferred {
             self.lower_expr(&expression, nir_block);
+        }
+    }
+
+    fn track_resource(&mut self, value: ValueId, ty: &Ty) {
+        if let (Some(kind), Some(scope)) = (scope_resource(ty), self.resource_scopes.last_mut()) {
+            scope.push((value, kind));
+        }
+    }
+
+    fn emit_resource_retain(
+        &self,
+        value: ValueId,
+        kind: Option<ScopeResource>,
+        nir_block: &mut crate::nir::module::Block,
+    ) {
+        let instruction = match kind {
+            Some(ScopeResource::Closure) => Some(Instr::ClosureRetain { closure: value }),
+            Some(ScopeResource::Weak) => Some(Instr::WeakRetain { weak: value }),
+            Some(ScopeResource::Unowned) => Some(Instr::UnownedRetain { unowned: value }),
+            None => None,
+        };
+        if let Some(instruction) = instruction {
+            nir_block.add_instr(instruction);
+        }
+    }
+
+    fn emit_resource_cleanups_from(
+        &self,
+        scope_depth: usize,
+        nir_block: &mut crate::nir::module::Block,
+    ) {
+        for scope in self.resource_scopes.iter().skip(scope_depth).rev() {
+            for (value, kind) in scope.iter().rev() {
+                let instruction = match kind {
+                    ScopeResource::Closure => Instr::ClosureRelease { closure: *value },
+                    ScopeResource::Weak => Instr::WeakRelease { weak: *value },
+                    ScopeResource::Unowned => Instr::UnownedRelease { unowned: *value },
+                };
+                nir_block.add_instr(instruction);
+            }
         }
     }
 
@@ -528,9 +601,16 @@ impl LoweringContext {
         &mut self,
         name: &str,
         arg_vals: &[ValueId],
+        call_args: &[TypedExpr],
+        result_ty: &Ty,
         dst: ValueId,
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
+        let arg_vals = if crate::hir::types::builtin_requires_world(name) {
+            arg_vals.get(1..).unwrap_or(&[])
+        } else {
+            arg_vals
+        };
         // Statement-shaped (Unit) builtins share one epilogue: emit
         // the side effect, then bind `dst` to Unit. Takes `&mut Self`
         // explicitly so `host_arg` calls and emission can share the
@@ -548,6 +628,24 @@ impl LoweringContext {
                 ty: NirTy::new(Ty::Unit, slf.mode),
             });
             Some(dst)
+        }
+        if let Some((op, result_ty)) = crate::nir::instr::ByteBufferOp::from_builtin_name(name) {
+            use crate::nir::instr::ByteBufferOp;
+            let arity = match op {
+                ByteBufferOp::Write { .. } => 2,
+                ByteBufferOp::Patch { .. } => 3,
+                _ => return None,
+            };
+            let args = (0..arity)
+                .map(|index| self.host_arg(arg_vals, index, false, nir_block))
+                .collect();
+            nir_block.add_instr(Instr::ByteBuffer {
+                dst,
+                op,
+                args,
+                ty: NirTy::new(result_ty, self.mode),
+            });
+            return Some(dst);
         }
         match name {
             // ── Scalar subset (VM + native) ──────────────────────────
@@ -746,11 +844,17 @@ impl LoweringContext {
                 emit_unit(self, Instr::RawFree { ptr }, dst, nir_block)
             }
             "byte_buffer_new_builtin"
+            | "byte_buffer_clone_builtin"
             | "byte_buffer_len_builtin"
             | "byte_buffer_capacity_builtin"
             | "byte_buffer_append_builtin"
             | "byte_buffer_get_builtin"
             | "byte_buffer_set_builtin"
+            | "byte_buffer_align_builtin"
+            | "byte_buffer_slice_builtin"
+            | "byte_buffer_view_len_builtin"
+            | "byte_buffer_view_get_builtin"
+            | "byte_buffer_view_release_builtin"
             | "byte_buffer_snapshot_builtin"
             | "byte_buffer_release_builtin" => {
                 use crate::nir::instr::ByteBufferOp;
@@ -760,11 +864,32 @@ impl LoweringContext {
                         1,
                         Ty::Named("ByteBuffer".to_string(), vec![]),
                     ),
+                    "byte_buffer_clone_builtin" => (
+                        ByteBufferOp::Clone,
+                        1,
+                        Ty::Named("ByteBuffer".to_string(), vec![]),
+                    ),
                     "byte_buffer_len_builtin" => (ByteBufferOp::Length, 1, Ty::Int),
                     "byte_buffer_capacity_builtin" => (ByteBufferOp::Capacity, 1, Ty::Int),
                     "byte_buffer_append_builtin" => (ByteBufferOp::Append, 2, Ty::Int),
                     "byte_buffer_get_builtin" => (ByteBufferOp::Get, 2, Ty::Int),
                     "byte_buffer_set_builtin" => (ByteBufferOp::Set, 3, Ty::Int),
+                    "byte_buffer_align_builtin" => (
+                        ByteBufferOp::Align,
+                        2,
+                        Ty::Result(Box::new(Ty::Int), Box::new(Ty::String)),
+                    ),
+                    "byte_buffer_slice_builtin" => (
+                        ByteBufferOp::Slice,
+                        3,
+                        Ty::Result(
+                            Box::new(Ty::Named("ByteBufferView".to_string(), vec![])),
+                            Box::new(Ty::String),
+                        ),
+                    ),
+                    "byte_buffer_view_len_builtin" => (ByteBufferOp::ViewLength, 1, Ty::Int),
+                    "byte_buffer_view_get_builtin" => (ByteBufferOp::ViewGet, 2, Ty::Int),
+                    "byte_buffer_view_release_builtin" => (ByteBufferOp::ViewRelease, 1, Ty::Int),
                     "byte_buffer_snapshot_builtin" => {
                         (ByteBufferOp::Snapshot, 1, Ty::List(Box::new(Ty::Int)))
                     }
@@ -778,6 +903,93 @@ impl LoweringContext {
                     op,
                     args,
                     ty: NirTy::new(result_ty, self.mode),
+                });
+                Some(dst)
+            }
+            "ordered_map_new_builtin"
+            | "ordered_map_len_builtin"
+            | "ordered_map_insert_builtin"
+            | "ordered_map_contains_builtin"
+            | "ordered_map_get_or_builtin"
+            | "ordered_map_remove_builtin"
+            | "ordered_map_key_at_builtin"
+            | "ordered_map_value_at_builtin"
+            | "ordered_map_release_builtin"
+            | "ordered_set_new_builtin"
+            | "ordered_set_len_builtin"
+            | "ordered_set_insert_builtin"
+            | "ordered_set_contains_builtin"
+            | "ordered_set_remove_builtin"
+            | "ordered_set_at_builtin"
+            | "ordered_set_release_builtin" => {
+                use crate::nir::instr::OrderedCollectionOp as Op;
+                let op = match name {
+                    "ordered_map_new_builtin" => Op::MapNew,
+                    "ordered_map_len_builtin" => Op::MapLength,
+                    "ordered_map_insert_builtin" => Op::MapInsert,
+                    "ordered_map_contains_builtin" => Op::MapContains,
+                    "ordered_map_get_or_builtin" => Op::MapGetOr,
+                    "ordered_map_remove_builtin" => Op::MapRemove,
+                    "ordered_map_key_at_builtin" => Op::MapKeyAt,
+                    "ordered_map_value_at_builtin" => Op::MapValueAt,
+                    "ordered_map_release_builtin" => Op::MapRelease,
+                    "ordered_set_new_builtin" => Op::SetNew,
+                    "ordered_set_len_builtin" => Op::SetLength,
+                    "ordered_set_insert_builtin" => Op::SetInsert,
+                    "ordered_set_contains_builtin" => Op::SetContains,
+                    "ordered_set_remove_builtin" => Op::SetRemove,
+                    "ordered_set_at_builtin" => Op::SetAt,
+                    _ => Op::SetRelease,
+                };
+                let container_ty = if matches!(op, Op::MapNew | Op::SetNew) {
+                    result_ty
+                } else {
+                    call_args.first().map(|arg| &arg.ty).unwrap_or(&Ty::Error)
+                };
+                let (key_ty, value_ty) = match container_ty {
+                    Ty::Named(name, args) if name == "OrderedMap" && args.len() == 2 => {
+                        (args[0].clone(), Some(args[1].clone()))
+                    }
+                    Ty::Named(name, args) if name == "OrderedSet" && args.len() == 1 => {
+                        (args[0].clone(), None)
+                    }
+                    _ => (Ty::Error, None),
+                };
+                let key_kind = match key_ty {
+                    Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32 => 0,
+                    Ty::UInt | Ty::UInt8 | Ty::UInt16 | Ty::UInt32 => 1,
+                    Ty::Bool => 2,
+                    Ty::Char => 3,
+                    Ty::String => 4,
+                    Ty::Unit => 5,
+                    _ => 6,
+                };
+                let compare_func = if key_kind == 6 {
+                    self.trait_impl_methods
+                        .iter()
+                        .find(|method| {
+                            method.trait_name == "Ord"
+                                && method.method_name == "compare"
+                                && method.receiver_ty == key_ty
+                        })
+                        .and_then(|method| {
+                            self.func_infos
+                                .iter()
+                                .find(|(function, _, _)| function == &method.function_name)
+                                .map(|(_, func_id, _)| *func_id)
+                        })
+                } else {
+                    None
+                };
+                nir_block.add_instr(Instr::OrderedCollection {
+                    dst,
+                    op,
+                    args: arg_vals.to_vec(),
+                    ty: NirTy::new(result_ty.clone(), self.mode),
+                    key_ty,
+                    value_ty,
+                    key_kind,
+                    compare_func,
                 });
                 Some(dst)
             }
@@ -851,8 +1063,6 @@ impl LoweringContext {
         // decode the stored machine word correctly.
         let mode = self.mode;
         let arc_ty = || NirTy::new(Ty::Named("Arc".to_string(), vec![Ty::Unknown]), mode);
-        let weak_ty = || NirTy::new(Ty::Named("Weak".to_string(), vec![Ty::Unknown]), mode);
-        let unowned_ty = || NirTy::new(Ty::Named("Unowned".to_string(), vec![Ty::Unknown]), mode);
         // Bind `dst` to Unit for the statement-shaped refcount ops.
         fn unit(
             slf: &mut LoweringContext,
@@ -907,31 +1117,30 @@ impl LoweringContext {
             // `arc_retain_builtin`.
             "weak_create_builtin" => {
                 let src = self.host_arg(arg_vals, 0, false, nir_block);
-                let ty = weak_ty();
+                let ty = NirTy::new(result_ty.clone(), mode);
                 nir_block.add_instr(Instr::WeakCreate { dst, src, ty });
+                self.track_resource(dst, result_ty);
                 Some(dst)
             }
             // `Weak<T> -> Option<Arc<T>>`: upgrade, or `None` if freed.
             "weak_load_builtin" => {
                 let src = self.host_arg(arg_vals, 0, false, nir_block);
-                let ty = NirTy::new(
-                    Ty::Option(Box::new(Ty::Named("Arc".to_string(), vec![Ty::Unknown]))),
-                    mode,
-                );
+                let ty = NirTy::new(result_ty.clone(), mode);
                 nir_block.add_instr(Instr::WeakLoad { dst, src, ty });
                 Some(dst)
             }
             // `Arc<T> -> Unowned<T>`: a real back-reference, not refcounted.
             "unowned_create_builtin" => {
                 let src = self.host_arg(arg_vals, 0, false, nir_block);
-                let ty = unowned_ty();
+                let ty = NirTy::new(result_ty.clone(), mode);
                 nir_block.add_instr(Instr::UnownedCreate { dst, src, ty });
+                self.track_resource(dst, result_ty);
                 Some(dst)
             }
             // `Unowned<T> -> T`: the pointee, trapping when it is gone.
             "unowned_load_builtin" => {
                 let src = self.host_arg(arg_vals, 0, false, nir_block);
-                let ty = NirTy::new(Ty::Unknown, mode);
+                let ty = NirTy::new(result_ty.clone(), mode);
                 nir_block.add_instr(Instr::UnownedLoad { dst, src, ty });
                 Some(dst)
             }
@@ -1207,6 +1416,10 @@ impl LoweringContext {
                     .as_ref()
                     .map(|value| self.lower_expr(value, nir_block));
                 self.emit_defers_from(0, nir_block);
+                if let (Some(val), Some(value)) = (val, value.as_ref()) {
+                    self.emit_resource_retain(val, scope_resource(&value.ty), nir_block);
+                }
+                self.emit_resource_cleanups_from(0, nir_block);
                 if let Some(val) = val {
                     nir_block.set_terminator(Instr::Return { val: Some(val) });
                 } else {
@@ -1637,6 +1850,7 @@ impl LoweringContext {
                 }
                 if let Some(scope_depth) = self.loop_defer_depths.last().copied() {
                     self.emit_defers_from(scope_depth, nir_block);
+                    self.emit_resource_cleanups_from(scope_depth, nir_block);
                 }
                 match self.loop_exit {
                     Some(target) => nir_block.set_terminator(Instr::Branch { target }),
@@ -1648,6 +1862,7 @@ impl LoweringContext {
             TypedStmtKind::Continue => {
                 if let Some(scope_depth) = self.loop_defer_depths.last().copied() {
                     self.emit_defers_from(scope_depth, nir_block);
+                    self.emit_resource_cleanups_from(scope_depth, nir_block);
                 }
                 match self.loop_cont {
                     Some(target) => nir_block.set_terminator(Instr::Branch { target }),
@@ -1740,6 +1955,7 @@ impl LoweringContext {
                 incoming,
                 ty: NirTy::new(result_ty.clone(), self.mode),
             });
+            self.track_resource(dst, result_ty);
             self.split_current_block(nir_block, merge);
             Some(dst)
         }
@@ -1851,6 +2067,7 @@ impl LoweringContext {
                 incoming,
                 ty: NirTy::new(result_ty.clone(), self.mode),
             });
+            self.track_resource(dst, result_ty);
             self.split_current_block(nir_block, merge);
             Some(dst)
         }
@@ -2156,7 +2373,12 @@ impl LoweringContext {
             _ => vec![Ty::Unknown; params.len()],
         };
         let mut signature_params = Vec::new();
-        signature_params.extend(captures.iter().map(|(_, _, ty)| ty.clone()));
+        // Native closures use a stable, opaque environment pointer as the
+        // first argument.  The environment is owned by the closure handle.
+        signature_params.push(NirTy::new(
+            Ty::Pointer(Box::new(Ty::Unit), false),
+            self.mode,
+        ));
         signature_params.extend(
             closure_param_tys
                 .iter()
@@ -2175,21 +2397,35 @@ impl LoweringContext {
         self.local_values.clear();
         self.addressed_locals.clear();
         let mut captured_values = Vec::new();
+        let env_dst = ValueId(0);
+        closure_block.params.push((
+            env_dst,
+            NirTy::new(Ty::Pointer(Box::new(Ty::Unit), false), self.mode),
+        ));
         for (index, (name, _, ty)) in captures.iter().enumerate() {
-            let dst = ValueId(index as u32);
-            closure_block.params.push((dst, ty.clone()));
+            let dst = ValueId((params.len() + index + 1) as u32);
+            closure_block.add_instr(Instr::ClosureEnvGet {
+                dst,
+                env: env_dst,
+                index: index as u32,
+                ty: ty.clone(),
+            });
             self.local_values.insert(name.clone(), dst);
         }
         for (index, (param, param_ty)) in params.iter().zip(&closure_param_tys).enumerate() {
-            let dst = ValueId((captures.len() + index) as u32);
+            let dst = ValueId((index + 1) as u32);
             closure_block
                 .params
                 .push((dst, NirTy::new(param_ty.clone(), self.mode)));
             self.local_values.insert(param.clone(), dst);
         }
-        self.next_local_index = (captures.len() + params.len()) as u32;
+        self.next_local_index = (captures.len() + params.len() + 1) as u32;
 
+        self.resource_scopes.push(Vec::new());
         let result = self.lower_expr(body, &mut closure_block);
+        self.emit_resource_retain(result, scope_resource(&body.ty), &mut closure_block);
+        self.emit_resource_cleanups_from(self.resource_scopes.len() - 1, &mut closure_block);
+        self.resource_scopes.pop();
         closure_block.set_terminator(Instr::Return { val: Some(result) });
 
         let mut nir_func = crate::nir::module::NirFunction::new(
@@ -2220,8 +2456,9 @@ impl LoweringContext {
             dst,
             func: func_id,
             captured: captured_values,
-            ty: NirTy::new(ty, self.mode),
+            ty: NirTy::new(ty.clone(), self.mode),
         });
+        self.track_resource(dst, &ty);
         dst
     }
 
@@ -2387,7 +2624,13 @@ impl LoweringContext {
                         });
                         dst
                     } else {
-                        self.fresh_value()
+                        let dst = self.fresh_value();
+                        nir_block.add_instr(Instr::FuncRef {
+                            dst,
+                            func: FuncId::UNRESOLVED,
+                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                        });
+                        dst
                     }
                 } else if let Ty::Named(enum_name, _) = &expr.ty {
                     if let Some(tag) = self.enum_variant_tag(enum_name, name) {
@@ -2487,12 +2730,22 @@ impl LoweringContext {
                         )
                     {
                         if let Some(func_ptr) = self.local_values.get(name).copied() {
-                            nir_block.add_instr(Instr::CallIndirect {
-                                dst,
-                                func_ptr,
-                                args: arg_vals,
-                                ret_ty: NirTy::new(expr.ty.clone(), self.mode),
-                            });
+                            if matches!(self.mode, crate::nir::types::Mode::Native) {
+                                nir_block.add_instr(Instr::ClosureCall {
+                                    dst,
+                                    closure: func_ptr,
+                                    args: arg_vals,
+                                    ret_ty: NirTy::new(expr.ty.clone(), self.mode),
+                                });
+                                self.track_resource(dst, &expr.ty);
+                            } else {
+                                nir_block.add_instr(Instr::CallIndirect {
+                                    dst,
+                                    func_ptr,
+                                    args: arg_vals,
+                                    ret_ty: NirTy::new(expr.ty.clone(), self.mode),
+                                });
+                            }
                             return dst;
                         }
                     }
@@ -2546,7 +2799,9 @@ impl LoweringContext {
                     // means an already-reported error, so the helper
                     // falls back to a zero-valued default rather than
                     // panicking the backend.
-                    if let Some(host) = self.lower_host_builtin(name, &arg_vals, dst, nir_block) {
+                    if let Some(host) =
+                        self.lower_host_builtin(name, &arg_vals, args, &expr.ty, dst, nir_block)
+                    {
                         return host;
                     }
                     // UI-S0 (ARC runtime): managed-mode builtins
@@ -2583,6 +2838,7 @@ impl LoweringContext {
                     args: arg_vals,
                     ret_ty: NirTy::new(expr.ty.clone(), self.mode),
                 });
+                self.track_resource(dst, &expr.ty);
                 dst
             }
             TypedExprKind::LayoutOf { ty, alignment } => {

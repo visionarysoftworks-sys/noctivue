@@ -4,7 +4,9 @@
 //! identical observable behavior to the M0 tree-walking interpreter.
 
 use crate::http_wire::{self, WireError};
-use crate::nir::instr::{BitwiseOp, ByteBufferOp, CmpOp, ConstValue, Instr};
+use crate::nir::instr::{
+    BitwiseOp, ByteBufferEndian, ByteBufferOp, CmpOp, ConstValue, Instr, OrderedCollectionOp,
+};
 use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId, FuncId, NirTy, ValueId};
 use std::cell::RefCell;
@@ -17,6 +19,7 @@ use std::sync::{Arc, Arc as StdArc, LazyLock, Mutex, RwLock, Weak as StdWeak};
 #[derive(Debug, Clone)]
 pub enum VmValue {
     Int(i128),
+    World,
     Float(f64),
     Bool(bool),
     Char(char),
@@ -39,6 +42,7 @@ pub enum VmValue {
         func: FuncId,
         captured: Vec<VmValue>,
     },
+    ClosureEnv(Vec<VmValue>),
     Tuple(Vec<VmValue>),
     Range {
         start: Box<VmValue>,
@@ -102,6 +106,7 @@ impl VmValue {
     pub fn type_name(&self) -> &'static str {
         match self {
             VmValue::Int(_) => "Int",
+            VmValue::World => "World",
             VmValue::Float(_) => "Float",
             VmValue::Bool(_) => "Bool",
             VmValue::Char(_) => "Char",
@@ -114,6 +119,7 @@ impl VmValue {
             VmValue::Result(_) => "Result",
             VmValue::Function(_) => "Function",
             VmValue::Closure { .. } => "Closure",
+            VmValue::ClosureEnv(_) => "ClosureEnvironment",
             VmValue::Tuple(_) => "Tuple",
             VmValue::Arc(_) => "Arc",
             VmValue::Weak(_) => "Weak",
@@ -144,6 +150,7 @@ impl std::fmt::Display for VmValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             VmValue::Int(i) => write!(f, "{}", i),
+            VmValue::World => write!(f, "<World capability>"),
             VmValue::Float(fl) => write!(f, "{}", fl),
             VmValue::Bool(b) => write!(f, "{}", b),
             VmValue::Char(c) => write!(f, "{}", c),
@@ -178,6 +185,7 @@ impl std::fmt::Display for VmValue {
             VmValue::Result(Err(e)) => write!(f, "Err({})", e),
             VmValue::Function(id) => write!(f, "<function {}>", id.0),
             VmValue::Closure { func, captured: _ } => write!(f, "<closure {}>", func.0),
+            VmValue::ClosureEnv(_) => write!(f, "<closure environment>"),
             VmValue::Tuple(elems) => {
                 let elem_strs: Vec<String> = elems.iter().map(|v| v.to_string()).collect();
                 write!(f, "({})", elem_strs.join(", "))
@@ -495,6 +503,28 @@ struct VmRngRegistry {
 struct VmByteBufferRegistry {
     next: u64,
     buffers: HashMap<u64, Vec<u8>>,
+    views: HashMap<u64, VmByteBufferView>,
+    active_views: HashMap<u64, usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct VmByteBufferView {
+    owner: u64,
+    start: usize,
+    len: usize,
+}
+
+#[derive(Clone, Default)]
+struct VmOrderedCollection {
+    entries: Vec<(VmValue, VmValue)>,
+    compare_func: Option<FuncId>,
+    version: u64,
+}
+
+#[derive(Default)]
+struct VmOrderedCollectionRegistry {
+    next: u64,
+    collections: HashMap<u64, VmOrderedCollection>,
 }
 
 impl Drop for Vm {
@@ -919,6 +949,7 @@ pub struct Vm {
     /// `Rng*`). Same interior-mutability story as `db`.
     rng: RefCell<VmRngRegistry>,
     byte_buffers: RefCell<VmByteBufferRegistry>,
+    ordered_collections: RefCell<VmOrderedCollectionRegistry>,
     arguments: Vec<String>,
 }
 
@@ -948,6 +979,7 @@ impl Vm {
             db: RefCell::new(VmDbRegistry::default()),
             rng: RefCell::new(VmRngRegistry::default()),
             byte_buffers: RefCell::new(VmByteBufferRegistry::default()),
+            ordered_collections: RefCell::new(VmOrderedCollectionRegistry::default()),
             arguments: std::env::args().skip(1).collect(),
         };
         for func in &vm.module.functions {
@@ -961,12 +993,21 @@ impl Vm {
     }
 
     pub fn run(&mut self) -> Result<VmValue, VmError> {
-        let main_id = self
+        let main = self
             .module
             .get_function("main")
-            .map(|f| f.id)
             .ok_or(VmError::NoMainFunction)?;
-        self.call(main_id, vec![])
+        let args = if main
+            .sig
+            .params
+            .first()
+            .is_some_and(|ty| crate::hir::types::is_world_capability(&ty.inner))
+        {
+            vec![VmValue::World]
+        } else {
+            Vec::new()
+        };
+        self.call(main.id, args)
     }
 
     pub fn call(&mut self, func_id: FuncId, args: Vec<VmValue>) -> Result<VmValue, VmError> {
@@ -1365,6 +1406,35 @@ impl Vm {
                         buffers.buffers.insert(id, buffer);
                         VmValue::Int(id as i128)
                     }
+                    (ByteBufferOp::Clone, [VmValue::Int(handle)]) => {
+                        let handle = u64::try_from(*handle).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_clone_builtin: buffer handle is released or invalid"
+                                    .to_string(),
+                            )
+                        })?;
+                        let source = buffers.buffers.get(&handle).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_clone_builtin: buffer handle is released or invalid"
+                                    .to_string(),
+                            )
+                        })?;
+                        let mut cloned = Vec::new();
+                        cloned.try_reserve_exact(source.len()).map_err(|error| {
+                            VmError::TypeMismatch(format!(
+                                "byte_buffer_clone_builtin: allocation failed: {error}"
+                            ))
+                        })?;
+                        cloned.extend_from_slice(source);
+                        buffers.next = buffers.next.checked_add(1).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_clone_builtin: handle space exhausted".to_string(),
+                            )
+                        })?;
+                        let id = buffers.next;
+                        buffers.buffers.insert(id, cloned);
+                        VmValue::Int(id as i128)
+                    }
                     (ByteBufferOp::Length, [VmValue::Int(handle)]) => {
                         let buffer = buffers.buffers.get(&(*handle as u64)).ok_or_else(|| {
                             VmError::TypeMismatch(
@@ -1382,6 +1452,18 @@ impl Vm {
                         VmValue::Int(buffer.capacity() as i128)
                     }
                     (ByteBufferOp::Append, [VmValue::Int(handle), VmValue::Int(byte)]) => {
+                        if buffers
+                            .active_views
+                            .get(&(*handle as u64))
+                            .copied()
+                            .unwrap_or(0)
+                            > 0
+                        {
+                            return Err(VmError::TypeMismatch(
+                                "cannot mutate ByteBuffer while a borrowed view is live"
+                                    .to_string(),
+                            ));
+                        }
                         let byte = u8::try_from(*byte).map_err(|_| {
                             VmError::TypeMismatch(
                                 "byte_buffer_append_builtin: byte must be between 0 and 255"
@@ -1426,6 +1508,18 @@ impl Vm {
                         ByteBufferOp::Set,
                         [VmValue::Int(handle), VmValue::Int(index), VmValue::Int(byte)],
                     ) => {
+                        if buffers
+                            .active_views
+                            .get(&(*handle as u64))
+                            .copied()
+                            .unwrap_or(0)
+                            > 0
+                        {
+                            return Err(VmError::TypeMismatch(
+                                "cannot mutate ByteBuffer while a borrowed view is live"
+                                    .to_string(),
+                            ));
+                        }
                         let index = usize::try_from(*index).map_err(|_| {
                             VmError::TypeMismatch("byte buffer index is out of bounds".to_string())
                         })?;
@@ -1448,6 +1542,269 @@ impl Vm {
                         *previous = byte;
                         VmValue::Int(i128::from(previous_byte))
                     }
+                    (
+                        ByteBufferOp::Write { scalar, endian },
+                        [VmValue::Int(handle), VmValue::Int(value)],
+                    ) => {
+                        let name = op
+                            .builtin_name()
+                            .unwrap_or_else(|| "byte_buffer_write_builtin".to_string());
+                        if buffers
+                            .active_views
+                            .get(&(*handle as u64))
+                            .copied()
+                            .unwrap_or(0)
+                            > 0
+                        {
+                            return Err(VmError::TypeMismatch(format!(
+                                "{name}: cannot mutate ByteBuffer while a borrowed view is live"
+                            )));
+                        }
+                        match u64::try_from(*handle) {
+                            Err(_) => vm_err(format!("{name}: buffer handle is invalid")),
+                            Ok(handle) => match buffers.buffers.get_mut(&handle) {
+                                None => vm_err(format!("{name}: buffer handle is invalid")),
+                                Some(buffer) => {
+                                    let encoded = scalar.encode(*value, *endian);
+                                    let width = scalar.width();
+                                    let start = if *endian == ByteBufferEndian::Little {
+                                        0
+                                    } else {
+                                        8 - width
+                                    };
+                                    match buffer.try_reserve(width) {
+                                        Err(_) => vm_err(format!("{name}: allocation failed")),
+                                        Ok(()) => {
+                                            buffer
+                                                .extend_from_slice(&encoded[start..start + width]);
+                                            vm_ok(VmValue::Int(buffer.len() as i128))
+                                        }
+                                    }
+                                }
+                            },
+                        }
+                    }
+                    (
+                        ByteBufferOp::Patch { scalar, endian },
+                        [VmValue::Int(handle), VmValue::Int(index), VmValue::Int(value)],
+                    ) => {
+                        let name = op
+                            .builtin_name()
+                            .unwrap_or_else(|| "byte_buffer_patch_builtin".to_string());
+                        if buffers
+                            .active_views
+                            .get(&(*handle as u64))
+                            .copied()
+                            .unwrap_or(0)
+                            > 0
+                        {
+                            return Err(VmError::TypeMismatch(format!(
+                                "{name}: cannot mutate ByteBuffer while a borrowed view is live"
+                            )));
+                        }
+                        match (u64::try_from(*handle), usize::try_from(*index)) {
+                            (Err(_), _) => vm_err(format!("{name}: buffer handle is invalid")),
+                            (_, Err(_)) => vm_err(format!("{name}: offset is out of range")),
+                            (Ok(handle), Ok(index)) => match buffers.buffers.get_mut(&handle) {
+                                None => vm_err(format!("{name}: buffer handle is invalid")),
+                                Some(buffer) => {
+                                    let width = scalar.width();
+                                    match index.checked_add(width) {
+                                        Some(end) if end <= buffer.len() => {
+                                            let previous =
+                                                scalar.decode(&buffer[index..end], *endian);
+                                            let encoded = scalar.encode(*value, *endian);
+                                            let start = if *endian == ByteBufferEndian::Little {
+                                                0
+                                            } else {
+                                                8 - width
+                                            };
+                                            buffer[index..end]
+                                                .copy_from_slice(&encoded[start..start + width]);
+                                            vm_ok(VmValue::Int(previous))
+                                        }
+                                        _ => vm_err(format!("{name}: offset is out of bounds")),
+                                    }
+                                }
+                            },
+                        }
+                    }
+                    (ByteBufferOp::Align, [VmValue::Int(handle), VmValue::Int(alignment)]) => {
+                        if buffers
+                            .active_views
+                            .get(&(*handle as u64))
+                            .copied()
+                            .unwrap_or(0)
+                            > 0
+                        {
+                            return Err(VmError::TypeMismatch(
+                                "byte_buffer_align_builtin: cannot mutate ByteBuffer while a borrowed view is live"
+                                    .to_string(),
+                            ));
+                        }
+                        let aligned = match (u64::try_from(*handle), usize::try_from(*alignment)) {
+                            (Err(_), _) => vm_err(
+                                "byte_buffer_align_builtin: buffer handle is invalid".to_string(),
+                            ),
+                            (_, Err(_)) | (_, Ok(0)) => vm_err(
+                                "byte_buffer_align_builtin: alignment must be positive".to_string(),
+                            ),
+                            (Ok(handle), Ok(alignment)) => match buffers.buffers.get_mut(&handle) {
+                                None => vm_err(
+                                    "byte_buffer_align_builtin: buffer handle is invalid"
+                                        .to_string(),
+                                ),
+                                Some(buffer) => {
+                                    let padding =
+                                        (alignment - buffer.len() % alignment) % alignment;
+                                    match buffer.try_reserve(padding) {
+                                        Err(error) => vm_err(format!(
+                                            "byte_buffer_align_builtin: allocation failed: {error}"
+                                        )),
+                                        Ok(()) => {
+                                            buffer.resize(buffer.len() + padding, 0);
+                                            vm_ok(VmValue::Int(padding as i128))
+                                        }
+                                    }
+                                }
+                            },
+                        };
+                        aligned
+                    }
+                    (
+                        ByteBufferOp::Slice,
+                        [VmValue::Int(handle), VmValue::Int(offset), VmValue::Int(length)],
+                    ) => {
+                        let result = (|| {
+                            let handle = u64::try_from(*handle).map_err(|_| {
+                                "byte_buffer_slice_builtin: buffer handle is invalid".to_string()
+                            })?;
+                            let offset = usize::try_from(*offset).map_err(|_| {
+                                "byte_buffer_slice_builtin: range is out of bounds".to_string()
+                            })?;
+                            let length = usize::try_from(*length).map_err(|_| {
+                                "byte_buffer_slice_builtin: range is out of bounds".to_string()
+                            })?;
+                            let source_len = buffers
+                                .buffers
+                                .get(&handle)
+                                .ok_or_else(|| {
+                                    "byte_buffer_slice_builtin: buffer handle is invalid"
+                                        .to_string()
+                                })?
+                                .len();
+                            offset
+                                .checked_add(length)
+                                .filter(|end| *end <= source_len)
+                                .ok_or_else(|| {
+                                    "byte_buffer_slice_builtin: range is out of bounds".to_string()
+                                })?;
+                            let next = buffers.next.checked_add(1).ok_or_else(|| {
+                                "byte_buffer_slice_builtin: view handle space exhausted".to_string()
+                            })?;
+                            let active_views = buffers
+                                .active_views
+                                .get(&handle)
+                                .copied()
+                                .unwrap_or(0)
+                                .checked_add(1)
+                                .ok_or_else(|| {
+                                    "byte_buffer_slice_builtin: active view count exhausted"
+                                        .to_string()
+                                })?;
+                            buffers.next = next;
+                            buffers.views.insert(
+                                next,
+                                VmByteBufferView {
+                                    owner: handle,
+                                    start: offset,
+                                    len: length,
+                                },
+                            );
+                            buffers.active_views.insert(handle, active_views);
+                            Ok(VmValue::Int(next as i128))
+                        })();
+                        match result {
+                            Ok(view) => vm_ok(view),
+                            Err(message) => vm_err(message),
+                        }
+                    }
+                    (ByteBufferOp::ViewLength, [VmValue::Int(view)]) => {
+                        let view = u64::try_from(*view).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_view_len_builtin: invalid view handle".to_string(),
+                            )
+                        })?;
+                        let view = buffers.views.get(&view).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_view_len_builtin: invalid view handle".to_string(),
+                            )
+                        })?;
+                        VmValue::Int(view.len as i128)
+                    }
+                    (ByteBufferOp::ViewGet, [VmValue::Int(view), VmValue::Int(index)]) => {
+                        let view = u64::try_from(*view).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_view_get_builtin: invalid view handle".to_string(),
+                            )
+                        })?;
+                        let index = usize::try_from(*index).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_view_get_builtin: index is out of bounds".to_string(),
+                            )
+                        })?;
+                        let view = buffers.views.get(&view).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_view_get_builtin: invalid view handle".to_string(),
+                            )
+                        })?;
+                        if index >= view.len {
+                            return Err(VmError::TypeMismatch(
+                                "byte_buffer_view_get_builtin: index is out of bounds".to_string(),
+                            ));
+                        }
+                        let byte = buffers
+                            .buffers
+                            .get(&view.owner)
+                            .and_then(|owner| owner.get(view.start + index))
+                            .ok_or_else(|| {
+                                VmError::TypeMismatch(
+                                    "byte_buffer_view_get_builtin: owner is released or invalid"
+                                        .to_string(),
+                                )
+                            })?;
+                        VmValue::Int(i128::from(*byte))
+                    }
+                    (ByteBufferOp::ViewRelease, [VmValue::Int(view)]) => {
+                        let view_id = u64::try_from(*view).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_view_release_builtin: invalid view handle".to_string(),
+                            )
+                        })?;
+                        let view = buffers.views.get(&view_id).copied().ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "byte_buffer_view_release_builtin: invalid view handle".to_string(),
+                            )
+                        })?;
+                        let count = buffers
+                            .active_views
+                            .get(&view.owner)
+                            .copied()
+                            .filter(|count| *count > 0)
+                            .ok_or_else(|| {
+                                VmError::TypeMismatch(
+                                    "byte_buffer_view_release_builtin: view owner count is invalid"
+                                        .to_string(),
+                                )
+                            })?;
+                        buffers.views.remove(&view_id);
+                        if count == 1 {
+                            buffers.active_views.remove(&view.owner);
+                        } else {
+                            buffers.active_views.insert(view.owner, count - 1);
+                        }
+                        VmValue::Int(0)
+                    }
                     (ByteBufferOp::Snapshot, [VmValue::Int(handle)]) => {
                         let buffer = buffers.buffers.get(&(*handle as u64)).ok_or_else(|| {
                             VmError::TypeMismatch(
@@ -1462,6 +1819,18 @@ impl Vm {
                         )
                     }
                     (ByteBufferOp::Release, [VmValue::Int(handle)]) => {
+                        if buffers
+                            .active_views
+                            .get(&(*handle as u64))
+                            .copied()
+                            .unwrap_or(0)
+                            > 0
+                        {
+                            return Err(VmError::TypeMismatch(
+                                "cannot release ByteBuffer while a borrowed view is live"
+                                    .to_string(),
+                            ));
+                        }
                         buffers.buffers.remove(&(*handle as u64)).ok_or_else(|| {
                             VmError::TypeMismatch(
                                 "byte buffer handle is released or invalid".to_string(),
@@ -1473,6 +1842,279 @@ impl Vm {
                         return Err(VmError::TypeMismatch(format!(
                             "byte_buffer_{op:?}: invalid operand types"
                         )));
+                    }
+                };
+                frame.locals[dst.0 as usize] = result;
+            }
+            Instr::OrderedCollection {
+                dst,
+                op,
+                args,
+                compare_func,
+                ..
+            } => {
+                let values = args
+                    .iter()
+                    .map(|arg| self.get_value(frame, *arg))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = match op {
+                    OrderedCollectionOp::MapNew | OrderedCollectionOp::SetNew => {
+                        let mut collections = self.ordered_collections.borrow_mut();
+                        collections.next = collections.next.checked_add(1).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle space exhausted".to_string(),
+                            )
+                        })?;
+                        let handle = collections.next;
+                        collections.collections.insert(
+                            handle,
+                            VmOrderedCollection {
+                                entries: Vec::new(),
+                                compare_func: *compare_func,
+                                version: 0,
+                            },
+                        );
+                        VmValue::Int(i128::from(handle))
+                    }
+                    OrderedCollectionOp::MapLength | OrderedCollectionOp::SetLength => {
+                        let [VmValue::Int(handle)] = values.as_slice() else {
+                            return Err(VmError::TypeMismatch(
+                                "ordered collection length expects a handle".to_string(),
+                            ));
+                        };
+                        let handle = u64::try_from(*handle).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle is invalid".to_string(),
+                            )
+                        })?;
+                        let collections = self.ordered_collections.borrow();
+                        let collection = collections.collections.get(&handle).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle is released or invalid".to_string(),
+                            )
+                        })?;
+                        VmValue::Int(collection.entries.len() as i128)
+                    }
+                    OrderedCollectionOp::MapInsert | OrderedCollectionOp::SetInsert => {
+                        let (handle, key, value) = match (op, values.as_slice()) {
+                            (
+                                OrderedCollectionOp::MapInsert,
+                                [VmValue::Int(handle), key, value],
+                            ) => (*handle, key, value.clone()),
+                            (OrderedCollectionOp::SetInsert, [VmValue::Int(handle), key]) => {
+                                (*handle, key, VmValue::Unit)
+                            }
+                            _ => {
+                                return Err(VmError::TypeMismatch(
+                                    "ordered collection insertion has invalid operands".to_string(),
+                                ))
+                            }
+                        };
+                        let handle = u64::try_from(handle).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle is invalid".to_string(),
+                            )
+                        })?;
+                        let is_set = matches!(op, OrderedCollectionOp::SetInsert);
+                        loop {
+                            let snapshot = self
+                                .ordered_collections
+                                .borrow()
+                                .collections
+                                .get(&handle)
+                                .cloned()
+                                .ok_or_else(|| {
+                                    VmError::TypeMismatch(
+                                        "ordered collection handle is released or invalid"
+                                            .to_string(),
+                                    )
+                                })?;
+                            let found = self.ordered_find_index(&snapshot, key)?;
+                            let mut collections = self.ordered_collections.borrow_mut();
+                            let collection =
+                                collections.collections.get_mut(&handle).ok_or_else(|| {
+                                    VmError::TypeMismatch(
+                                        "ordered collection handle is released or invalid"
+                                            .to_string(),
+                                    )
+                                })?;
+                            if collection.version != snapshot.version {
+                                continue;
+                            }
+                            let next_version =
+                                collection.version.checked_add(1).ok_or_else(|| {
+                                    VmError::TypeMismatch(
+                                        "ordered collection mutation counter exhausted".to_string(),
+                                    )
+                                })?;
+                            let inserted = if let Some(position) = found {
+                                if !is_set {
+                                    collection.entries[position].1 = value.clone();
+                                }
+                                false
+                            } else {
+                                collection.entries.try_reserve(1).map_err(|error| {
+                                    VmError::TypeMismatch(format!(
+                                        "ordered collection allocation failed: {error}"
+                                    ))
+                                })?;
+                                collection.entries.push((key.clone(), value.clone()));
+                                true
+                            };
+                            collection.version = next_version;
+                            break VmValue::Bool(inserted);
+                        }
+                    }
+                    OrderedCollectionOp::MapContains
+                    | OrderedCollectionOp::SetContains
+                    | OrderedCollectionOp::MapGetOr
+                    | OrderedCollectionOp::MapRemove
+                    | OrderedCollectionOp::SetRemove => {
+                        let (handle, key, fallback) = match op {
+                            OrderedCollectionOp::MapGetOr => match values.as_slice() {
+                                [VmValue::Int(handle), key, fallback] => {
+                                    (*handle, key, Some(fallback))
+                                }
+                                _ => {
+                                    return Err(VmError::TypeMismatch(
+                                        "ordered Map get expects a handle, key, and default"
+                                            .to_string(),
+                                    ))
+                                }
+                            },
+                            _ => match values.as_slice() {
+                                [VmValue::Int(handle), key] => (*handle, key, None),
+                                _ => {
+                                    return Err(VmError::TypeMismatch(
+                                        "ordered collection lookup expects a handle and key"
+                                            .to_string(),
+                                    ))
+                                }
+                            },
+                        };
+                        let handle = u64::try_from(handle).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle is invalid".to_string(),
+                            )
+                        })?;
+                        loop {
+                            let snapshot = self
+                                .ordered_collections
+                                .borrow()
+                                .collections
+                                .get(&handle)
+                                .cloned()
+                                .ok_or_else(|| {
+                                    VmError::TypeMismatch(
+                                        "ordered collection handle is released or invalid"
+                                            .to_string(),
+                                    )
+                                })?;
+                            let found = self.ordered_find_index(&snapshot, key)?;
+                            if matches!(
+                                op,
+                                OrderedCollectionOp::MapRemove | OrderedCollectionOp::SetRemove
+                            ) {
+                                let mut collections = self.ordered_collections.borrow_mut();
+                                let collection =
+                                    collections.collections.get_mut(&handle).ok_or_else(|| {
+                                        VmError::TypeMismatch(
+                                            "ordered collection handle is released or invalid"
+                                                .to_string(),
+                                        )
+                                    })?;
+                                if collection.version != snapshot.version {
+                                    continue;
+                                }
+                                if let Some(position) = found {
+                                    collection.entries.remove(position);
+                                    collection.version =
+                                        collection.version.checked_add(1).ok_or_else(|| {
+                                            VmError::TypeMismatch(
+                                                "ordered collection mutation counter exhausted"
+                                                    .to_string(),
+                                            )
+                                        })?;
+                                    break VmValue::Bool(true);
+                                }
+                                break VmValue::Bool(false);
+                            }
+                            break match (op, found, fallback) {
+                                (OrderedCollectionOp::MapGetOr, Some(position), _) => {
+                                    snapshot.entries[position].1.clone()
+                                }
+                                (OrderedCollectionOp::MapGetOr, None, Some(fallback)) => {
+                                    fallback.clone()
+                                }
+                                (OrderedCollectionOp::MapContains, found, _)
+                                | (OrderedCollectionOp::SetContains, found, _) => {
+                                    VmValue::Bool(found.is_some())
+                                }
+                                _ => {
+                                    return Err(VmError::TypeMismatch(
+                                        "invalid ordered collection lookup".to_string(),
+                                    ))
+                                }
+                            };
+                        }
+                    }
+                    OrderedCollectionOp::MapKeyAt
+                    | OrderedCollectionOp::MapValueAt
+                    | OrderedCollectionOp::SetAt => {
+                        let [VmValue::Int(handle), VmValue::Int(index)] = values.as_slice() else {
+                            return Err(VmError::TypeMismatch(
+                                "ordered collection index expects a handle and Int index"
+                                    .to_string(),
+                            ));
+                        };
+                        let handle = u64::try_from(*handle).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle is invalid".to_string(),
+                            )
+                        })?;
+                        let index = usize::try_from(*index).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "ordered collection index is out of bounds".to_string(),
+                            )
+                        })?;
+                        let collections = self.ordered_collections.borrow();
+                        let collection = collections.collections.get(&handle).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle is released or invalid".to_string(),
+                            )
+                        })?;
+                        let entry = collection.entries.get(index).ok_or_else(|| {
+                            VmError::TypeMismatch(
+                                "ordered collection index is out of bounds".to_string(),
+                            )
+                        })?;
+                        if matches!(op, OrderedCollectionOp::MapValueAt) {
+                            entry.1.clone()
+                        } else {
+                            entry.0.clone()
+                        }
+                    }
+                    OrderedCollectionOp::MapRelease | OrderedCollectionOp::SetRelease => {
+                        let [VmValue::Int(handle)] = values.as_slice() else {
+                            return Err(VmError::TypeMismatch(
+                                "ordered collection release expects a handle".to_string(),
+                            ));
+                        };
+                        let handle = u64::try_from(*handle).map_err(|_| {
+                            VmError::TypeMismatch(
+                                "ordered collection handle is invalid".to_string(),
+                            )
+                        })?;
+                        self.ordered_collections
+                            .borrow_mut()
+                            .collections
+                            .remove(&handle)
+                            .ok_or_else(|| {
+                                VmError::TypeMismatch(
+                                    "ordered collection handle is released or invalid".to_string(),
+                                )
+                            })?;
+                        VmValue::Int(0)
                     }
                 };
                 frame.locals[dst.0 as usize] = result;
@@ -2609,17 +3251,50 @@ impl Vm {
                 ret_ty: _,
             } => {
                 let closure_val = self.get_value(frame, *closure)?;
-                if let VmValue::Closure { func, captured } = closure_val {
-                    let mut full_args = captured.clone();
-                    for arg in args {
-                        full_args.push(self.get_value(frame, *arg)?);
+                let (func, mut full_args) = match closure_val {
+                    VmValue::Closure { func, captured } => {
+                        (func, vec![VmValue::ClosureEnv(captured)])
                     }
-                    let result = self.call(func, full_args)?;
-                    frame.locals[dst.0 as usize] = result;
+                    VmValue::Function(func) => (func, Vec::new()),
+                    other => {
+                        return Err(VmError::TypeMismatch(format!(
+                            "closure call target must be a function or closure, got {}",
+                            other.type_name()
+                        )));
+                    }
+                };
+                for arg in args {
+                    full_args.push(self.get_value(frame, *arg)?);
+                }
+                let result = self.call_with_return_dst(func, full_args, Some(*dst))?;
+                frame.locals[dst.0 as usize] = result;
+            }
+            Instr::ClosureEnvGet {
+                dst,
+                env,
+                index,
+                ty: _,
+            } => {
+                let env_val = self.get_value(frame, *env)?;
+                if let VmValue::ClosureEnv(captures) = env_val {
+                    frame.locals[dst.0 as usize] = captures
+                        .get(*index as usize)
+                        .cloned()
+                        .unwrap_or(VmValue::Unit);
                 } else {
                     frame.locals[dst.0 as usize] = VmValue::Unit;
                 }
             }
+            // VM closure environments are owned by Rust values in the
+            // frame, while weak/unowned handles are native-only stable
+            // handles. Scope release is represented by dropping the
+            // corresponding Rust-owned values with the frame.
+            Instr::ClosureRetain { .. }
+            | Instr::WeakRetain { .. }
+            | Instr::UnownedRetain { .. }
+            | Instr::WeakRelease { .. }
+            | Instr::UnownedRelease { .. }
+            | Instr::ClosureRelease { .. } => {}
             Instr::Branch { target } => {
                 let prev = frame.block;
                 frame.block = *target;
@@ -2722,6 +3397,48 @@ impl Vm {
             Instr::Unreachable => Err(VmError::Unreachable),
             _ => Err(VmError::UnimplementedTerminator(format!("{:?}", term))),
         }
+    }
+
+    fn ordered_keys_equal(
+        &mut self,
+        compare_func: Option<FuncId>,
+        left: &VmValue,
+        right: &VmValue,
+    ) -> Result<bool, VmError> {
+        if let Some(compare_func) = compare_func {
+            return match self.call(compare_func, vec![left.clone(), right.clone()])? {
+                VmValue::Int(ordering) => Ok(ordering == 0),
+                other => Err(VmError::TypeMismatch(format!(
+                    "Ord comparator must return Int, got {}",
+                    other.type_name()
+                ))),
+            };
+        }
+        match (left, right) {
+            (VmValue::Int(left), VmValue::Int(right)) => Ok(left == right),
+            (VmValue::Bool(left), VmValue::Bool(right)) => Ok(left == right),
+            (VmValue::Char(left), VmValue::Char(right)) => Ok(left == right),
+            (VmValue::String(left), VmValue::String(right)) => Ok(left == right),
+            (VmValue::Unit, VmValue::Unit) => Ok(true),
+            _ => Err(VmError::TypeMismatch(format!(
+                "ordered collection key types do not match: {} and {}",
+                left.type_name(),
+                right.type_name()
+            ))),
+        }
+    }
+
+    fn ordered_find_index(
+        &mut self,
+        collection: &VmOrderedCollection,
+        key: &VmValue,
+    ) -> Result<Option<usize>, VmError> {
+        for (index, (candidate, _)) in collection.entries.iter().enumerate() {
+            if self.ordered_keys_equal(collection.compare_func, candidate, key)? {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
     }
 
     fn get_value(&self, frame: &CallFrame, id: ValueId) -> Result<VmValue, VmError> {

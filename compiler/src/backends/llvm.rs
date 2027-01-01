@@ -73,8 +73,12 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
         Some(function) if function.is_extern => {
             return Some("`main` cannot be an imported C function".to_string())
         }
-        Some(function) if !function.sig.params.is_empty() => {
-            return Some("native `main` cannot have parameters".to_string())
+        Some(function)
+            if !function.sig.params.is_empty()
+                && !(function.sig.params.len() == 1
+                    && crate::hir::types::is_world_capability(&function.sig.params[0].inner)) =>
+        {
+            return Some("native `main` only accepts one `World` capability parameter".to_string())
         }
         Some(function) if !matches!(&function.sig.ret.inner, Ty::Unit | Ty::Int) => {
             return Some("native `main` must return `Unit` or `Int`".to_string())
@@ -473,9 +477,13 @@ impl<'a> Emitter<'a> {
                 function.name
             )));
         }
-        if is_entry && !function.sig.params.is_empty() {
-            return Err(llvm_error("main with parameters is not supported")
-                .with_span(function.first_source_span().cloned()));
+        let main_has_world = function.sig.params.len() == 1
+            && crate::hir::types::is_world_capability(&function.sig.params[0].inner);
+        if is_entry && !function.sig.params.is_empty() && !main_has_world {
+            return Err(llvm_error(
+                "main parameters other than one World capability are not supported",
+            )
+            .with_span(function.first_source_span().cloned()));
         }
         for block in &function.blocks {
             for instr in block.instrs.iter().chain(block.terminator.iter()) {
@@ -488,13 +496,20 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let value_types = collect_value_types(function)?;
+        let value_types = collect_value_types(function)
+            .map_err(|error| error.with_span(function.first_source_span().cloned()))?;
         for block in &function.blocks {
             if block.id != function.blocks[0].id && !block.params.is_empty() {
+                let span = block
+                    .params
+                    .first()
+                    .and_then(|(value, _)| function.source_spans.get(value).cloned())
+                    .or_else(|| function.first_source_span().cloned());
                 return Err(llvm_error(format!(
                     "block {} in `{}` has unsupported block parameters",
                     block.id, function.name
-                )));
+                ))
+                .with_span(span));
             }
         }
 
@@ -536,7 +551,8 @@ impl<'a> Emitter<'a> {
             is_entry,
             self.pointer_size,
         );
-        body.emit()?;
+        body.emit()
+            .map_err(|error| error.with_span(function.first_source_span().cloned()))?;
         self.output.push_str(&body.output);
         self.output.push_str("}\n\n");
         Ok(())
@@ -615,7 +631,15 @@ impl<'a> FunctionEmitter<'a> {
             }
             for (index, (id, _)) in entry.params.iter().enumerate() {
                 let ty = llvm_ty(&self.types[id])?;
-                self.line(format!("  store {ty} %arg{index}, ptr %v{}", id.0));
+                let value = if self.is_entry
+                    && self.function.sig.params.len() == 1
+                    && crate::hir::types::is_world_capability(&self.function.sig.params[0].inner)
+                {
+                    "1".to_string()
+                } else {
+                    format!("%arg{index}")
+                };
+                self.line(format!("  store {ty} {value}, ptr %v{}", id.0));
             }
         }
 
@@ -746,15 +770,156 @@ impl<'a> FunctionEmitter<'a> {
                 captured,
                 ty,
             } => {
-                if !captured.is_empty() || !matches!(ty.inner, Ty::Fn(_, _)) {
-                    return Err(llvm_error(
-                        "capturing closures are not yet supported by the LLVM backend",
-                    ));
+                if !matches!(ty.inner, Ty::Fn(_, _)) {
+                    return Err(llvm_error("closure type must be a function type"));
                 }
                 let target = self.function_names.get(func).ok_or_else(|| {
                     llvm_error(format!("closure references unknown function {func}"))
                 })?;
-                self.store(*dst, "ptr", target);
+                let function_raw = self.temp();
+                self.line(format!("  {function_raw} = ptrtoint ptr {target} to i64"));
+                let env_bytes = (captured.len() as i64 * 16).to_string();
+                let env_raw = self.temp();
+                self.line(format!(
+                    "  {env_raw} = call i64 {}(i64 {env_bytes})",
+                    llvm_name("noctivue_rt_alloc_bytes")
+                ));
+                for (index, capture) in captured.iter().enumerate() {
+                    let capture_ty = self.types.get(capture).cloned().unwrap_or(Ty::Unknown);
+                    let raw = self.ordered_value_to_i64(*capture, &capture_ty)?;
+                    let kind = crate::backends::cranelift::abi::closure_capture_kind(&capture_ty);
+                    let env_ptr = self.temp();
+                    self.line(format!("  {env_ptr} = inttoptr i64 {env_raw} to ptr"));
+                    let slot_ptr = self.temp();
+                    self.line(format!(
+                        "  {slot_ptr} = getelementptr i8, ptr {env_ptr}, i64 {}",
+                        index * 16
+                    ));
+                    self.line(format!("  store i64 {kind}, ptr {slot_ptr}"));
+                    let value_ptr = self.temp();
+                    self.line(format!(
+                        "  {value_ptr} = getelementptr i8, ptr {env_ptr}, i64 {}",
+                        index * 16 + 8
+                    ));
+                    self.line(format!("  store i64 {raw}, ptr {value_ptr}"));
+                }
+                let handle = self.temp();
+                self.line(format!(
+                    "  {handle} = call i64 {}(i64 {function_raw}, i64 {env_raw}, i64 {env_bytes})",
+                    llvm_name("noctivue_rt_closure_new")
+                ));
+                self.store(*dst, "i64", &handle);
+                Ok(())
+            }
+            Instr::ClosureEnvGet {
+                dst,
+                env,
+                index,
+                ty,
+            } => {
+                let (_, env_raw) = self.load(*env)?;
+                let env_ptr = self.temp();
+                self.line(format!("  {env_ptr} = inttoptr i64 {env_raw} to ptr"));
+                let slot_ptr = self.temp();
+                self.line(format!(
+                    "  {slot_ptr} = getelementptr i8, ptr {env_ptr}, i64 {}",
+                    *index as usize * 16 + 8
+                ));
+                let raw = self.temp();
+                self.line(format!("  {raw} = load i64, ptr {slot_ptr}"));
+                let target_ty = llvm_ty(&ty.inner)?;
+                let value = self.ordered_value_from_i64(&raw, &ty.inner)?;
+                self.store(*dst, &target_ty, &value);
+                Ok(())
+            }
+            Instr::ClosureCall {
+                dst,
+                closure,
+                args,
+                ret_ty,
+            } => {
+                let (_, handle) = self.load(*closure)?;
+                let handle_ptr = self.temp();
+                self.line(format!("  {handle_ptr} = inttoptr i64 {handle} to ptr"));
+                let func_slot = self.temp();
+                let env_slot = self.temp();
+                self.line(format!(
+                    "  {func_slot} = getelementptr i8, ptr {handle_ptr}, i64 0"
+                ));
+                self.line(format!(
+                    "  {env_slot} = getelementptr i8, ptr {handle_ptr}, i64 8"
+                ));
+                let func_raw = self.temp();
+                let env_raw = self.temp();
+                self.line(format!("  {func_raw} = load i64, ptr {func_slot}"));
+                self.line(format!("  {env_raw} = load i64, ptr {env_slot}"));
+                let target = self.temp();
+                self.line(format!("  {target} = inttoptr i64 {func_raw} to ptr"));
+                let mut args_ir = vec![format!("i64 {env_raw}")];
+                for arg in args {
+                    let (ty, value) = self.load(*arg)?;
+                    args_ir.push(format!("{ty} {value}"));
+                }
+                if matches!(ret_ty.inner, Ty::Unit) {
+                    self.line(format!("  call void {target}({})", args_ir.join(", ")));
+                    self.store(*dst, "i8", "0");
+                } else {
+                    let ty = llvm_ty(&ret_ty.inner)?;
+                    let result = self.temp();
+                    self.line(format!(
+                        "  {result} = call {ty} {target}({})",
+                        args_ir.join(", ")
+                    ));
+                    self.store(*dst, &ty, &result);
+                }
+                Ok(())
+            }
+            Instr::ClosureRelease { closure } => {
+                let (_, handle) = self.load(*closure)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_closure_release")
+                ));
+                Ok(())
+            }
+            Instr::ClosureRetain { closure } => {
+                let (_, handle) = self.load(*closure)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_closure_retain")
+                ));
+                Ok(())
+            }
+            Instr::WeakRetain { weak } => {
+                let (_, handle) = self.load(*weak)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_weak_retain")
+                ));
+                Ok(())
+            }
+            Instr::UnownedRetain { unowned } => {
+                let (_, handle) = self.load(*unowned)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_unowned_retain")
+                ));
+                Ok(())
+            }
+            Instr::WeakRelease { weak } => {
+                let (_, handle) = self.load(*weak)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_weak_release")
+                ));
+                Ok(())
+            }
+            Instr::UnownedRelease { unowned } => {
+                let (_, handle) = self.load(*unowned)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_unowned_release")
+                ));
                 Ok(())
             }
             Instr::Move { dst, src } => {
@@ -831,22 +996,18 @@ impl<'a> FunctionEmitter<'a> {
             }
             Instr::ByteBuffer { dst, op, args, .. } => {
                 use crate::nir::instr::ByteBufferOp;
-                let op_code = match op {
-                    ByteBufferOp::New => 0,
-                    ByteBufferOp::Length => 1,
-                    ByteBufferOp::Capacity => 2,
-                    ByteBufferOp::Append => 3,
-                    ByteBufferOp::Get => 4,
-                    ByteBufferOp::Set => 5,
-                    ByteBufferOp::Snapshot => 6,
-                    ByteBufferOp::Release => 7,
-                };
+                let op_code = op.runtime_code();
                 let (handle, index, value) = match op {
                     ByteBufferOp::New => ("0".to_string(), self.load(args[0])?.1, "0".to_string()),
+                    ByteBufferOp::Clone => {
+                        (self.load(args[0])?.1, "0".to_string(), "0".to_string())
+                    }
                     ByteBufferOp::Length
                     | ByteBufferOp::Capacity
                     | ByteBufferOp::Snapshot
-                    | ByteBufferOp::Release => {
+                    | ByteBufferOp::Release
+                    | ByteBufferOp::ViewLength
+                    | ByteBufferOp::ViewRelease => {
                         (self.load(args[0])?.1, "0".to_string(), "0".to_string())
                     }
                     ByteBufferOp::Append => (
@@ -859,10 +1020,34 @@ impl<'a> FunctionEmitter<'a> {
                         self.load(args[1])?.1,
                         "0".to_string(),
                     ),
-                    ByteBufferOp::Set => (
+                    ByteBufferOp::ViewGet => (
+                        self.load(args[0])?.1,
+                        self.load(args[1])?.1,
+                        "0".to_string(),
+                    ),
+                    ByteBufferOp::Slice => (
                         self.load(args[0])?.1,
                         self.load(args[1])?.1,
                         self.load(args[2])?.1,
+                    ),
+                    ByteBufferOp::Align => (
+                        self.load(args[0])?.1,
+                        self.load(args[1])?.1,
+                        "0".to_string(),
+                    ),
+                    ByteBufferOp::Write { scalar, .. } => (
+                        self.load(args[0])?.1,
+                        "0".to_string(),
+                        self.ordered_value_to_i64(args[1], &scalar.ty())?,
+                    ),
+                    ByteBufferOp::Set | ByteBufferOp::Patch { .. } => (
+                        self.load(args[0])?.1,
+                        self.load(args[1])?.1,
+                        if let ByteBufferOp::Patch { scalar, .. } = op {
+                            self.ordered_value_to_i64(args[2], &scalar.ty())?
+                        } else {
+                            self.load(args[2])?.1
+                        },
                     ),
                 };
                 let result = self.temp();
@@ -871,6 +1056,105 @@ impl<'a> FunctionEmitter<'a> {
                     llvm_name("noctivue_rt_byte_buffer_op")
                 ));
                 self.store(*dst, "i64", &result);
+                Ok(())
+            }
+            Instr::OrderedCollection {
+                dst,
+                op,
+                args,
+                key_ty,
+                value_ty,
+                key_kind,
+                compare_func,
+                ty,
+                ..
+            } => {
+                use crate::nir::instr::OrderedCollectionOp as Op;
+                let zero = "0".to_string();
+                let (handle, key, value, index) = match op {
+                    Op::MapNew | Op::SetNew => {
+                        (zero.clone(), zero.clone(), zero.clone(), zero.clone())
+                    }
+                    Op::MapLength | Op::SetLength | Op::MapRelease | Op::SetRelease => (
+                        self.load(args[0])?.1,
+                        zero.clone(),
+                        zero.clone(),
+                        zero.clone(),
+                    ),
+                    Op::MapInsert => (
+                        self.load(args[0])?.1,
+                        self.ordered_value_to_i64(args[1], key_ty)?,
+                        self.ordered_value_to_i64(
+                            args[2],
+                            value_ty.as_ref().ok_or_else(|| {
+                                llvm_error("ordered Map insertion has no value type")
+                            })?,
+                        )?,
+                        zero.clone(),
+                    ),
+                    Op::SetInsert
+                    | Op::MapContains
+                    | Op::MapRemove
+                    | Op::SetContains
+                    | Op::SetRemove => (
+                        self.load(args[0])?.1,
+                        self.ordered_value_to_i64(args[1], key_ty)?,
+                        zero.clone(),
+                        zero.clone(),
+                    ),
+                    Op::MapGetOr => (
+                        self.load(args[0])?.1,
+                        self.ordered_value_to_i64(args[1], key_ty)?,
+                        self.ordered_value_to_i64(
+                            args[2],
+                            value_ty
+                                .as_ref()
+                                .ok_or_else(|| llvm_error("ordered Map get has no value type"))?,
+                        )?,
+                        zero.clone(),
+                    ),
+                    Op::MapKeyAt | Op::MapValueAt | Op::SetAt => (
+                        self.load(args[0])?.1,
+                        zero.clone(),
+                        zero.clone(),
+                        self.load(args[1])?.1,
+                    ),
+                };
+                let op_code = match op {
+                    Op::MapNew | Op::SetNew => 0,
+                    Op::MapLength | Op::SetLength => 1,
+                    Op::MapInsert | Op::SetInsert => 2,
+                    Op::MapContains | Op::SetContains => 3,
+                    Op::MapGetOr => 4,
+                    Op::MapRemove | Op::SetRemove => 5,
+                    Op::MapKeyAt | Op::SetAt => 6,
+                    Op::MapValueAt => 7,
+                    Op::MapRelease | Op::SetRelease => 8,
+                };
+                let comparator = if let Some(func_id) = compare_func {
+                    let target = self.function_names.get(func_id).ok_or_else(|| {
+                        llvm_error(format!(
+                            "ordered collection comparator function {func_id} is unresolved"
+                        ))
+                    })?;
+                    format!("ptrtoint (ptr {} to i64)", llvm_name(target))
+                } else {
+                    zero.clone()
+                };
+                let result = self.temp();
+                self.line(format!(
+                    "  {result} = call i64 {}(i64 {op_code}, i64 {handle}, i64 {key}, i64 {value}, i64 {index}, i64 {comparator}, i64 {key_kind})",
+                    llvm_name("noctivue_rt_ordered_map_op")
+                ));
+                let result_ty = match op {
+                    Op::MapKeyAt | Op::SetAt => key_ty,
+                    Op::MapValueAt => value_ty
+                        .as_ref()
+                        .ok_or_else(|| llvm_error("ordered Map value lookup has no value type"))?,
+                    _ => &ty.inner,
+                };
+                let result = self.ordered_value_from_i64(&result, result_ty)?;
+                self.store(*dst, llvm_ty(result_ty)?, &result);
                 Ok(())
             }
             Instr::HeapAlloc { dst, src, .. } => {
@@ -937,6 +1221,47 @@ impl<'a> FunctionEmitter<'a> {
                     "  call void {}(i64 {handle})",
                     llvm_name("noctivue_rt_arc_release")
                 ));
+                Ok(())
+            }
+            Instr::WeakCreate { dst, src, .. } => {
+                let (_, handle) = self.load(*src)?;
+                let weak = self.temp();
+                self.line(format!(
+                    "  {weak} = call i64 {}(i64 {handle})",
+                    llvm_name("noctivue_rt_weak_create")
+                ));
+                self.store(*dst, "i64", &weak);
+                Ok(())
+            }
+            Instr::WeakLoad { dst, src, .. } => {
+                let (_, handle) = self.load(*src)?;
+                let option = self.temp();
+                self.line(format!(
+                    "  {option} = call i64 {}(i64 {handle})",
+                    llvm_name("noctivue_rt_weak_load")
+                ));
+                self.store(*dst, "i64", &option);
+                Ok(())
+            }
+            Instr::UnownedCreate { dst, src, .. } => {
+                let (_, handle) = self.load(*src)?;
+                let unowned = self.temp();
+                self.line(format!(
+                    "  {unowned} = call i64 {}(i64 {handle})",
+                    llvm_name("noctivue_rt_unowned_create")
+                ));
+                self.store(*dst, "i64", &unowned);
+                Ok(())
+            }
+            Instr::UnownedLoad { dst, src, ty } => {
+                let (_, handle) = self.load(*src)?;
+                let packed = self.temp();
+                self.line(format!(
+                    "  {packed} = call i64 {}(i64 {handle})",
+                    llvm_name("noctivue_rt_unowned_load")
+                ));
+                let value = self.decode_i64(&ty.inner, &packed)?;
+                self.store(*dst, llvm_ty(&ty.inner)?, &value);
                 Ok(())
             }
             Instr::Add { dst, lhs, rhs, ty }
@@ -1451,7 +1776,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.store(dst, llvm_ty(ty)?, &result);
                 return Ok(());
             }
-            _ => unreachable!("emit_binary only handles binary arithmetic"),
+            _ => return Err(llvm_error(format!("invalid binary instruction `{instr}`"))),
         };
         let result = self.temp();
         self.line(format!("  {result} = {opcode} {ir_ty} {lhs}, {rhs}"));
@@ -2597,6 +2922,59 @@ impl<'a> FunctionEmitter<'a> {
         Ok((ty.to_string(), temp))
     }
 
+    fn ordered_value_to_i64(&mut self, id: ValueId, ty: &Ty) -> Result<String, BackendError> {
+        let (source_ty, value) = self.load(id)?;
+        if source_ty == "i64" {
+            return Ok(value);
+        }
+        let converted = self.temp();
+        let operation = match source_ty.as_str() {
+            "i1" | "i8" | "i16" | "i32" if ty.is_signed_integer() => {
+                format!("sext {source_ty} {value} to i64")
+            }
+            "i1" | "i8" | "i16" | "i32" => format!("zext {source_ty} {value} to i64"),
+            "float" => {
+                let wide = self.temp();
+                self.line(format!("  {wide} = fpext float {value} to double"));
+                format!("bitcast double {wide} to i64")
+            }
+            "double" => format!("bitcast double {value} to i64"),
+            "ptr" => format!("ptrtoint ptr {value} to i64"),
+            _ => {
+                return Err(llvm_error(format!(
+                    "ordered collection cannot encode `{ty}` as an i64 value"
+                )))
+            }
+        };
+        self.line(format!("  {converted} = {operation}"));
+        Ok(converted)
+    }
+
+    fn ordered_value_from_i64(&mut self, value: &str, ty: &Ty) -> Result<String, BackendError> {
+        let target_ty = llvm_ty(ty)?;
+        if target_ty == "i64" {
+            return Ok(value.to_string());
+        }
+        let converted = self.temp();
+        let operation = match target_ty {
+            "i1" | "i8" | "i16" | "i32" => format!("trunc i64 {value} to {target_ty}"),
+            "float" => {
+                let wide = self.temp();
+                self.line(format!("  {wide} = bitcast i64 {value} to double"));
+                format!("fptrunc double {wide} to float")
+            }
+            "double" => format!("bitcast i64 {value} to double"),
+            "ptr" => format!("inttoptr i64 {value} to ptr"),
+            _ => {
+                return Err(llvm_error(format!(
+                    "ordered collection cannot decode i64 as `{ty}`"
+                )))
+            }
+        };
+        self.line(format!("  {converted} = {operation}"));
+        Ok(converted)
+    }
+
     fn store(&mut self, id: ValueId, ty: &str, value: &str) {
         self.line(format!("  store {ty} {value}, ptr %v{}", id.0));
     }
@@ -2687,6 +3065,12 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::ClosureNew { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
+                Instr::ClosureCall { dst, ret_ty, .. } => {
+                    types.insert(*dst, ret_ty.inner.clone());
+                }
+                Instr::ClosureEnvGet { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
                 Instr::CallIndirect { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
@@ -2696,7 +3080,12 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 | Instr::RawAlloc { dst, ty, .. }
                 | Instr::RawRealloc { dst, ty, .. }
                 | Instr::ByteBuffer { dst, ty, .. }
+                | Instr::OrderedCollection { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
+                | Instr::WeakCreate { dst, ty, .. }
+                | Instr::WeakLoad { dst, ty, .. }
+                | Instr::UnownedCreate { dst, ty, .. }
+                | Instr::UnownedLoad { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
@@ -2870,6 +3259,15 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::StaticLoad { .. }
             | Instr::StaticStore { .. }
             | Instr::ArcRelease { .. }
+            | Instr::WeakCreate { .. }
+            | Instr::WeakLoad { .. }
+            | Instr::UnownedCreate { .. }
+            | Instr::UnownedLoad { .. }
+            | Instr::ClosureRetain { .. }
+            | Instr::WeakRetain { .. }
+            | Instr::UnownedRetain { .. }
+            | Instr::WeakRelease { .. }
+            | Instr::UnownedRelease { .. }
             | Instr::Add { .. }
             | Instr::Sub { .. }
             | Instr::PointerOffset { .. }
@@ -2889,6 +3287,9 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::FuncRef { .. }
             | Instr::CallIndirect { .. }
             | Instr::ClosureNew { .. }
+            | Instr::ClosureCall { .. }
+            | Instr::ClosureEnvGet { .. }
+            | Instr::ClosureRelease { .. }
             | Instr::StackAlloc { .. }
             | Instr::Load { .. }
             | Instr::Store { .. }
@@ -2896,6 +3297,7 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::RawRealloc { .. }
             | Instr::RawFree { .. }
             | Instr::ByteBuffer { .. }
+            | Instr::OrderedCollection { .. }
             | Instr::StructNew { .. }
             | Instr::EnumTag { .. }
             | Instr::EnumPayload { .. }
