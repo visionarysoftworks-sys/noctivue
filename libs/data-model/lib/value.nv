@@ -238,34 +238,45 @@ derive as_object(value: Value) -> Result[[Field], String]:
 ## The value of object `key`, or `None` when `value` is not an object or the
 ## key is absent. The first occurrence wins; duplicate keys are possible in a
 ## hand-built object and are reported by `validate`.
-export fn get(value: Value, key: String) -> Option[Value]:
-    match value:
-        Object(fields):
-            var found: Option[Value] = None; var done = false
-            for entry in fields:
-                if !done:
-                    if entry.key == key:
-                        let inner = entry.value; found = Some(inner); done = true
-            found
-        _: None
+derive get(value: Value, key: String) -> Option[Value]:
+    route value: {
+        Value.Object(fields): get_field(fields, key)
+        otherwise: Option.None
+    }
+
+derive get_field(fields: [Field], key: String) -> Option[Value]:
+    var i: 0
+    while i < fields.length:
+        if fields[i].key == key:
+            return Option.Some(value: fields[i].value)
+        i: i + 1
+    Option.None
 
 ## Element `i` of an array, or `None` when `value` is not an array or `i` is
 ## out of range (negative included).
-export fn index(value: Value, i: Int) -> Option[Value]:
-    match value:
-        Array(items):
-            if i < 0 || i >= items.length:
-                None
-            else:
-                let item = items[i]; Some(item)
-        _: None
+derive index(value: Value, i: Int) -> Option[Value]:
+    route value: {
+        Value.Array(items): item_at(items, i)
+        otherwise: Option.None
+    }
+
+derive item_at(items: [Value], i: Int) -> Option[Value]:
+    if i < 0 || i >= items.length:
+        Option.None
+    else:
+        let item: items[i]
+        Option.Some(value: item)
 
 ## Object fields in document order; empty for every other kind.
-export fn entries(value: Value) -> [Field]:
-    match value:
-        Object(fields): fields
-        _:
-            let empty: [Field] = []; empty
+derive entries(value: Value) -> [Field]:
+    route value: {
+        Value.Object(fields): fields
+        otherwise: no_fields()
+    }
+
+derive no_fields() -> [Field]:
+    let empty: [Field] = []
+    empty
 
 ## Container size, or 0 for a scalar:
 ##
@@ -274,16 +285,17 @@ export fn entries(value: Value) -> [Field]:
 ## - bytes: number of bytes;
 ## - text: number of `Char` values (not UTF-8 bytes);
 ## - null/bool/int/float: 0.
-export fn length(value: Value) -> Int:
-    match value:
-        Text(s): text::char_count(s)
-        Bytes(items): items.length
-        Array(items): items.length
-        Object(fields): fields.length
-        _: 0
+derive length(value: Value) -> Int:
+    route value: {
+        Value.Text(s): text::char_count(s)
+        Value.Bytes(items): items.length
+        Value.Array(items): items.length
+        Value.Object(fields): fields.length
+        otherwise: 0
+    }
 
 ## True when [`length`] is 0: an empty container or any scalar.
-export fn is_empty(value: Value) -> Bool:
+derive is_empty(value: Value) -> Bool:
     length(value) == 0
 
 # ── structural equality ───────────────────────────────────────────────────

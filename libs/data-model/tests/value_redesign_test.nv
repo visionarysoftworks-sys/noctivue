@@ -24,4 +24,22 @@ shift main():
             assert(message == "as_int: expected int, got text", "as_int error")
         }
     }
+    let record: value::object_value([value::field("n", integer)])
+    let found: value::get(record, "n")
+    route found: {
+        Option.Some(value: item): {
+            route value::as_int(item): {
+                Result.Ok(value: n): assert(n == 1, "get returns the first matching value")
+                Result.Err(error: message): assert(false, message)
+            }
+        }
+        Option.None(): assert(false, "get finds the existing key")
+    }
+    let indexed: value::index(value::array_value([integer, boolean]), 1)
+    route indexed: {
+        Option.Some(value: item): assert(value::is_bool(item), "index returns the requested item")
+        Option.None(): assert(false, "index finds the item")
+    }
+    assert(value::length(value::text_value("aé")) == 2, "text length counts characters")
+    assert(value::entries(integer).length == 0, "entries is empty for scalars")
     println("value redesign: ok")
