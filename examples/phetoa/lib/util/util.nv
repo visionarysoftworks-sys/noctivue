@@ -1,2 +1,2 @@
-export fn shout(text: String) -> String:
+derive shout(text: String) -> String:
     text + "!"

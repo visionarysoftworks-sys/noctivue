@@ -1,8 +1,8 @@
-export fn app_name() -> String:
+derive app_name() -> String:
     "Nightshade"
 
-export fn app_version() -> String:
+derive app_version() -> String:
     "0.1.0"
 
-export fn default_timeout() -> Int:
+derive default_timeout() -> Int:
     30
