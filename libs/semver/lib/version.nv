@@ -299,27 +299,25 @@ export fn parse_core(s: String, start: Int, end: Int) -> Result<Version, String>
 /// `stop`, or `""` when `dash` is -1. Validation is the spec's: dotted
 /// identifiers of alphanumerics and hyphens, and no leading zero in a
 /// wholly-numeric identifier.
-export fn parse_pre(s: String, dash: Int, stop: Int) -> Result<String, String>:
+derive parse_pre(s: String, dash: Int, stop: Int) -> Result<String, String>:
     if dash < 0:
-        Ok("")
+        Result.Ok(value: "")
+    else if valid_dotted_idents(s, dash + 1, stop, true) == false:
+        Result.Err(error: "bad pre-release (expected dotted alphanumerics and hyphens, no leading zero): {s}")
     else:
-        if valid_dotted_idents(s, dash + 1, stop, true) == false:
-            Err("bad pre-release (expected dotted alphanumerics and hyphens, no leading zero): {s}")
-        else:
-            Ok(copy_range(s, dash + 1, stop))
+        Result.Ok(value: copy_range(s, dash + 1, stop))
 
 /// INTERNAL — the build-metadata text for a `+` at `plus` running to
 /// the end of the string, or `""` when `plus` is -1. Same identifier
 /// class as a pre-release, but a numeric identifier may carry a
 /// leading zero.
-export fn parse_build(s: String, plus: Int) -> Result<String, String>:
+derive parse_build(s: String, plus: Int) -> Result<String, String>:
     if plus < 0:
-        Ok("")
+        Result.Ok(value: "")
+    else if valid_dotted_idents(s, plus + 1, s.length, false) == false:
+        Result.Err(error: "bad build metadata (expected dot-separated alphanumerics and hyphens): {s}")
     else:
-        if valid_dotted_idents(s, plus + 1, s.length, false) == false:
-            Err("bad build metadata (expected dot-separated alphanumerics and hyphens): {s}")
-        else:
-            Ok(copy_range(s, plus + 1, s.length))
+        Result.Ok(value: copy_range(s, plus + 1, s.length))
 
 // ── public API ──────────────────────────────────────────────────────────────
 /// Parse `MAJOR.MINOR.PATCH[-pre-release][+build-metadata]`.
