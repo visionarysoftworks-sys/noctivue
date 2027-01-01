@@ -16,6 +16,9 @@ pub struct Module {
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub traits: Vec<Trait>,
+    /// Concrete trait method implementations available to native lowering,
+    /// indexed by trait, receiver type, and method name.
+    pub trait_impl_methods: Vec<TraitImplMethod>,
     pub constants: Vec<Const>,
     pub statics: Vec<Static>,
     pub functions: Vec<Function>,
@@ -33,6 +36,7 @@ impl Module {
             structs: Vec::new(),
             enums: Vec::new(),
             traits: Vec::new(),
+            trait_impl_methods: Vec::new(),
             constants: Vec::new(),
             statics: Vec::new(),
             functions: Vec::new(),
@@ -43,6 +47,14 @@ impl Module {
             native_link_libraries: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitImplMethod {
+    pub trait_name: String,
+    pub receiver_ty: Ty,
+    pub method_name: String,
+    pub function_name: String,
 }
 
 // ── Nominal types ─────────────────────────────────────────────────────────────
@@ -89,6 +101,9 @@ pub struct Static {
 #[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
+    /// Generic parameters and their trait bounds, retained from the source
+    /// declaration for specialization and diagnostics.
+    pub generic_params: Vec<crate::ast::GenericParam>,
     pub params: Vec<(String, Ty)>,
     pub return_ty: Ty,
     pub body: Vec<TypedStmt>,
