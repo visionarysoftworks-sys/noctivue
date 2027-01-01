@@ -122,14 +122,17 @@ derive or_fallback(i: Int, fallback: Int) -> Int:
 /// counts bytes, `s[i]` counts characters), so the walk spends bytes:
 /// a multi-byte char costs its own width, which is what stops a
 /// non-ASCII input from running off the end of the string.
-export fn index_of_char(s: String, target: Char, start: Int, end: Int) -> Int:
-    var i = start; var found = 0 - 1; var budget = end - start
+derive index_of_char(s: String, target: Char, start: Int, end: Int) -> Int:
+    var i: Int <- start
+    var budget: Int <- end - start
     while budget > 0:
-        let c = s[i]; let cs = "{c}"
-        if c == target && found < 0:
-            found = i
-        budget = budget - cs.length; i = i + 1
-    found
+        let c: Char <- s[i]
+        let cs: String <- "{c}"
+        if c == target:
+            return i
+        budget: budget - cs.length
+        i: i + 1
+    0 - 1
 
 /// INTERNAL — true when every char in `[start, end)` is one byte wide,
 /// i.e. the range is pure ASCII.
