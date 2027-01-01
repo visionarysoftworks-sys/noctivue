@@ -1,0 +1,305 @@
+// Ledger (record and replay) and runtime statistics.
+// NOCT_RECORD=<file> records every outside effect. NOCT_REPLAY=<file> feeds
+// the recorded inputs back, performs no real effect except console output,
+// and stops at the first difference. Logs are NOT encrypted: they contain
+// file contents and environment values the program read.
+// Mode (offset 128): 0 off, 1 record, 2 replay.
+
+extern "C" fn GetEnvironmentVariableW(name: Int, buf: Int, size: Int32) -> Int32
+extern "C" fn CreateFileW(path: Int, access: UInt32, share: UInt32, security: Int, disposition: UInt32, flags: UInt32, template: Int) -> Int
+extern "C" fn ReadFile(handle: Int, buf: Int, len: Int32, got: Int, overlapped: Int) -> Int32
+extern "C" fn GetFileSizeEx(handle: Int, size: Int) -> Int32
+extern "C" fn CloseHandle(handle: Int) -> Int32
+extern "C" fn GetModuleFileNameW(module: Int, buf: Int, size: Int32) -> Int32
+
+fn literal(text: String) -> Int:
+    var s = 0
+    unsafe:
+        s = noct_addr(text)
+    s
+
+// FNV-1a, 64 bit wrapping.
+fn mix(seed: Int, data: Int, len: Int) -> Int:
+    if rd(globals() + 128) == 0:
+        return 0
+    var h = seed
+    var i = 0
+    while i < len:
+        h = (h ^ rd8(data + i)) * 1099511628211
+        i += 1
+    h
+
+fn hash_int(v: Int) -> Int:
+    if rd(globals() + 128) == 0:
+        return 0
+    (1469598103934665603 ^ v) * 1099511628211
+
+fn str_hash(s: Int) -> Int:
+    mix(hash_int(str_len(s)), str_data(s), str_len(s))
+
+fn replaying() -> Bool:
+    rd(globals() + 128) == 2
+
+fn file_open(wpath: Int, write: Bool) -> Int:
+    var h = 0
+    unsafe:
+        if write:
+            h = CreateFileW(wpath, 1073741824 as UInt32, 1 as UInt32, 0, 2 as UInt32, 128 as UInt32, 0)
+        else:
+            h = CreateFileW(wpath, 2147483648 as UInt32, 7 as UInt32, 0, 3 as UInt32, 128 as UInt32, 0)
+    h
+
+fn file_close(h: Int):
+    unsafe:
+        let ignored = CloseHandle(h)
+
+fn file_write_all(h: Int, data: Int, len: Int) -> Bool:
+    let cell = mem_new(8)
+    var done = 0
+    var ok = true
+    while done < len && ok:
+        var chunk = len - done
+        if chunk > 1048576:
+            chunk = 1048576
+        wr(cell, 0)
+        var r = 0
+        unsafe:
+            r = WriteFile(h, data + done, chunk as Int32, cell, 0) as Int
+        if r == 0 || rd32(cell) == 0:
+            ok = false
+        else:
+            done += rd32(cell)
+    mem_free(cell)
+    ok
+
+// Reads a whole open file into a new buffer. out receives (buffer, length).
+fn file_read_all(h: Int, out: Int) -> Bool:
+    var ok = 0
+    unsafe:
+        ok = GetFileSizeEx(h, out + 8) as Int
+    if ok == 0:
+        return false
+    let size = rd(out + 8)
+    let buf = mem_new(size)
+    let cell = mem_new(8)
+    var done = 0
+    var more = true
+    while done < size && more:
+        var chunk = size - done
+        if chunk > 1048576:
+            chunk = 1048576
+        wr(cell, 0)
+        var r = 0
+        unsafe:
+            r = ReadFile(h, buf + done, chunk as Int32, cell, 0) as Int
+        if r == 0:
+            mem_free(cell)
+            mem_free(buf)
+            return false
+        if rd32(cell) == 0:
+            more = false
+        else:
+            done += rd32(cell)
+    mem_free(cell)
+    wr(out, buf)
+    wr(out + 8, done)
+    true
+
+// Value of an environment variable as a String, or 0 when it is not set.
+fn env_read(name: Int) -> Int:
+    let wname = wide(name)
+    let buf = mem_new(65536)
+    var n = 0
+    var error = 0
+    unsafe:
+        SetLastError(0 as UInt32)
+        n = GetEnvironmentVariableW(wname, buf, 32767 as Int32) as Int
+        error = GetLastError() as Int
+    var result = 0
+    if n < 32767 && !(n == 0 && error == 203):
+        result = from_wide(buf, n)
+    mem_free(wname)
+    mem_free(buf)
+    result
+
+fn ledger_abort(text: String):
+    wr(globals() + 128, 0)
+    write_lit(0 - 12, "noctivue: replay: ")
+    write_lit(0 - 12, text)
+    newline(0 - 12)
+    die(3 as Int32)
+
+// Hash of this executable, so a log is only replayed by the build that made it.
+fn build_hash() -> Int:
+    let path = mem_new(65536)
+    unsafe:
+        let n = GetModuleFileNameW(0, path, 32767 as Int32)
+    let h = file_open(path, false)
+    let out = mem_new(16)
+    var result = 0
+    if h != 0 - 1 && file_read_all(h, out):
+        let mode = rd(globals() + 128)
+        wr(globals() + 128, 1)
+        result = mix(1469598103934665603, rd(out), rd(out + 8))
+        wr(globals() + 128, mode)
+        mem_free(rd(out))
+    if h != 0 - 1:
+        file_close(h)
+    mem_free(out)
+    mem_free(path)
+    result
+
+fn ledger_start():
+    let g = globals()
+    let record = env_read(literal("NOCT_RECORD"))
+    let replay = env_read(literal("NOCT_REPLAY"))
+    if replay != 0 && str_len(replay) > 0:
+        let w = wide(replay)
+        let h = file_open(w, false)
+        let out = mem_new(16)
+        if h == 0 - 1 || !file_read_all(h, out):
+            ledger_abort("cannot read the log")
+        file_close(h)
+        let data = rd(out)
+        let size = rd(out + 8)
+        if size < 24 || rd(data) != 1196185166 || rd(data + 8) != 1:
+            ledger_abort("not a version 1 log")
+        if rd(data + 16) != build_hash():
+            ledger_abort("the log was recorded by a different build")
+        wr(g + 144, data + 24)
+        wr(g + 152, data + size)
+        wr(g + 128, 2)
+    else:
+        if record != 0 && str_len(record) > 0:
+            let w = wide(record)
+            let h = file_open(w, true)
+            if h == 0 - 1:
+                ledger_abort("cannot create the log")
+            let head = mem_new(24)
+            wr(head, 1196185166)
+            wr(head + 8, 1)
+            wr(head + 16, build_hash())
+            if !file_write_all(h, head, 24):
+                ledger_abort("cannot write the log")
+            wr(g + 136, h)
+            wr(g + 128, 1)
+
+// Record: op, argument hash, payload length, payload, checksum.
+fn record_put(op: Int, key: Int, data: Int, len: Int):
+    let g = globals()
+    let buf = mem_new(32 + len)
+    wr(buf, op)
+    wr(buf + 8, key)
+    wr(buf + 16, len)
+    mem_copy(buf + 24, data, len)
+    wr(buf + 24 + len, mix(1469598103934665603, buf, 24 + len))
+    if !file_write_all(rd(g + 136), buf, 32 + len):
+        ledger_abort("cannot write the log")
+    mem_free(buf)
+
+// Returns the address of the next record after checking it. Call with the
+// ledger lock held.
+fn replay_next(op: Int, key: Int) -> Int:
+    let g = globals()
+    let at = rd(g + 144)
+    let end = rd(g + 152)
+    if at + 32 > end:
+        ledger_abort("the log ended before the program did")
+    let len = rd(at + 16)
+    if len < 0 || len > end - at - 32:
+        ledger_abort("the log is damaged")
+    if rd(at + 24 + len) != mix(1469598103934665603, at, 24 + len):
+        ledger_abort("the log is damaged")
+    if rd(at) != op || rd(at + 8) != key:
+        ledger_abort("the program diverged from the recording")
+    wr(g + 144, at + 32 + len)
+    at
+
+// An effect with no input: record it, or check it against the recording.
+fn event(op: Int, key: Int, data: Int, len: Int):
+    let mode = rd(globals() + 128)
+    if mode == 0:
+        return
+    lock(160)
+    if mode == 1:
+        record_put(op, key, data, len)
+    else:
+        let ignored = replay_next(op, key)
+    unlock(160)
+
+fn record_int(op: Int, key: Int, value: Int):
+    if rd(globals() + 128) != 1:
+        return
+    let cell = mem_new(8)
+    wr(cell, value)
+    event(op, key, cell, 8)
+    mem_free(cell)
+
+fn replay_int(op: Int, key: Int) -> Int:
+    lock(160)
+    let at = replay_next(op, key)
+    if rd(at + 16) != 8:
+        ledger_abort("the log is damaged")
+    let v = rd(at + 24)
+    unlock(160)
+    v
+
+// ---- statistics: NOCT_STATS=1 prints one JSON line to stderr at exit ----
+// 0 objects, 1 strings, 2 appends, 3 bytes copied by append, 4 concats,
+// 5 bytes copied by concat, 6 ARC allocations, 7 ARC frees.
+fn count(which: Int, amount: Int):
+    let g = globals()
+    if rd(g + 184) != 0:
+        lock(24)
+        let at = g + 192 + which * 8
+        wr(at, rd(at) + amount)
+        unlock(24)
+
+// Prints <separator>"<name>":<value>. Quotes and braces are written as bytes
+// because string literals treat braces as interpolation.
+fn put(byte: Int):
+    let cell = mem_new(8)
+    wr8(cell, byte)
+    write_bytes(0 - 12, cell, 1)
+    mem_free(cell)
+
+fn stat(separator: Int, name: String, which: Int):
+    put(separator)
+    put(34)
+    write_lit(0 - 12, name)
+    put(34)
+    write_lit(0 - 12, ":")
+    let s = noctivue_rt_str_from_int(rd(globals() + 192 + which * 8))
+    write_bytes(0 - 12, str_data(s), str_len(s))
+
+fn stats_report():
+    let g = globals()
+    if rd(g + 184) == 0:
+        return
+    wr(g + 184, 0)
+    stat(123, "objects", 0)
+    stat(44, "strings", 1)
+    stat(44, "appends", 2)
+    stat(44, "append_bytes_copied", 3)
+    stat(44, "concats", 4)
+    stat(44, "concat_bytes_copied", 5)
+    stat(44, "arc_allocs", 6)
+    stat(44, "arc_frees", 7)
+    put(125)
+    newline(0 - 12)
+
+export extern "C" fn noctivue_rt_init():
+    let flag = env_read(literal("NOCT_STATS"))
+    ledger_start()
+    if flag != 0 && str_len(flag) > 0:
+        wr(globals() + 184, 1)
+
+export extern "C" fn noctivue_rt_exit(code: Int):
+    stats_report()
+    if rd(globals() + 128) == 1:
+        record_int(99, 0, code)
+    if rd(globals() + 128) == 2:
+        if replay_int(99, 0) != code:
+            ledger_abort("the exit code differs from the recording")
+    unsafe:
+        ExitProcess(code as Int32)

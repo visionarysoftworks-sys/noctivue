@@ -1,0 +1,20 @@
+fn show(r: Result<String, String>):
+    match r:
+        Ok(t): print("ok:{t};")
+        Err(e): print("err;")
+
+fn main():
+    var xs = [1, 2, 3]
+    xs = list_append_builtin(xs, 4)
+    print("list:{xs.length}:{xs[3]};float:{0.1 + 0.2};neg:{-7 / 2};text:é λ;")
+    match fs_write_text("smoke.txt", "héllo"):
+        Ok(u): print("wrote;")
+        Err(e): print("err;")
+    show(fs_read_text("smoke.txt"))
+    show(fs_read_text("no-such-file.txt"))
+    env_set_builtin("NV_SMOKE", "yes")
+    match env_get_builtin("NV_SMOKE"):
+        Some(v): print("env:{v};")
+        None: print("none;")
+    let now = time_unix_ms_builtin()
+    print("time:{now > 1700000000000};")

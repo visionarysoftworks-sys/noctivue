@@ -1,0 +1,150 @@
+export extern "C" fn noctivue_rt_str_from_parts(ptr: Int, len: Int) -> Int:
+    str_new(ptr, len)
+
+export extern "C" fn noctivue_rt_str_from_str(s: Int) -> Int:
+    s
+
+export extern "C" fn noctivue_rt_str_from_bool(v: Bool) -> Int:
+    var s = 0
+    unsafe:
+        if v:
+            s = noct_addr("true")
+        else:
+            s = noct_addr("false")
+    s
+
+export extern "C" fn noctivue_rt_str_from_int(v: Int) -> Int:
+    let buf = mem_new(32)
+    var pos = 32
+    // Work with a non-positive value so the minimum integer does not overflow.
+    var n = v
+    if n > 0:
+        n = 0 - n
+    var more = true
+    while more:
+        pos -= 1
+        wr8(buf + pos, 48 - (n % 10))
+        n = n / 10
+        more = n != 0
+    if v < 0:
+        pos -= 1
+        wr8(buf + pos, 45)
+    let s = str_new(buf + pos, 32 - pos)
+    mem_free(buf)
+    s
+
+fn char_string(cp: Int) -> Int:
+    let buf = mem_new(8)
+    let n = utf8_put(buf, cp)
+    let s = str_new(buf, n)
+    mem_free(buf)
+    s
+
+export extern "C" fn noctivue_rt_str_from_char(v: Int32) -> Int:
+    let cp = v as Int
+    if !is_scalar(cp):
+        trap("invalid Unicode scalar passed as Char")
+    char_string(cp)
+
+fn join(a: Int, alen: Int, b: Int, blen: Int) -> Int:
+    let s = str_blank(alen + blen)
+    if alen + blen > 0:
+        mem_copy(rd(s), a, alen)
+        mem_copy(rd(s) + alen, b, blen)
+    s
+
+export extern "C" fn noctivue_rt_str_concat(a: Int, b: Int) -> Int:
+    count(4, 1)
+    count(5, str_len(a) + str_len(b))
+    join(str_data(a), str_len(a), str_data(b), str_len(b))
+
+export extern "C" fn noctivue_rt_string_eq(a: Int, b: Int) -> Int:
+    if a == b:
+        return 1
+    if a == 0 || b == 0:
+        return 0
+    let len = str_len(a)
+    if len != str_len(b):
+        return 0
+    var i = 0
+    while i < len:
+        if rd8(str_data(a) + i) != rd8(str_data(b) + i):
+            return 0
+        i += 1
+    1
+
+export extern "C" fn noctivue_rt_strlen(s: Int) -> Int:
+    var n = 0
+    while n < str_len(s):
+        if rd8(str_data(s) + n) == 0:
+            return n
+        n += 1
+    n
+
+export extern "C" fn noctivue_rt_string_char_at(s: Int, index: Int) -> Int32:
+    if s == 0:
+        trap("string index on a null header")
+    let len = str_len(s)
+    if index < 0 || len == 0:
+        trap("string index out of bounds")
+    let data = str_data(s)
+    var i = 0
+    var seen = 0
+    var found = 0 - 1
+    while i < len && found < 0:
+        let step = utf8_next(data, len, i)
+        if step < 0:
+            trap("invalid UTF-8 string")
+        if seen == index:
+            found = step & 2097151
+        seen += 1
+        i += step >> 21
+    if found < 0:
+        trap("string index out of bounds")
+    found as Int32
+
+export extern "C" fn noctivue_rt_string_push(s: Int, c: Int) -> Int:
+    if s == 0:
+        return str_new(0, 0)
+    let cp = c & 4294967295
+    if !is_scalar(cp):
+        trap("invalid Unicode scalar value")
+    let buf = mem_new(8)
+    let n = utf8_put(buf, cp)
+    let out = join(str_data(s), str_len(s), buf, n)
+    mem_free(buf)
+    out
+
+// Removes the final CHARACTER, as RUNTIME_ABI.md states. The Rust runtime
+// removes one byte, which corrupts non-ASCII strings (see GUIDE.md).
+export extern "C" fn noctivue_rt_string_pop(s: Int) -> Int:
+    var n = str_len(s)
+    if n == 0:
+        return str_new(0, 0)
+    n -= 1
+    while n > 0 && (rd8(str_data(s) + n) & 192) == 128:
+        n -= 1
+    str_new(str_data(s), n)
+
+export extern "C" fn noctivue_rt_string_to_cstr(s: Int) -> Int:
+    if s == 0:
+        return 0
+    let len = str_len(s)
+    let out = mem_new(len + 1)
+    mem_copy(out, str_data(s), len)
+    out
+
+export extern "C" fn noctivue_rt_cstr_free(p: Int):
+    mem_free(p)
+
+export extern "C" fn noctivue_rt_char_eq(a: Int, b: Int) -> Int:
+    if a == b:
+        1
+    else:
+        0
+
+export extern "C" fn noctivue_rt_char_gt(a: Int, b: Int) -> Bool:
+    a > b
+
+export extern "C" fn noctivue_rt_char_le(a: Int, b: Int) -> Bool:
+    a <= b

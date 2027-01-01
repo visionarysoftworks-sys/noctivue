@@ -59,15 +59,20 @@ use super::abi::{
     NOCTIVUE_RT_ARC_ALLOC, NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN,
     NOCTIVUE_RT_ARGS, NOCTIVUE_RT_BYTE_BUFFER_OP, NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV,
     NOCTIVUE_RT_CHECKED_SREM, NOCTIVUE_RT_CHECKED_UDIV, NOCTIVUE_RT_CHECKED_UREM,
-    NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_EXIT, NOCTIVUE_RT_FREE_BYTES, NOCTIVUE_RT_FREM,
-    NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_FS_READ_BYTES, NOCTIVUE_RT_FS_WRITE_BYTES,
-    NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
-    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
-    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_REALLOC_BYTES, NOCTIVUE_RT_SLEEP_MS,
-    NOCTIVUE_RT_STATIC_LOAD, NOCTIVUE_RT_STATIC_STORE, NOCTIVUE_RT_STRING_CHAR_AT,
-    NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL,
-    NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT,
-    NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
+    NOCTIVUE_RT_CLOSURE_ENV, NOCTIVUE_RT_CLOSURE_FUNC, NOCTIVUE_RT_CLOSURE_NEW,
+    NOCTIVUE_RT_CLOSURE_RELEASE, NOCTIVUE_RT_CLOSURE_RETAIN, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_EXIT,
+    NOCTIVUE_RT_FREE_BYTES, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS, NOCTIVUE_RT_FS_READ_BYTES,
+    NOCTIVUE_RT_FS_WRITE_BYTES, NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN,
+    NOCTIVUE_RT_IO_WRITE, NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET,
+    NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_ORDERED_MAP_OP, NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT,
+    NOCTIVUE_RT_REALLOC_BYTES, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD,
+    NOCTIVUE_RT_STATIC_STORE, NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ,
+    NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR,
+    NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS,
+    NOCTIVUE_RT_UNOWNED_CREATE, NOCTIVUE_RT_UNOWNED_LOAD, NOCTIVUE_RT_UNOWNED_RELEASE,
+    NOCTIVUE_RT_UNOWNED_RETAIN, NOCTIVUE_RT_WEAK_CREATE, NOCTIVUE_RT_WEAK_LOAD,
+    NOCTIVUE_RT_WEAK_RELEASE, NOCTIVUE_RT_WEAK_RETAIN, NOCTIVUE_RUNTIME_IMPORTS,
+    RUNTIME_IMPORTS,
 };
 use super::lower::{
     cast_value, clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr,
@@ -143,49 +148,63 @@ impl From<std::io::Error> for CompileError {
 /// this by construction, so a missing row is a compile error here, not a
 /// link error later.
 pub struct RtIds {
-    pub alloc: ClifFuncId,
-    pub alloc_bytes: ClifFuncId,
-    pub realloc_bytes: ClifFuncId,
-    pub free_bytes: ClifFuncId,
-    pub byte_buffer_op: ClifFuncId,
-    pub arc_alloc: ClifFuncId,
-    pub arc_retain: ClifFuncId,
-    pub arc_load: ClifFuncId,
-    pub arc_release: ClifFuncId,
-    pub static_load: ClifFuncId,
-    pub static_store: ClifFuncId,
-    pub list_get: ClifFuncId,
-    pub string_char_at: ClifFuncId,
-    pub list_append: ClifFuncId,
-    pub print: ClifFuncId,
-    pub panic: ClifFuncId,
-    pub str_from_parts: ClifFuncId,
-    pub str_from_int: ClifFuncId,
-    pub str_from_float: ClifFuncId,
-    pub str_from_bool: ClifFuncId,
-    pub str_from_char: ClifFuncId,
-    pub str_concat: ClifFuncId,
-    pub sleep_ms: ClifFuncId,
-    pub exit: ClifFuncId,
-    pub args: ClifFuncId,
-    pub fs_exists: ClifFuncId,
-    pub fs_read_bytes: ClifFuncId,
-    pub fs_write_bytes: ClifFuncId,
-    pub io_write: ClifFuncId,
-    pub io_writeln: ClifFuncId,
-    pub env_set: ClifFuncId,
-    pub log_emit: ClifFuncId,
-    pub http_server_register: ClifFuncId,
-    pub http_server_shutdown: ClifFuncId,
-    pub checked_sdiv: ClifFuncId,
-    pub checked_udiv: ClifFuncId,
-    pub checked_srem: ClifFuncId,
-    pub checked_urem: ClifFuncId,
-    pub frem: ClifFuncId,
-    pub dashboard_echo: ClifFuncId,
-    pub dashboard_arith: ClifFuncId,
-    pub string_eq: ClifFuncId,
-    pub char_eq: ClifFuncId,
+    pub alloc: Option<ClifFuncId>,
+    pub alloc_bytes: Option<ClifFuncId>,
+    pub closure_new: Option<ClifFuncId>,
+    pub closure_release: Option<ClifFuncId>,
+    pub closure_retain: Option<ClifFuncId>,
+    pub closure_func: Option<ClifFuncId>,
+    pub closure_env: Option<ClifFuncId>,
+    pub realloc_bytes: Option<ClifFuncId>,
+    pub free_bytes: Option<ClifFuncId>,
+    pub byte_buffer_op: Option<ClifFuncId>,
+    pub ordered_map_op: Option<ClifFuncId>,
+    pub arc_alloc: Option<ClifFuncId>,
+    pub arc_retain: Option<ClifFuncId>,
+    pub arc_load: Option<ClifFuncId>,
+    pub arc_release: Option<ClifFuncId>,
+    pub weak_create: Option<ClifFuncId>,
+    pub weak_load: Option<ClifFuncId>,
+    pub weak_retain: Option<ClifFuncId>,
+    pub weak_release: Option<ClifFuncId>,
+    pub unowned_create: Option<ClifFuncId>,
+    pub unowned_load: Option<ClifFuncId>,
+    pub unowned_retain: Option<ClifFuncId>,
+    pub unowned_release: Option<ClifFuncId>,
+    pub static_load: Option<ClifFuncId>,
+    pub static_store: Option<ClifFuncId>,
+    pub list_get: Option<ClifFuncId>,
+    pub string_char_at: Option<ClifFuncId>,
+    pub list_append: Option<ClifFuncId>,
+    pub print: Option<ClifFuncId>,
+    pub panic: Option<ClifFuncId>,
+    pub str_from_parts: Option<ClifFuncId>,
+    pub str_from_int: Option<ClifFuncId>,
+    pub str_from_float: Option<ClifFuncId>,
+    pub str_from_bool: Option<ClifFuncId>,
+    pub str_from_char: Option<ClifFuncId>,
+    pub str_concat: Option<ClifFuncId>,
+    pub sleep_ms: Option<ClifFuncId>,
+    pub exit: Option<ClifFuncId>,
+    pub args: Option<ClifFuncId>,
+    pub fs_exists: Option<ClifFuncId>,
+    pub fs_read_bytes: Option<ClifFuncId>,
+    pub fs_write_bytes: Option<ClifFuncId>,
+    pub io_write: Option<ClifFuncId>,
+    pub io_writeln: Option<ClifFuncId>,
+    pub env_set: Option<ClifFuncId>,
+    pub log_emit: Option<ClifFuncId>,
+    pub http_server_register: Option<ClifFuncId>,
+    pub http_server_shutdown: Option<ClifFuncId>,
+    pub checked_sdiv: Option<ClifFuncId>,
+    pub checked_udiv: Option<ClifFuncId>,
+    pub checked_srem: Option<ClifFuncId>,
+    pub checked_urem: Option<ClifFuncId>,
+    pub frem: Option<ClifFuncId>,
+    pub dashboard_echo: Option<ClifFuncId>,
+    pub dashboard_arith: Option<ClifFuncId>,
+    pub string_eq: Option<ClifFuncId>,
+    pub char_eq: Option<ClifFuncId>,
 }
 
 /// Compile `module` to a native object file at `output_path`. Does not
@@ -202,7 +221,31 @@ pub fn compile_to_object_bytes(
     module: &NirModule,
     options: &BackendOptions,
 ) -> Result<Vec<u8>, CompileError> {
-    compile_object_bytes(module, options, false)
+    compile_object_bytes(module, options, false, false)
+}
+
+/// Compile the Phase 0 Noctivue-native subset to a Windows x64 COFF object.
+/// Runtime features without a Noctivue implementation are rejected before
+/// lowering rather than leaving unresolved imports or panicking in codegen.
+pub fn compile_to_noctivue_object_bytes(
+    module: &NirModule,
+    options: &BackendOptions,
+) -> Result<Vec<u8>, CompileError> {
+    let target = match &options.target {
+        TargetSpec::Host => target_lexicon::HOST.to_string(),
+        TargetSpec::Triple(target) => target.clone(),
+    };
+    if target != "x86_64-pc-windows-msvc" {
+        return Err(CompileError::UnsupportedInstr {
+            function: "module".to_string(),
+            instr: format!(
+                "the Noctivue-native runtime currently supports `x86_64-pc-windows-msvc`, not `{target}`"
+            ),
+            span: None,
+        });
+    }
+    validate_noctivue_module(module)?;
+    compile_object_bytes(module, options, false, true)
 }
 
 /// Compile the conservative bare-metal subset for x86_64-unknown-none.
@@ -227,13 +270,14 @@ pub fn compile_to_freestanding_object_bytes(
         )));
     }
     validate_freestanding_module(module)?;
-    compile_object_bytes(module, options, true)
+    compile_object_bytes(module, options, true, false)
 }
 
 fn compile_object_bytes(
     module: &NirModule,
     options: &BackendOptions,
     freestanding: bool,
+    noctivue_runtime: bool,
 ) -> Result<Vec<u8>, CompileError> {
     // The default target is the host; explicit triples flow through the
     // shared backend options for cross-target object generation.
@@ -295,7 +339,11 @@ fn compile_object_bytes(
     let rt_ids = if freestanding {
         None
     } else {
-        Some(declare_runtime_imports(&mut obj_module, call_conv)?)
+        Some(declare_runtime_imports(
+            &mut obj_module,
+            call_conv,
+            noctivue_runtime,
+        )?)
     };
 
     // The interpreter reports a missing `main` at runtime (E1000);
@@ -376,6 +424,67 @@ fn compile_object_bytes(
     Ok(bytes)
 }
 
+fn validate_noctivue_module(module: &NirModule) -> Result<(), CompileError> {
+    for function in &module.functions {
+        if function.is_extern
+            && RUNTIME_IMPORTS
+                .iter()
+                .any(|(symbol, _, _)| *symbol == function.name)
+            && !NOCTIVUE_RUNTIME_IMPORTS.contains(&function.name.as_str())
+        {
+            return Err(CompileError::UnsupportedInstr {
+                function: function.name.clone(),
+                instr: format!(
+                    "runtime symbol `{}` is not implemented by the Noctivue-native runtime",
+                    function.name
+                ),
+                span: function.first_source_span().cloned(),
+            });
+        }
+
+        for block in &function.blocks {
+            for instruction in &block.instrs {
+                let unavailable = match instruction {
+                    Instr::RawAlloc { .. } => Some(NOCTIVUE_RT_ALLOC_BYTES),
+                    Instr::RawRealloc { .. } => Some(NOCTIVUE_RT_REALLOC_BYTES),
+                    Instr::RawFree { .. } => Some(NOCTIVUE_RT_FREE_BYTES),
+                    Instr::ByteBuffer { .. } => Some(NOCTIVUE_RT_BYTE_BUFFER_OP),
+                    Instr::OrderedCollection { .. } => Some(NOCTIVUE_RT_ORDERED_MAP_OP),
+                    Instr::ClosureNew { .. }
+                    | Instr::ClosureCall { .. }
+                    | Instr::ClosureEnvGet { .. }
+                    | Instr::ClosureRetain { .. }
+                    | Instr::ClosureRelease { .. } => Some(NOCTIVUE_RT_CLOSURE_NEW),
+                    Instr::WeakCreate { .. }
+                    | Instr::WeakLoad { .. }
+                    | Instr::WeakRetain { .. }
+                    | Instr::WeakRelease { .. } => Some(NOCTIVUE_RT_WEAK_CREATE),
+                    Instr::UnownedCreate { .. }
+                    | Instr::UnownedLoad { .. }
+                    | Instr::UnownedRetain { .. }
+                    | Instr::UnownedRelease { .. } => Some(NOCTIVUE_RT_UNOWNED_CREATE),
+                    Instr::ProcessArgs { .. } => Some(NOCTIVUE_RT_ARGS),
+                    Instr::FsRead { .. }
+                    | Instr::FsWrite { .. }
+                    | Instr::FsReadBytes { .. }
+                    | Instr::FsWriteBytes { .. } => Some(NOCTIVUE_RT_FS_READ_BYTES),
+                    _ => None,
+                };
+                if let Some(symbol) = unavailable {
+                    return Err(CompileError::UnsupportedInstr {
+                        function: function.name.clone(),
+                        instr: format!(
+                            "runtime feature requires `{symbol}`, which is not implemented by the Noctivue-native runtime"
+                        ),
+                        span: function.span_for_instr(instruction).cloned(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> {
     let unsupported = |reason: String| CompileError::FreestandingUnsupported(reason);
     if !module.type_defs.is_empty()
@@ -435,12 +544,15 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
                 function.name
             )));
         }
+        let main_has_world = function.sig.params.len() == 1
+            && crate::hir::types::is_world_capability(&function.sig.params[0].inner);
         if function.name == "main"
-            && (!function.sig.params.is_empty()
+            && ((!function.sig.params.is_empty() && !main_has_world)
                 || !matches!(function.sig.ret.inner, Ty::Unit | Ty::Int))
         {
             return Err(unsupported(
-                "`main` must return `Unit` or `Int` and take no parameters".to_string(),
+                "`main` must return `Unit` or `Int` and take no parameters or one `World` capability"
+                    .to_string(),
             ));
         }
 
@@ -510,8 +622,7 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
                     Instr::ClosureNew {
                         func, captured, ty, ..
                     } => {
-                        captured.is_empty()
-                            && ty.mode == crate::nir::types::Mode::Native
+                        ty.mode == crate::nir::types::Mode::Native
                             && matches!(
                                 &ty.inner,
                                 Ty::Fn(params, result)
@@ -575,7 +686,16 @@ impl CodegenBackend for CraneliftBackend {
             TargetSpec::Triple(triple) => triple.clone(),
         };
         let bytes = compile_to_object_bytes(module, options).map_err(|error| {
-            BackendError::new("cranelift", error.to_string()).with_span(error.source_span())
+            let span = error.source_span().or_else(|| {
+                let message = error.to_string();
+                module
+                    .functions
+                    .iter()
+                    .find(|function| message.contains(&format!("`{}`", function.name)))
+                    .or_else(|| module.functions.first())
+                    .and_then(|function| function.first_source_span().cloned())
+            });
+            BackendError::new("cranelift", error.to_string()).with_span(span)
         })?;
         Ok(BackendArtifact {
             format: ArtifactFormat::NativeObject,
@@ -593,9 +713,13 @@ impl CodegenBackend for CraneliftBackend {
 fn declare_runtime_imports(
     module: &mut ObjectModule,
     call_conv: CallConv,
+    noctivue_runtime: bool,
 ) -> Result<RtIds, CompileError> {
     let mut ids: HashMap<&str, ClifFuncId> = HashMap::new();
     for &(name, params, returns) in RUNTIME_IMPORTS {
+        if noctivue_runtime && !NOCTIVUE_RUNTIME_IMPORTS.contains(&name) {
+            continue;
+        }
         let mut sig = Signature::new(call_conv);
         for p in params {
             sig.params.push(AbiParam::new(*p));
@@ -608,21 +732,31 @@ fn declare_runtime_imports(
             .map_err(|e| CompileError::Cranelift(e.to_string()))?;
         ids.insert(name, id);
     }
-    let get = |name: &str| {
-        *ids.get(name).unwrap_or_else(|| {
-            panic!("runtime import `{name}` declared above but missing from the id map — declare_runtime_imports drifted from abi::RUNTIME_IMPORTS")
-        })
-    };
+    let get = |name: &str| ids.get(name).copied();
     Ok(RtIds {
         alloc: get(NOCTIVUE_RT_ALLOC),
         alloc_bytes: get(NOCTIVUE_RT_ALLOC_BYTES),
+        closure_new: get(NOCTIVUE_RT_CLOSURE_NEW),
+        closure_release: get(NOCTIVUE_RT_CLOSURE_RELEASE),
+        closure_retain: get(NOCTIVUE_RT_CLOSURE_RETAIN),
+        closure_func: get(NOCTIVUE_RT_CLOSURE_FUNC),
+        closure_env: get(NOCTIVUE_RT_CLOSURE_ENV),
         realloc_bytes: get(NOCTIVUE_RT_REALLOC_BYTES),
         free_bytes: get(NOCTIVUE_RT_FREE_BYTES),
         byte_buffer_op: get(NOCTIVUE_RT_BYTE_BUFFER_OP),
+        ordered_map_op: get(NOCTIVUE_RT_ORDERED_MAP_OP),
         arc_alloc: get(NOCTIVUE_RT_ARC_ALLOC),
         arc_retain: get(NOCTIVUE_RT_ARC_RETAIN),
         arc_load: get(NOCTIVUE_RT_ARC_LOAD),
         arc_release: get(NOCTIVUE_RT_ARC_RELEASE),
+        weak_create: get(NOCTIVUE_RT_WEAK_CREATE),
+        weak_load: get(NOCTIVUE_RT_WEAK_LOAD),
+        weak_retain: get(NOCTIVUE_RT_WEAK_RETAIN),
+        weak_release: get(NOCTIVUE_RT_WEAK_RELEASE),
+        unowned_create: get(NOCTIVUE_RT_UNOWNED_CREATE),
+        unowned_load: get(NOCTIVUE_RT_UNOWNED_LOAD),
+        unowned_retain: get(NOCTIVUE_RT_UNOWNED_RETAIN),
+        unowned_release: get(NOCTIVUE_RT_UNOWNED_RELEASE),
         static_load: get(NOCTIVUE_RT_STATIC_LOAD),
         static_store: get(NOCTIVUE_RT_STATIC_STORE),
         list_get: get(NOCTIVUE_RT_LIST_GET),
@@ -713,6 +847,14 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::Call { .. }
         | Instr::CallIndirect { .. }
         | Instr::ClosureNew { .. }
+        | Instr::ClosureCall { .. }
+        | Instr::ClosureEnvGet { .. }
+        | Instr::ClosureRetain { .. }
+        | Instr::WeakRetain { .. }
+        | Instr::UnownedRetain { .. }
+        | Instr::WeakRelease { .. }
+        | Instr::UnownedRelease { .. }
+        | Instr::ClosureRelease { .. }
         | Instr::StackAlloc { .. }
         | Instr::Load { .. }
         | Instr::Store { .. }
@@ -720,11 +862,16 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::RawRealloc { .. }
         | Instr::RawFree { .. }
         | Instr::ByteBuffer { .. }
+        | Instr::OrderedCollection { .. }
         | Instr::HeapAlloc { .. }
         | Instr::ArcRetain { .. }
         | Instr::ArcLoad { .. }
         | Instr::ArcId { .. }
         | Instr::ArcRelease { .. }
+        | Instr::WeakCreate { .. }
+        | Instr::WeakLoad { .. }
+        | Instr::UnownedCreate { .. }
+        | Instr::UnownedLoad { .. }
         | Instr::StaticLoad { .. }
         | Instr::StaticStore { .. }
         | Instr::StructNew { .. }
@@ -1084,7 +1231,12 @@ fn collect_value_types(
                 | Instr::RawAlloc { dst, ty, .. }
                 | Instr::RawRealloc { dst, ty, .. }
                 | Instr::ByteBuffer { dst, ty, .. }
+                | Instr::OrderedCollection { dst, ty, .. }
                 | Instr::ArcLoad { dst, ty, .. }
+                | Instr::WeakCreate { dst, ty, .. }
+                | Instr::WeakLoad { dst, ty, .. }
+                | Instr::UnownedCreate { dst, ty, .. }
+                | Instr::UnownedLoad { dst, ty, .. }
                 | Instr::Load { dst, ty, .. }
                 | Instr::StaticLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
@@ -1099,6 +1251,12 @@ fn collect_value_types(
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::ClosureNew { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::ClosureCall { dst, ret_ty, .. } => {
+                    types.insert(*dst, ret_ty.inner.clone());
+                }
+                Instr::ClosureEnvGet { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::CallIndirect { dst, ret_ty, .. } => {
@@ -1316,10 +1474,12 @@ fn compile_function(
     // not silent corruption.
     let is_entry = nir_func.name == "main";
     let sig = if is_entry {
-        if !nir_func.sig.params.is_empty() {
+        let main_has_world = nir_func.sig.params.len() == 1
+            && crate::hir::types::is_world_capability(&nir_func.sig.params[0].inner);
+        if !nir_func.sig.params.is_empty() && !main_has_world {
             return Err(CompileError::UnsupportedInstr {
                 function: nir_func.name.clone(),
-                instr: "main with parameters (native has no argv story yet)".to_string(),
+                instr: "main parameters other than one World capability".to_string(),
                 span: nir_func.first_source_span().cloned(),
             });
         }
@@ -1369,6 +1529,37 @@ fn compile_function(
 
     // ValueId -> static Ty for `declare_var` (see `collect_value_types`).
     let value_types = collect_value_types(nir_func, &nir_func.name)?;
+    for (value, ty) in &value_types {
+        if clif_type_for_opt_with_pointer(ty, pointer_type).is_none() {
+            let span = nir_func
+                .source_spans
+                .get(value)
+                .cloned()
+                .or_else(|| nir_func.first_source_span().cloned());
+            return Err(CompileError::UnsupportedInstr {
+                function: nir_func.name.clone(),
+                instr: format!("value {value} has no supported native representation (`{ty}`)"),
+                span,
+            });
+        }
+    }
+    for block in &nir_func.blocks {
+        if block.id == entry_nir_id {
+            continue;
+        }
+        if let Some((value, _)) = block.params.first() {
+            let span = nir_func
+                .source_spans
+                .get(value)
+                .cloned()
+                .or_else(|| nir_func.first_source_span().cloned());
+            return Err(CompileError::UnsupportedInstr {
+                function: nir_func.name.clone(),
+                instr: format!("block {} parameters are not supported", block.id.0),
+                span,
+            });
+        }
+    }
 
     // Pre-pass A: string literals become `.rodata` + `GlobalValue`s now,
     // while `&mut ctx.func` is still free (the builder will own it below).
@@ -1427,74 +1618,69 @@ fn compile_function(
         funcrefs.insert(*nir_id, fref);
     }
     let rt = if let Some(rt_ids) = rt_ids {
+        macro_rules! rt_ref {
+            ($field:ident) => {
+                rt_ids
+                    .$field
+                    .map(|id| obj_module.declare_func_in_func(id, &mut ctx.func))
+            };
+        }
         RtRefs {
-            print: Some(obj_module.declare_func_in_func(rt_ids.print, &mut ctx.func)),
-            arc_alloc: Some(obj_module.declare_func_in_func(rt_ids.arc_alloc, &mut ctx.func)),
-            arc_retain: Some(obj_module.declare_func_in_func(rt_ids.arc_retain, &mut ctx.func)),
-            arc_load: Some(obj_module.declare_func_in_func(rt_ids.arc_load, &mut ctx.func)),
-            arc_release: Some(obj_module.declare_func_in_func(rt_ids.arc_release, &mut ctx.func)),
-            static_load: Some(obj_module.declare_func_in_func(rt_ids.static_load, &mut ctx.func)),
-            static_store: Some(obj_module.declare_func_in_func(rt_ids.static_store, &mut ctx.func)),
-            panic: Some(obj_module.declare_func_in_func(rt_ids.panic, &mut ctx.func)),
-            str_from_parts: Some(
-                obj_module.declare_func_in_func(rt_ids.str_from_parts, &mut ctx.func),
-            ),
-            str_from_int: Some(obj_module.declare_func_in_func(rt_ids.str_from_int, &mut ctx.func)),
-            str_from_float: Some(
-                obj_module.declare_func_in_func(rt_ids.str_from_float, &mut ctx.func),
-            ),
-            str_from_bool: Some(
-                obj_module.declare_func_in_func(rt_ids.str_from_bool, &mut ctx.func),
-            ),
-            str_from_char: Some(
-                obj_module.declare_func_in_func(rt_ids.str_from_char, &mut ctx.func),
-            ),
-            str_concat: Some(obj_module.declare_func_in_func(rt_ids.str_concat, &mut ctx.func)),
-            sleep_ms: Some(obj_module.declare_func_in_func(rt_ids.sleep_ms, &mut ctx.func)),
-            exit: Some(obj_module.declare_func_in_func(rt_ids.exit, &mut ctx.func)),
-            args: Some(obj_module.declare_func_in_func(rt_ids.args, &mut ctx.func)),
-            fs_exists: Some(obj_module.declare_func_in_func(rt_ids.fs_exists, &mut ctx.func)),
-            fs_read_bytes: Some(
-                obj_module.declare_func_in_func(rt_ids.fs_read_bytes, &mut ctx.func),
-            ),
-            fs_write_bytes: Some(
-                obj_module.declare_func_in_func(rt_ids.fs_write_bytes, &mut ctx.func),
-            ),
-            io_write: Some(obj_module.declare_func_in_func(rt_ids.io_write, &mut ctx.func)),
-            io_writeln: Some(obj_module.declare_func_in_func(rt_ids.io_writeln, &mut ctx.func)),
-            env_set: Some(obj_module.declare_func_in_func(rt_ids.env_set, &mut ctx.func)),
-            log_emit: Some(obj_module.declare_func_in_func(rt_ids.log_emit, &mut ctx.func)),
-            http_server_register: Some(
-                obj_module.declare_func_in_func(rt_ids.http_server_register, &mut ctx.func),
-            ),
-            http_server_shutdown: Some(
-                obj_module.declare_func_in_func(rt_ids.http_server_shutdown, &mut ctx.func),
-            ),
-            checked_sdiv: Some(obj_module.declare_func_in_func(rt_ids.checked_sdiv, &mut ctx.func)),
-            checked_udiv: Some(obj_module.declare_func_in_func(rt_ids.checked_udiv, &mut ctx.func)),
-            checked_srem: Some(obj_module.declare_func_in_func(rt_ids.checked_srem, &mut ctx.func)),
-            checked_urem: Some(obj_module.declare_func_in_func(rt_ids.checked_urem, &mut ctx.func)),
-            frem: Some(obj_module.declare_func_in_func(rt_ids.frem, &mut ctx.func)),
-            alloc: Some(obj_module.declare_func_in_func(rt_ids.alloc, &mut ctx.func)),
-            alloc_bytes: Some(obj_module.declare_func_in_func(rt_ids.alloc_bytes, &mut ctx.func)),
-            realloc_bytes: Some(
-                obj_module.declare_func_in_func(rt_ids.realloc_bytes, &mut ctx.func),
-            ),
-            free_bytes: Some(obj_module.declare_func_in_func(rt_ids.free_bytes, &mut ctx.func)),
-            byte_buffer_op: Some(
-                obj_module.declare_func_in_func(rt_ids.byte_buffer_op, &mut ctx.func),
-            ),
-            list_get: Some(obj_module.declare_func_in_func(rt_ids.list_get, &mut ctx.func)),
-            string_char_at: Some(
-                obj_module.declare_func_in_func(rt_ids.string_char_at, &mut ctx.func),
-            ),
-            list_append: Some(obj_module.declare_func_in_func(rt_ids.list_append, &mut ctx.func)),
-            dashboard_echo: Some(
-                obj_module.declare_func_in_func(rt_ids.dashboard_echo, &mut ctx.func),
-            ),
-            dashboard_arith: Some(
-                obj_module.declare_func_in_func(rt_ids.dashboard_arith, &mut ctx.func),
-            ),
+            print: rt_ref!(print),
+            arc_alloc: rt_ref!(arc_alloc),
+            arc_retain: rt_ref!(arc_retain),
+            arc_load: rt_ref!(arc_load),
+            arc_release: rt_ref!(arc_release),
+            weak_create: rt_ref!(weak_create),
+            weak_load: rt_ref!(weak_load),
+            weak_retain: rt_ref!(weak_retain),
+            weak_release: rt_ref!(weak_release),
+            unowned_create: rt_ref!(unowned_create),
+            unowned_load: rt_ref!(unowned_load),
+            unowned_retain: rt_ref!(unowned_retain),
+            unowned_release: rt_ref!(unowned_release),
+            static_load: rt_ref!(static_load),
+            static_store: rt_ref!(static_store),
+            panic: rt_ref!(panic),
+            str_from_parts: rt_ref!(str_from_parts),
+            str_from_int: rt_ref!(str_from_int),
+            str_from_float: rt_ref!(str_from_float),
+            str_from_bool: rt_ref!(str_from_bool),
+            str_from_char: rt_ref!(str_from_char),
+            str_concat: rt_ref!(str_concat),
+            sleep_ms: rt_ref!(sleep_ms),
+            exit: rt_ref!(exit),
+            args: rt_ref!(args),
+            fs_exists: rt_ref!(fs_exists),
+            fs_read_bytes: rt_ref!(fs_read_bytes),
+            fs_write_bytes: rt_ref!(fs_write_bytes),
+            io_write: rt_ref!(io_write),
+            io_writeln: rt_ref!(io_writeln),
+            env_set: rt_ref!(env_set),
+            log_emit: rt_ref!(log_emit),
+            http_server_register: rt_ref!(http_server_register),
+            http_server_shutdown: rt_ref!(http_server_shutdown),
+            checked_sdiv: rt_ref!(checked_sdiv),
+            checked_udiv: rt_ref!(checked_udiv),
+            checked_srem: rt_ref!(checked_srem),
+            checked_urem: rt_ref!(checked_urem),
+            frem: rt_ref!(frem),
+            alloc: rt_ref!(alloc),
+            alloc_bytes: rt_ref!(alloc_bytes),
+            closure_new: rt_ref!(closure_new),
+            closure_release: rt_ref!(closure_release),
+            closure_retain: rt_ref!(closure_retain),
+            closure_func: rt_ref!(closure_func),
+            closure_env: rt_ref!(closure_env),
+            realloc_bytes: rt_ref!(realloc_bytes),
+            free_bytes: rt_ref!(free_bytes),
+            byte_buffer_op: rt_ref!(byte_buffer_op),
+            ordered_map_op: rt_ref!(ordered_map_op),
+            list_get: rt_ref!(list_get),
+            string_char_at: rt_ref!(string_char_at),
+            list_append: rt_ref!(list_append),
+            dashboard_echo: rt_ref!(dashboard_echo),
+            dashboard_arith: rt_ref!(dashboard_arith),
         }
     } else {
         RtRefs::default()
@@ -1506,10 +1692,8 @@ fn compile_function(
         // Declare every representable ValueId as a Cranelift `Variable`
         // up front (`declare_var` allocates the Variable — the driver maps
         // ids to builder-allocated vars, never the reverse). Sorted by id
-        // so emitted IR is deterministic across builds. Aggregate-typed
-        // ids are skipped, not guessed: any later touch panics honestly
-        // (see `FuncLowerCtx::get`), and construction ops fail cleanly
-        // first in practice.
+        // so emitted IR is deterministic across builds. Values without a
+        // native representation have already been rejected above.
         let mut sorted_ids: Vec<ValueId> = value_types.keys().copied().collect();
         sorted_ids.sort_by_key(|id| id.0);
         let mut vars: HashMap<ValueId, Variable> = HashMap::new();
@@ -1584,6 +1768,14 @@ fn compile_function(
         let entry_block_ref = nir_func.entry_block().expect("checked non-empty above");
         let clif_params = builder.block_params(clif_blocks[&entry_nir_id]).to_vec();
         for (i, (val_id, _ty)) in entry_block_ref.params.iter().enumerate() {
+            if is_entry
+                && nir_func.sig.params.len() == 1
+                && crate::hir::types::is_world_capability(&nir_func.sig.params[0].inner)
+            {
+                let world = builder.ins().iconst(clif_types::I64, 1);
+                lower_ctx.set(&mut builder, *val_id, world);
+                continue;
+            }
             let p = *clif_params
                 .get(i)
                 .ok_or_else(|| CompileError::MalformedFunction {

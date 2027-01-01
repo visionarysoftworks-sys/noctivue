@@ -1,0 +1,119 @@
+// Console output, traps and division errors.
+
+fn write_bytes(which: Int, data: Int, len: Int):
+    if len <= 0:
+        return
+    var handle = 0
+    unsafe:
+        handle = GetStdHandle(which as Int32)
+    let cell = mem_new(8)
+    var console = 0
+    unsafe:
+        console = GetConsoleMode(handle, cell) as Int
+    if console != 0:
+        let buf = mem_new((len + 1) * 2)
+        var total = 0
+        unsafe:
+            total = MultiByteToWideChar(65001 as Int32, 0 as Int32, data, len as Int32, buf, len as Int32) as Int
+        var done = 0
+        while done < total:
+            var chunk = total - done
+            if chunk > 8000:
+                chunk = 8000
+            wr(cell, 0)
+            var ok = 0
+            unsafe:
+                ok = WriteConsoleW(handle, buf + done * 2, chunk as Int32, cell, 0) as Int
+            if ok == 0 || rd32(cell) == 0:
+                done = total
+            else:
+                done += rd32(cell)
+        mem_free(buf)
+    else:
+        var done = 0
+        while done < len:
+            var chunk = len - done
+            if chunk > 1048576:
+                chunk = 1048576
+            wr(cell, 0)
+            var ok = 0
+            unsafe:
+                ok = WriteFile(handle, data + done, chunk as Int32, cell, 0) as Int
+            if ok == 0 || rd32(cell) == 0:
+                done = len
+            else:
+                done += rd32(cell)
+    mem_free(cell)
+
+fn write_text(which: Int, s: Int):
+    let len = str_len(s)
+    event(1, mix(hash_int(which), str_data(s), len), 0, 0)
+    if len > 0:
+        if utf8_valid(str_data(s), len):
+            write_bytes(which, str_data(s), len)
+        else:
+            write_lit(which, "<invalid utf8>")
+
+fn write_lit(which: Int, text: String):
+    var s = 0
+    unsafe:
+        s = noct_addr(text)
+    write_bytes(which, str_data(s), str_len(s))
+
+fn newline(which: Int):
+    let cell = mem_new(8)
+    wr8(cell, 10)
+    write_bytes(which, cell, 1)
+    mem_free(cell)
+
+// Trap: "<prefix><message>\n" on stderr, then exit.
+fn fail(prefix: String, message: String, code: Int32):
+    write_lit(0 - 12, prefix)
+    write_lit(0 - 12, message)
+    newline(0 - 12)
+    die(code)
+
+fn die(code: Int32):
+    noctivue_rt_exit(code as Int)
+
+fn trap(message: String):
+    fail("noctivue: runtime error: ", message, 1 as Int32)
+
+export extern "C" fn noctivue_rt_print(s: Int):
+    write_text(0 - 11, s)
+
+export extern "C" fn noctivue_rt_io_write(s: Int):
+    write_text(0 - 11, s)
+
+export extern "C" fn noctivue_rt_io_writeln(s: Int):
+    write_text(0 - 11, s)
+    newline(0 - 11)
+
+export extern "C" fn noctivue_rt_panic(message: Int, code: Int32):
+    if str_len(message) == 0:
+        write_lit(0 - 12, "noctivue: runtime error")
+    else:
+        write_lit(0 - 12, "noctivue: runtime error: ")
+        write_text(0 - 12, message)
+    newline(0 - 12)
+    die(code)
+
+export extern "C" fn noctivue_rt_div_by_zero():
+    trap("division by zero")
+
+export extern "C" fn noctivue_rt_log_emit(level: Int, message: Int):
+    let len = str_len(level)
+    let upper = mem_new(len + 1)
+    var i = 0
+    while i < len:
+        var b = rd8(str_data(level) + i)
+        if b >= 97 && b <= 122:
+            b -= 32
+        wr8(upper + i, b)
+        i += 1
+    write_lit(0 - 12, "[")
+    write_bytes(0 - 12, upper, len)
+    write_lit(0 - 12, "] ")
+    write_text(0 - 12, message)
+    newline(0 - 12)
+    mem_free(upper)

@@ -201,7 +201,7 @@ fn runtime_native_dir() -> PathBuf {
 
 fn usage() {
     eprintln!(
-        "usage: noct build [file.nv...] [-o <output>] [--android|--linux|--windows|--macos|--web] [--ui-engine <legacy|new>] [--target <triple>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--skia-gl] [--emit-nir[=<path>]] [--emit-object[=<path>]] [--freestanding] [--emit-wasm[=<path>]]"
+        "usage: noct build [file.nv...] [-o <output>] [--runtime=rust|noctivue] [--android|--linux|--windows|--macos|--web] [--ui-engine <legacy|new>] [--target <triple>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--skia-gl] [--emit-nir[=<path>]] [--emit-object[=<path>]] [--freestanding] [--emit-wasm[=<path>]]"
     );
     eprintln!("  multiple files concatenate in order, entry point last (tank libraries first)");
     eprintln!("  --frozen: require a current lock and verified store contents; never fetch");
@@ -218,6 +218,9 @@ fn usage() {
     eprintln!("  --emit-nir[=<path>]: write the NIR text dump (.nvir) and stop (no codegen/link)");
     eprintln!("  --emit-object[=<path>]: write a native object and stop (no runtime link)");
     eprintln!("  --freestanding: bare-metal object only (requires x86_64-unknown-none)");
+    eprintln!(
+        "  --runtime=noctivue: experimental Windows x64 runtime; build runtime-native-nv first"
+    );
     eprintln!("  --android: build an Android package (default arm64; use --target for an explicit triple)");
     eprintln!("  --linux, --windows, --macos: build for the host platform, or select object target with --emit-object");
     eprintln!("  --web: emit a WebAssembly module (alias for --emit-wasm)");
@@ -533,6 +536,7 @@ pub fn run(args: &[String]) -> i32 {
     // `Some(None)` = bare `--emit-nir`; `Some(Some(path))` = explicit path.
     let mut emit_nir: Option<Option<String>> = None;
     let mut emit_object: Option<Option<String>> = None;
+    let mut noctivue_runtime = false;
     let mut emit_wasm: Option<Option<String>> = None;
     let mut freestanding = false;
     let mut target: Option<String> = None;
@@ -646,6 +650,8 @@ pub fn run(args: &[String]) -> i32 {
                 emit_nir = Some(Some(other["--emit-nir=".len()..].to_string()))
             }
             "--emit-object" => emit_object = Some(None),
+            "--runtime=rust" => noctivue_runtime = false,
+            "--runtime=noctivue" => noctivue_runtime = true,
             other if other.starts_with("--emit-object=") => {
                 emit_object = Some(Some(other["--emit-object=".len()..].to_string()))
             }
@@ -698,7 +704,9 @@ pub fn run(args: &[String]) -> i32 {
                         return 1;
                     };
                     target = Some(triple.to_string());
-                } else if !platform_matches_host(platform) {
+                } else if !platform_matches_host(platform)
+                    && !(noctivue_runtime && matches!(platform, Platform::Windows))
+                {
                     let flag = match platform {
                         Platform::Linux => "--linux",
                         Platform::Windows => "--windows",
@@ -707,6 +715,33 @@ pub fn run(args: &[String]) -> i32 {
                     };
                     eprintln!(
                         "noct build: {flag} selects native host builds only; use --emit-object for cross-target objects"
+                    );
+                    return 1;
+                }
+            }
+        }
+    }
+    if noctivue_runtime {
+        if !matches!(backend, BackendKind::Auto | BackendKind::Cranelift) {
+            eprintln!("noct build: --runtime=noctivue requires the Cranelift backend");
+            return 1;
+        }
+        backend = BackendKind::Cranelift;
+        if freestanding {
+            eprintln!("noct build: --runtime=noctivue cannot be combined with --freestanding");
+            return 1;
+        }
+        if emit_wasm.is_some() {
+            eprintln!("noct build: --runtime=noctivue cannot be combined with --emit-wasm");
+            return 1;
+        }
+        if emit_nir.is_none() {
+            match target.as_deref() {
+                None => target = Some("x86_64-pc-windows-msvc".to_string()),
+                Some("x86_64-pc-windows-msvc") => {}
+                Some(triple) => {
+                    eprintln!(
+                        "noct build: --runtime=noctivue supports x86_64-pc-windows-msvc only, not `{triple}`"
                     );
                     return 1;
                 }
@@ -761,7 +796,12 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("noct build: Android package builds cannot be combined with --emit-wasm");
         return 1;
     }
-    if target.is_some() && emit_object.is_none() && emit_wasm.is_none() && !android_build {
+    if target.is_some()
+        && emit_object.is_none()
+        && emit_wasm.is_none()
+        && !android_build
+        && !noctivue_runtime
+    {
         eprintln!("noct build: --target requires --emit-object or --emit-wasm");
         return 1;
     }
@@ -1025,6 +1065,24 @@ pub fn run(args: &[String]) -> i32 {
                     return 1;
                 }
             }
+        } else if noctivue_runtime {
+            match compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(
+                &nir_module,
+                &options,
+            ) {
+                Ok(bytes) => compiler::backends::BackendArtifact {
+                    format: ArtifactFormat::NativeObject,
+                    target: target
+                        .as_deref()
+                        .unwrap_or("x86_64-pc-windows-msvc")
+                        .to_string(),
+                    bytes,
+                },
+                Err(error) => {
+                    eprintln!("noct build: object emission failed: {error}");
+                    return 1;
+                }
+            }
         } else {
             match backends::compile(plan.backend, &nir_module, &options) {
                 Ok(artifact) => artifact,
@@ -1106,6 +1164,50 @@ pub fn run(args: &[String]) -> i32 {
         }
         println!("wrote {}", output_path.display());
         return 0;
+    }
+
+    if noctivue_runtime {
+        if !shim_plan.libraries.is_empty()
+            || !shim_plan.cxx_sources.is_empty()
+            || !shim_plan.link_files.is_empty()
+            || !shim_plan.runtime_files.is_empty()
+        {
+            eprintln!(
+                "noct build: --runtime=noctivue does not support external libraries, C++ shims, or extra runtime files yet"
+            );
+            return 1;
+        }
+        let output = out.map(PathBuf::from).unwrap_or_else(|| {
+            let stem = inputs
+                .last()
+                .and_then(|input| Path::new(input).file_stem())
+                .unwrap_or_else(|| std::ffi::OsStr::new("app"));
+            PathBuf::from(stem).with_extension("exe")
+        });
+        if let Err(error) = create_artifact_parent(&output) {
+            eprintln!("noct build: {error}");
+            return 1;
+        }
+        let object = match compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(
+            &nir_module,
+            &options,
+        ) {
+            Ok(object) => object,
+            Err(error) => {
+                eprintln!("noct build: code generation failed: {error}");
+                return 1;
+            }
+        };
+        return match crate::noctivue_link::link(&object, &output) {
+            Ok(()) => {
+                println!("wrote {}", output.display());
+                0
+            }
+            Err(error) => {
+                eprintln!("noct build: {error}");
+                1
+            }
+        };
     }
 
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);

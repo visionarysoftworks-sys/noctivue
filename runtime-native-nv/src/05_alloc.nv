@@ -1,0 +1,67 @@
+// Allocator. Blocks of 16 << class bytes (class 0..8) with an 8 byte header
+// holding the class, carved from 1 MiB regions. Larger requests use the
+// process heap, header -1. Returned memory is zeroed and 8 byte aligned.
+// Out of memory ends the process without a message.
+
+fn oom():
+    unsafe:
+        ExitProcess(1 as Int32)
+
+fn size_class(bytes: Int) -> Int:
+    var size = 16
+    var c = 0
+    while size < bytes + 8:
+        size = size << 1
+        c += 1
+    c
+
+fn mem_new(bytes: Int) -> Int:
+    if bytes > 4088:
+        var big = 0
+        unsafe:
+            big = HeapAlloc(GetProcessHeap(), 8 as UInt32, bytes + 8)
+        if big == 0:
+            oom()
+        wr(big, 0 - 1)
+        return big + 8
+    let c = size_class(bytes)
+    let size = 16 << c
+    let g = globals()
+    let head = g + 56 + c * 8
+    lock(24)
+    var block = rd(head)
+    if block != 0:
+        wr(head, rd(block + 8))
+        var i = 8
+        while i < size:
+            wr(block + i, 0)
+            i += 8
+    else:
+        if rd(g + 40) + size > rd(g + 48):
+            var region = 0
+            unsafe:
+                region = VirtualAlloc(0, 1048576, 12288 as UInt32, 4 as UInt32)
+            if region == 0:
+                oom()
+            wr(g + 40, region)
+            wr(g + 48, region + 1048576)
+        block = rd(g + 40)
+        wr(g + 40, block + size)
+    wr(block, c)
+    unlock(24)
+    block + 8
+
+fn mem_free(p: Int):
+    if p == 0:
+        return
+    let block = p - 8
+    let c = rd(block)
+    if c < 0:
+        unsafe:
+            let ignored = HeapFree(GetProcessHeap(), 0 as UInt32, block)
+        return
+    let head = globals() + 56 + c * 8
+    lock(24)
+    wr(block + 8, rd(head))
+    wr(head, block)
+    unlock(24)

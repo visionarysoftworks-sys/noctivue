@@ -1,0 +1,119 @@
+// String headers are (data, len), 16 bytes. UTF-8, not NUL terminated.
+
+fn str_data(s: Int) -> Int:
+    if s == 0:
+        0
+    else:
+        rd(s)
+
+fn str_len(s: Int) -> Int:
+    if s == 0:
+        0
+    else:
+        if rd(s) == 0:
+            0
+        else:
+            rd(s + 8)
+
+// One allocation: the bytes follow the header.
+fn str_new(src: Int, len: Int) -> Int:
+    if src == 0 || len <= 0:
+        return mem_new(16)
+    let header = mem_new(16 + len)
+    wr(header, header + 16)
+    wr(header + 8, len)
+    mem_copy(header + 16, src, len)
+    count(1, 1)
+    header
+
+// A string of len bytes for the caller to fill.
+fn str_blank(len: Int) -> Int:
+    let header = mem_new(16 + len)
+    if len > 0:
+        wr(header, header + 16)
+        wr(header + 8, len)
+    count(1, 1)
+    header
+
+// Decodes one scalar at byte offset i. Returns width * 2097152 + scalar, or
+// -1 when the bytes are not well formed UTF-8.
+fn utf8_next(data: Int, len: Int, i: Int) -> Int:
+    let b0 = rd8(data + i)
+    if b0 < 128:
+        return 2097152 + b0
+    var width = 0
+    var cp = 0
+    var lowest = 0
+    if b0 >= 194 && b0 <= 223:
+        width = 2
+        cp = b0 & 31
+        lowest = 128
+    if b0 >= 224 && b0 <= 239:
+        width = 3
+        cp = b0 & 15
+        lowest = 2048
+    if b0 >= 240 && b0 <= 244:
+        width = 4
+        cp = b0 & 7
+        lowest = 65536
+    if width == 0 || i + width > len:
+        return 0 - 1
+    var k = 1
+    while k < width:
+        let b = rd8(data + i + k)
+        if b < 128 || b > 191:
+            return 0 - 1
+        cp = (cp << 6) | (b & 63)
+        k += 1
+    if cp < lowest || cp > 1114111 || (cp >= 55296 && cp <= 57343):
+        return 0 - 1
+    width * 2097152 + cp
+
+fn utf8_valid(data: Int, len: Int) -> Bool:
+    var i = 0
+    while i < len:
+        let step = utf8_next(data, len, i)
+        if step < 0:
+            return false
+        i += step >> 21
+    true
+
+fn is_scalar(cp: Int) -> Bool:
+    cp >= 0 && cp <= 1114111 && !(cp >= 55296 && cp <= 57343)
+
+// Writes scalar cp at dst and returns the number of bytes written.
+fn utf8_put(dst: Int, cp: Int) -> Int:
+    if cp < 128:
+        wr8(dst, cp)
+        return 1
+    if cp < 2048:
+        wr8(dst, 192 | (cp >> 6))
+        wr8(dst + 1, 128 | (cp & 63))
+        return 2
+    if cp < 65536:
+        wr8(dst, 224 | (cp >> 12))
+        wr8(dst + 1, 128 | ((cp >> 6) & 63))
+        wr8(dst + 2, 128 | (cp & 63))
+        return 3
+    wr8(dst, 240 | (cp >> 18))
+    wr8(dst + 1, 128 | ((cp >> 12) & 63))
+    wr8(dst + 2, 128 | ((cp >> 6) & 63))
+    wr8(dst + 3, 128 | (cp & 63))
+    4
+
+// NUL terminated UTF-16 copy of a string. Free with mem_free.
+fn wide(s: Int) -> Int:
+    let len = str_len(s)
+    let out = mem_new((len + 1) * 2)
+    if len > 0:
+        unsafe:
+            let n = MultiByteToWideChar(65001 as Int32, 0 as Int32, str_data(s), len as Int32, out, len as Int32)
+    out
+
+fn has_byte(s: Int, needle: Int) -> Bool:
+    var i = 0
+    while i < str_len(s):
+        if rd8(str_data(s) + i) == needle:
+            return true
+        i += 1
+    false

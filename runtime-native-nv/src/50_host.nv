@@ -1,0 +1,72 @@
+// Operating system services and the stubs the Rust runtime also stubs.
+
+export extern "C" fn noctivue_rt_sleep_ms(ms: Int):
+    if ms < 0:
+        trap("sleep_builtin requires a non-negative Int (milliseconds)")
+    event(11, hash_int(ms), 0, 0)
+    if replaying():
+        return
+    var left = ms
+    while left > 1000000000:
+        unsafe:
+            Sleep(1000000000 as Int32)
+        left -= 1000000000
+    unsafe:
+        Sleep(left as Int32)
+
+export extern "C" fn noctivue_rt_fs_exists(path: Int) -> Bool:
+    let key = str_hash(path)
+    if replaying():
+        return replay_int(2, key) != 0
+    var found = 0
+    if str_len(path) != 0 && !has_byte(path, 0):
+        let w = wide(path)
+        var attributes = 0
+        unsafe:
+            attributes = GetFileAttributesW(w) as Int
+        mem_free(w)
+        if attributes != 0 - 1:
+            found = 1
+    record_int(2, key, found)
+    found != 0
+
+export extern "C" fn noctivue_rt_env_set(name: Int, value: Int):
+    if str_len(name) == 0 || has_byte(name, 61) || has_byte(name, 0) || has_byte(value, 0):
+        trap("invalid environment variable name or value")
+    event(8, mix(str_hash(name), str_data(value), str_len(value)), 0, 0)
+    if replaying():
+        return
+    env_write(name, value)
+
+fn env_write(name: Int, value: Int):
+    let n = wide(name)
+    let v = wide(value)
+    unsafe:
+        let ignored = SetEnvironmentVariableW(n, v)
+    mem_free(n)
+    mem_free(v)
+
+export extern "C" fn noctivue_rt_http_get(url: Int) -> Int:
+    0
+
+export extern "C" fn noctivue_rt_http_post(url: Int, body: Int) -> Int:
+    0
+
+export extern "C" fn noctivue_rt_http_server_start(port: Int) -> Int:
+    0
+
+export extern "C" fn noctivue_rt_http_server_serve(server: Int):
+    return
+
+// The server stubs never create a server, so these two have nothing to do.
+export extern "C" fn noctivue_rt_http_server_register(server: Int, method: Int, path: Int, handler: Int):
+    return
+
+export extern "C" fn noctivue_rt_http_server_shutdown(server: Int):
+    return
+
+export extern "C" fn noctivue_dashboard_echo(value: Int) -> Int:
+    value
+
+export extern "C" fn noctivue_dashboard_arith(a: Int, b: Int) -> Int:
+    a + b

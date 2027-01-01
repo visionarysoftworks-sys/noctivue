@@ -1,0 +1,89 @@
+// L0 platform + L1 kernel: Windows imports, raw memory and allocation.
+// Handles and addresses are Int. Nothing here may use a string literal in the
+// allocation path, because literals themselves allocate.
+
+extern "C" fn GetProcessHeap() -> Int
+extern "C" fn HeapAlloc(heap: Int, flags: UInt32, bytes: Int) -> Int
+extern "C" fn HeapFree(heap: Int, flags: UInt32, ptr: Int) -> Int32
+extern "C" fn RtlMoveMemory(dst: Int, src: Int, bytes: Int)
+extern "C" fn ExitProcess(code: Int32)
+extern "C" fn GetStdHandle(which: Int32) -> Int
+extern "C" fn WriteFile(handle: Int, buf: Int, len: Int32, written: Int, overlapped: Int) -> Int32
+extern "C" fn GetConsoleMode(handle: Int, mode: Int) -> Int32
+extern "C" fn WriteConsoleW(handle: Int, buf: Int, chars: Int32, written: Int, reserved: Int) -> Int32
+extern "C" fn MultiByteToWideChar(codepage: Int32, flags: Int32, src: Int, srclen: Int32, dst: Int, dstlen: Int32) -> Int32
+extern "C" fn GetFileAttributesW(path: Int) -> Int32
+extern "C" fn SetEnvironmentVariableW(name: Int, value: Int) -> Int32
+extern "C" fn Sleep(ms: Int32)
+extern "C" fn noct_globals() -> Int
+// Returns a String header as an address (assembly identity function).
+extern "C" fn noct_addr(s: String) -> Int
+
+fn rd(a: Int) -> Int:
+    var r = 0
+    unsafe:
+        let p: *mut Int = a as *mut Int
+        r = *p
+    r
+
+fn wr(a: Int, v: Int):
+    unsafe:
+        let p: *mut Int = a as *mut Int
+        *p = v
+
+fn rd8(a: Int) -> Int:
+    var r = 0
+    unsafe:
+        let p: *mut UInt8 = a as *mut UInt8
+        let b: UInt8 = *p
+        r = b as Int
+    r
+
+fn wr8(a: Int, v: Int):
+    unsafe:
+        let p: *mut UInt8 = a as *mut UInt8
+        *p = v as UInt8
+
+fn wr16(a: Int, v: Int):
+    unsafe:
+        let p: *mut UInt16 = a as *mut UInt16
+        *p = v as UInt16
+
+fn rd32(a: Int) -> Int:
+    var r = 0
+    unsafe:
+        let p: *mut UInt32 = a as *mut UInt32
+        let w: UInt32 = *p
+        r = w as Int
+    r
+
+
+extern "C" fn VirtualAlloc(address: Int, size: Int, kind: UInt32, protect: UInt32) -> Int
+extern "C" fn AcquireSRWLockExclusive(lock: Int)
+extern "C" fn ReleaseSRWLockExclusive(lock: Int)
+
+// Globals block offsets (512 zeroed bytes from glue.s):
+//   0 static table    8 ARC chunks     16 ARC free list
+//  24 heap lock      32 object lock    40 bump pointer   48 bump end
+//  56..127 free lists for size classes 0..8
+// 128 ledger mode   136 ledger file   144 replay cursor 152 replay end
+// 160 ledger lock   168 rng table     176 rng count
+// 184 stats flag    192.. statistics counters
+fn globals() -> Int:
+    var g = 0
+    unsafe:
+        g = noct_globals()
+    g
+
+fn lock(offset: Int):
+    unsafe:
+        AcquireSRWLockExclusive(globals() + offset)
+
+fn unlock(offset: Int):
+    unsafe:
+        ReleaseSRWLockExclusive(globals() + offset)
+
+fn mem_copy(dst: Int, src: Int, bytes: Int):
+    if bytes > 0:
+        unsafe:
+            RtlMoveMemory(dst, src, bytes)

@@ -1,0 +1,213 @@
+// Float to text: shortest digits that read back to the same value, printed
+// without exponent notation, as Rust's `f64::to_string` does.
+// Method: Steele and White / Burger and Dybvig free-format algorithm with
+// fixed size big integers (40 limbs of 32 bits).
+
+fn big_new() -> Int:
+    mem_new(40 * 8)
+
+fn big_copy(dst: Int, src: Int):
+    mem_copy(dst, src, 40 * 8)
+
+// dst = f * 2^shift, dst already zeroed, 0 <= f < 2^54.
+fn big_set(dst: Int, f: Int, shift: Int):
+    var i = 0
+    while i < 54:
+        if ((f >> i) & 1) == 1:
+            let bit = shift + i
+            let at = dst + (bit >> 5) * 8
+            wr(at, rd(at) | (1 << (bit & 31)))
+        i += 1
+
+fn big_times10(a: Int):
+    var carry = 0
+    var i = 0
+    while i < 40:
+        let v = rd(a + i * 8) * 10 + carry
+        wr(a + i * 8, v & 4294967295)
+        carry = v >> 32
+        i += 1
+
+fn big_add(dst: Int, a: Int, b: Int):
+    var carry = 0
+    var i = 0
+    while i < 40:
+        let v = rd(a + i * 8) + rd(b + i * 8) + carry
+        wr(dst + i * 8, v & 4294967295)
+        carry = v >> 32
+        i += 1
+
+// a = a - b, requires a >= b.
+fn big_sub(a: Int, b: Int):
+    var brw = 0
+    var i = 0
+    while i < 40:
+        var v = rd(a + i * 8) - rd(b + i * 8) - brw
+        brw = 0
+        if v < 0:
+            v += 4294967296
+            brw = 1
+        wr(a + i * 8, v)
+        i += 1
+
+fn big_cmp(a: Int, b: Int) -> Int:
+    var i = 39
+    while i >= 0:
+        let x = rd(a + i * 8)
+        let y = rd(b + i * 8)
+        if x < y:
+            return 0 - 1
+        if x > y:
+            return 1
+        i -= 1
+    0
+
+// True when (r + mp) reaches s. With an even mantissa the bound is inclusive.
+fn reaches(r: Int, mp: Int, s: Int, even: Bool, scratch: Int) -> Bool:
+    big_add(scratch, r, mp)
+    let c = big_cmp(scratch, s)
+    if even:
+        c >= 0
+    else:
+        c > 0
+
+// Writes the digits of a finite, non zero magnitude into out and returns the
+// text length. mant and exp2 are the raw IEEE fields.
+fn format_finite(mant: Int, exp2: Int, out: Int) -> Int:
+    var f = mant
+    var e = exp2 - 1075
+    if exp2 == 0:
+        e = 0 - 1074
+    else:
+        f = mant + 4503599627370496
+    let even = (f & 1) == 0
+    // The gap below a power of two is half the gap above it.
+    var narrow = 0
+    if f == 4503599627370496 && e > 0 - 1074:
+        narrow = 1
+    let r = big_new()
+    let s = big_new()
+    let mp = big_new()
+    let mm = big_new()
+    let scratch = big_new()
+    let probe = big_new()
+    if e >= 0:
+        big_set(r, f, e + 1 + narrow)
+        big_set(s, 1, 1 + narrow)
+        big_set(mp, 1, e + narrow)
+        big_set(mm, 1, e)
+    else:
+        big_set(r, f, 1 + narrow)
+        big_set(s, 1, 1 - e + narrow)
+        big_set(mp, 1, narrow)
+        big_set(mm, 1, 0)
+    // Scale so that the value is 0.d1d2d3... * 10^k with d1 non zero.
+    var k = 0
+    while reaches(r, mp, s, even, scratch):
+        big_times10(s)
+        k += 1
+    var low_scale = true
+    while low_scale:
+        big_add(probe, r, mp)
+        big_times10(probe)
+        let c = big_cmp(probe, s)
+        if c < 0 || (c == 0 && !even):
+            big_times10(r)
+            big_times10(mp)
+            big_times10(mm)
+            k -= 1
+        else:
+            low_scale = false
+    let digits = mem_new(32)
+    var n = 0
+    var more = true
+    while more:
+        big_times10(r)
+        big_times10(mp)
+        big_times10(mm)
+        var d = 0
+        while big_cmp(r, s) >= 0:
+            big_sub(r, s)
+            d += 1
+        let c_low = big_cmp(r, mm)
+        var low = c_low < 0
+        if even && c_low == 0:
+            low = true
+        let high = reaches(r, mp, s, even, scratch)
+        if low || high:
+            more = false
+            if high && !low:
+                d += 1
+            if high && low:
+                big_add(probe, r, r)
+                if big_cmp(probe, s) >= 0:
+                    d += 1
+        wr8(digits + n, 48 + d)
+        n += 1
+    // Positional layout.
+    var w = 0
+    if k <= 0:
+        wr8(out, 48)
+        wr8(out + 1, 46)
+        w = 2
+        var z = 0
+        while z < 0 - k:
+            wr8(out + w, 48)
+            w += 1
+            z += 1
+        mem_copy(out + w, digits, n)
+        w += n
+    else:
+        if k >= n:
+            mem_copy(out, digits, n)
+            w = n
+            while w < k:
+                wr8(out + w, 48)
+                w += 1
+        else:
+            mem_copy(out, digits, k)
+            wr8(out + k, 46)
+            mem_copy(out + k + 1, digits + k, n - k)
+            w = n + 1
+    mem_free(digits)
+    mem_free(r)
+    mem_free(s)
+    mem_free(mp)
+    mem_free(mm)
+    mem_free(scratch)
+    mem_free(probe)
+    w
+
+export extern "C" fn noctivue_rt_str_from_float(value: Float) -> Int:
+    let cell = mem_new(8)
+    unsafe:
+        let fp: *mut Float = cell as *mut Float
+        *fp = value
+    let bits = rd(cell)
+    mem_free(cell)
+    let exp2 = (bits >> 52) & 2047
+    let mant = bits & 4503599627370495
+    if exp2 == 2047:
+        var s = 0
+        unsafe:
+            if mant != 0:
+                s = noct_addr("NaN")
+            else:
+                if bits < 0:
+                    s = noct_addr("-inf")
+                else:
+                    s = noct_addr("inf")
+        return s
+    let out = mem_new(400)
+    var at = 0
+    if bits < 0:
+        wr8(out, 45)
+        at = 1
+    var len = 1
+    if exp2 == 0 && mant == 0:
+        wr8(out + at, 48)
+    else:
+        len = format_finite(mant, exp2, out + at)
+    let s = str_new(out, at + len)
+    mem_free(out)
+    s

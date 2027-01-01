@@ -1,0 +1,141 @@
+// Aggregates, lists, ARC handles and mutable globals.
+// ARC and static tables are guarded by the object lock (offset 32).
+
+export extern "C" fn noctivue_rt_alloc(bytes: Int) -> Int:
+    if bytes < 0:
+        trap("allocation size overflow")
+    count(0, 1)
+    mem_new(bytes)
+
+// List: [len, element...], one 64-bit slot each.
+export extern "C" fn noctivue_rt_list_get(list: Int, index: Int) -> Int:
+    if index < 0 || index >= rd(list):
+        trap("list index out of bounds")
+    rd(list + 8 + index * 8)
+
+export extern "C" fn noctivue_rt_list_append(list: Int, value: Int) -> Int:
+    if list == 0:
+        trap("cannot append to a null list")
+    let len = rd(list)
+    if len < 0:
+        trap("invalid list length")
+    if len > 1099511627776:
+        trap("list allocation size overflow")
+    let out = mem_new((len + 2) * 8)
+    mem_copy(out, list, (len + 1) * 8)
+    count(2, 1)
+    count(3, (len + 1) * 8)
+    wr(out, len + 1)
+    wr(out + 8 + len * 8, value)
+    out
+
+// ARC slot: (strong, value), 16 bytes, from chunks of 4096 slots that are
+// never returned to Windows. That makes handle validation exact and safe.
+// Free slots have strong = 0 and link through value. Chunk: (next, pad, slots).
+fn arc_grow():
+    let g = globals()
+    let chunk = mem_new(16 + 4096 * 16)
+    wr(chunk, rd(g + 8))
+    wr(g + 8, chunk)
+    var i = 0
+    while i < 4096:
+        let slot = chunk + 16 + i * 16
+        wr(slot + 8, rd(g + 16))
+        wr(g + 16, slot)
+        i += 1
+
+fn arc_live(handle: Int) -> Bool:
+    var chunk = rd(globals() + 8)
+    while chunk != 0:
+        let first = chunk + 16
+        if handle >= first && handle < first + 4096 * 16:
+            return ((handle - first) & 15) == 0 && rd(handle) > 0
+        chunk = rd(chunk)
+    false
+
+export extern "C" fn noctivue_rt_arc_alloc(value: Int) -> Int:
+    let g = globals()
+    lock(32)
+    if rd(g + 16) == 0:
+        arc_grow()
+    let slot = rd(g + 16)
+    wr(g + 16, rd(slot + 8))
+    wr(slot, 1)
+    wr(slot + 8, value)
+    unlock(32)
+    count(6, 1)
+    slot
+
+export extern "C" fn noctivue_rt_arc_retain(handle: Int):
+    lock(32)
+    if !arc_live(handle) || rd(handle) == 9223372036854775807:
+        fail("noctivue: ", "invalid ARC retain", 1 as Int32)
+    wr(handle, rd(handle) + 1)
+    unlock(32)
+
+export extern "C" fn noctivue_rt_arc_load(handle: Int) -> Int:
+    lock(32)
+    if !arc_live(handle):
+        fail("noctivue: ", "invalid ARC load", 1 as Int32)
+    let value = rd(handle + 8)
+    unlock(32)
+    value
+
+export extern "C" fn noctivue_rt_arc_release(handle: Int):
+    lock(32)
+    if !arc_live(handle):
+        fail("noctivue: ", "invalid ARC release", 1 as Int32)
+    wr(handle, rd(handle) - 1)
+    if rd(handle) == 0:
+        let g = globals()
+        wr(handle + 8, rd(g + 16))
+        wr(g + 16, handle)
+        count(7, 1)
+    unlock(32)
+
+// Static table: (count, capacity, entries of (id, value)).
+fn static_table() -> Int:
+    let g = globals()
+    if rd(g) == 0:
+        let t = mem_new(24)
+        wr(t + 8, 16)
+        wr(t + 16, mem_new(16 * 16))
+        wr(g, t)
+    rd(g)
+
+fn static_find(id: Int) -> Int:
+    let t = static_table()
+    var i = 0
+    while i < rd(t):
+        let entry = rd(t + 16) + i * 16
+        if rd(entry) == id:
+            return entry
+        i += 1
+    0
+
+export extern "C" fn noctivue_rt_static_load(id: Int) -> Int:
+    lock(32)
+    let entry = static_find(id)
+    if entry == 0:
+        fail("noctivue: ", "static storage read before initialization", 1 as Int32)
+    let value = rd(entry + 8)
+    unlock(32)
+    value
+
+export extern "C" fn noctivue_rt_static_store(id: Int, value: Int):
+    lock(32)
+    var entry = static_find(id)
+    if entry == 0:
+        let t = static_table()
+        let count = rd(t)
+        if count == rd(t + 8):
+            let bigger = mem_new(count * 2 * 16)
+            mem_copy(bigger, rd(t + 16), count * 16)
+            mem_free(rd(t + 16))
+            wr(t + 16, bigger)
+            wr(t + 8, count * 2)
+        entry = rd(t + 16) + count * 16
+        wr(entry, id)
+        wr(t, count + 1)
+    wr(entry + 8, value)
+    unlock(32)

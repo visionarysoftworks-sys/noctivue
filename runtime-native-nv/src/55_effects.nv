@@ -1,0 +1,466 @@
+// Files, environment, configuration, time and random numbers. Results use the
+// compiler's layout: (tag, payload) with Ok = 0, Err = 1, None = 0, Some = 1.
+// DirEntry is (name String, is_dir Bool, is_file Bool).
+
+extern "C" fn GetLastError() -> UInt32
+extern "C" fn SetLastError(code: UInt32)
+extern "C" fn FormatMessageW(flags: UInt32, source: Int, code: UInt32, lang: UInt32, buf: Int, size: Int32, args: Int) -> Int32
+extern "C" fn WideCharToMultiByte(codepage: Int32, flags: Int32, src: Int, srclen: Int32, dst: Int, dstlen: Int32, fallback: Int, used: Int) -> Int32
+extern "C" fn FindFirstFileW(pattern: Int, data: Int) -> Int
+extern "C" fn FindNextFileW(handle: Int, data: Int) -> Int32
+extern "C" fn FindClose(handle: Int) -> Int32
+extern "C" fn GetFileAttributesExW(path: Int, level: Int32, data: Int) -> Int32
+extern "C" fn GetSystemTimeAsFileTime(out: Int)
+extern "C" fn QueryPerformanceCounter(out: Int) -> Int32
+extern "C" fn QueryPerformanceFrequency(out: Int) -> Int32
+
+fn pair(tag: Int, payload: Int) -> Int:
+    let p = mem_new(16)
+    wr(p, tag)
+    wr(p + 8, payload)
+    p
+
+fn from_wide(buf: Int, chars: Int) -> Int:
+    if chars <= 0:
+        return mem_new(16)
+    let out = mem_new(chars * 3 + 1)
+    var n = 0
+    unsafe:
+        n = WideCharToMultiByte(65001 as Int32, 0 as Int32, buf, chars as Int32, out, (chars * 3) as Int32, 0, 0) as Int
+    let s = str_new(out, n)
+    mem_free(out)
+    s
+
+fn concat3(a: Int, b: Int, c: Int) -> Int:
+    let ab = join(str_data(a), str_len(a), str_data(b), str_len(b))
+    join(str_data(ab), str_len(ab), str_data(c), str_len(c))
+
+// The operating system message in the form Rust prints it.
+fn os_error(code: Int) -> Int:
+    let buf = mem_new(2048)
+    var n = 0
+    unsafe:
+        n = FormatMessageW(4608 as UInt32, 0, code as UInt32, 0 as UInt32, buf, 1000 as Int32, 0) as Int
+    var text = from_wide(buf, n)
+    var len = str_len(text)
+    while len > 0 && rd8(str_data(text) + len - 1) <= 32:
+        len -= 1
+    text = str_new(str_data(text), len)
+    mem_free(buf)
+    let number = noctivue_rt_str_from_int(code)
+    concat3(text, literal(" (os error "), concat3(number, literal(")"), literal("")))
+
+fn last_error() -> Int:
+    var e = 0
+    unsafe:
+        e = GetLastError() as Int
+    e
+
+// ---- logged results. kind: 0 integer payload, 1 String payload ----
+fn result_save(op: Int, key: Int, result: Int, kind: Int):
+    if rd(globals() + 128) != 1:
+        return
+    let tag = rd(result)
+    var is_text = kind == 1 || tag == 1
+    var len = 16
+    if is_text:
+        len = 8 + str_len(rd(result + 8))
+    let buf = mem_new(len)
+    wr(buf, tag)
+    if is_text:
+        mem_copy(buf + 8, str_data(rd(result + 8)), len - 8)
+    else:
+        wr(buf + 8, rd(result + 8))
+    event(op, key, buf, len)
+    mem_free(buf)
+
+// err_tag is the tag whose payload is always text (1 for Result).
+fn result_load(op: Int, key: Int, kind: Int, err_tag: Int) -> Int:
+    lock(160)
+    let at = replay_next(op, key)
+    let len = rd(at + 16)
+    let tag = rd(at + 24)
+    var payload = 0
+    if kind == 1 || tag == err_tag:
+        payload = str_new(at + 32, len - 8)
+    else:
+        payload = rd(at + 32)
+    unlock(160)
+    pair(tag, payload)
+
+fn read_text(path: Int) -> Int:
+    if has_byte(path, 0):
+        return pair(1, literal("file name contained an unexpected NUL byte"))
+    let w = wide(path)
+    let h = file_open(w, false)
+    mem_free(w)
+    if h == 0 - 1:
+        return pair(1, os_error(last_error()))
+    let out = mem_new(16)
+    if !file_read_all(h, out):
+        let code = last_error()
+        file_close(h)
+        return pair(1, os_error(code))
+    file_close(h)
+    let data = rd(out)
+    let len = rd(out + 8)
+    var result = 0
+    if utf8_valid(data, len):
+        result = pair(0, str_new(data, len))
+    else:
+        result = pair(1, literal("stream did not contain valid UTF-8"))
+    mem_free(data)
+    mem_free(out)
+    result
+
+export extern "C" fn noctivue_rt_fs_read_text(path: Int) -> Int:
+    let key = str_hash(path)
+    if replaying():
+        return result_load(3, key, 1, 1)
+    let r = read_text(path)
+    result_save(3, key, r, 1)
+    r
+
+export extern "C" fn noctivue_rt_fs_write_text(path: Int, contents: Int) -> Int:
+    let key = mix(str_hash(path), str_data(contents), str_len(contents))
+    if replaying():
+        return result_load(4, key, 0, 1)
+    var r = 0
+    let w = wide(path)
+    var h = 0 - 1
+    if !has_byte(path, 0):
+        h = file_open(w, true)
+    mem_free(w)
+    if h == 0 - 1:
+        r = pair(1, os_error(last_error()))
+    else:
+        if file_write_all(h, str_data(contents), str_len(contents)):
+            r = pair(0, 0)
+        else:
+            r = pair(1, os_error(last_error()))
+        file_close(h)
+    result_save(4, key, r, 0)
+    r
+
+fn str_less(a: Int, b: Int) -> Bool:
+    var i = 0
+    while i < str_len(a) && i < str_len(b):
+        let x = rd8(str_data(a) + i)
+        let y = rd8(str_data(b) + i)
+        if x != y:
+            return x < y
+        i += 1
+    str_len(a) < str_len(b)
+
+fn wide_len(w: Int) -> Int:
+    var n = 0
+    while rd8(w + n * 2) != 0 || rd8(w + n * 2 + 1) != 0:
+        n += 1
+    n
+
+fn dir_entry(name: Int, is_dir: Int) -> Int:
+    let e = mem_new(16)
+    wr(e, name)
+    wr8(e + 8, is_dir)
+    wr8(e + 9, 1 - is_dir)
+    e
+
+fn list_error(path: Int, code: Int) -> Int:
+    pair(1, concat3(literal("cannot list directory `"), path, concat3(literal("`: "), os_error(code), literal(""))))
+
+// Entries sorted by the bytes of their names, "." and ".." left out.
+fn list_dir(path: Int) -> Int:
+    if str_len(path) == 0 || has_byte(path, 0):
+        return list_error(path, 3)
+    let pattern = wide(join(str_data(path), str_len(path), str_data(literal("\\*")), 2))
+    let data = mem_new(600)
+    var h = 0
+    unsafe:
+        h = FindFirstFileW(pattern, data)
+    if h == 0 - 1:
+        return list_error(path, last_error())
+    var cap = 16
+    var n = 0
+    var items = mem_new(cap * 8)
+    var more = true
+    while more:
+        let name = from_wide(data + 44, wide_len(data + 44))
+        var dots = false
+        if str_len(name) <= 2 && rd8(str_data(name)) == 46:
+            if str_len(name) == 1 || rd8(str_data(name) + 1) == 46:
+                dots = true
+        if !dots:
+            if n == cap:
+                let bigger = mem_new(cap * 16)
+                mem_copy(bigger, items, cap * 8)
+                mem_free(items)
+                items = bigger
+                cap = cap * 2
+            var is_dir = 0
+            if (rd32(data) & 16) != 0:
+                is_dir = 1
+            var i = n
+            var moving = true
+            while i > 0 && moving:
+                if str_less(name, rd(rd(items + (i - 1) * 8))):
+                    wr(items + i * 8, rd(items + (i - 1) * 8))
+                    i -= 1
+                else:
+                    moving = false
+            wr(items + i * 8, dir_entry(name, is_dir))
+            n += 1
+        var next = 0
+        unsafe:
+            next = FindNextFileW(h, data) as Int
+        more = next != 0
+    unsafe:
+        let ignored = FindClose(h)
+    let list = mem_new((n + 1) * 8)
+    wr(list, n)
+    mem_copy(list + 8, items, n * 8)
+    mem_free(items)
+    mem_free(data)
+    pair(0, list)
+
+// Log payload for a listing: tag, then (is_dir, name length, name) each.
+export extern "C" fn noctivue_rt_fs_list_dir(path: Int) -> Int:
+    let key = str_hash(path)
+    if replaying():
+        lock(160)
+        let at = replay_next(5, key)
+        let end = at + 24 + rd(at + 16)
+        var out = 0
+        if rd(at + 24) == 1:
+            out = pair(1, str_new(at + 32, rd(at + 16) - 8))
+        else:
+            var total = 0
+            var p = at + 32
+            while p < end:
+                p += 16 + rd(p + 8)
+                total += 1
+            let list = mem_new((total + 1) * 8)
+            wr(list, total)
+            p = at + 32
+            var k = 0
+            while p < end:
+                wr(list + 8 + k * 8, dir_entry(str_new(p + 16, rd(p + 8)), rd(p)))
+                p += 16 + rd(p + 8)
+                k += 1
+            out = pair(0, list)
+        unlock(160)
+        return out
+    let r = list_dir(path)
+    if rd(globals() + 128) == 1:
+        if rd(r) == 1:
+            result_save(5, key, r, 1)
+        else:
+            let list = rd(r + 8)
+            var size = 8
+            var i = 0
+            while i < rd(list):
+                size += 16 + str_len(rd(rd(list + 8 + i * 8)))
+                i += 1
+            let buf = mem_new(size)
+            var p = buf + 8
+            i = 0
+            while i < rd(list):
+                let e = rd(list + 8 + i * 8)
+                wr(p, rd8(e + 8))
+                wr(p + 8, str_len(rd(e)))
+                mem_copy(p + 16, str_data(rd(e)), str_len(rd(e)))
+                p += 16 + str_len(rd(e))
+                i += 1
+            event(5, key, buf, size)
+            mem_free(buf)
+    r
+
+export extern "C" fn noctivue_rt_fs_modified_millis(path: Int) -> Int:
+    let key = str_hash(path)
+    if replaying():
+        return result_load(6, key, 0, 1)
+    let w = wide(path)
+    let data = mem_new(40)
+    var ok = 0
+    if !has_byte(path, 0):
+        unsafe:
+            ok = GetFileAttributesExW(w, 0 as Int32, data) as Int
+    var r = 0
+    if ok == 0:
+        r = pair(1, os_error(last_error()))
+    else:
+        let ticks = rd32(data + 20) + rd32(data + 24) * 4294967296
+        r = pair(0, (ticks - 116444736000000000) / 10000)
+    mem_free(w)
+    mem_free(data)
+    result_save(6, key, r, 0)
+    r
+
+// Option<String>
+export extern "C" fn noctivue_rt_env_get(name: Int) -> Int:
+    let key = str_hash(name)
+    if replaying():
+        return result_load(7, key, 1, 0 - 1)
+    var value = 0
+    if str_len(name) > 0 && !has_byte(name, 0) && !has_byte(name, 61):
+        value = env_read(name)
+    var r = 0
+    if value == 0:
+        r = pair(0, mem_new(16))
+    else:
+        r = pair(1, value)
+    result_save(7, key, r, 1)
+    r
+
+// ---- line oriented files: KEY=VALUE, # comments ----
+fn trimmed(data: Int, start: Int, end: Int) -> Int:
+    var a = start
+    var b = end
+    while a < b && (rd8(data + a) == 32 || (rd8(data + a) >= 9 && rd8(data + a) <= 13)):
+        a += 1
+    while b > a && (rd8(data + b - 1) == 32 || (rd8(data + b - 1) >= 9 && rd8(data + b - 1) <= 13)):
+        b -= 1
+    str_new(data + a, b - a)
+
+fn find_byte(data: Int, start: Int, end: Int, needle: Int) -> Int:
+    var i = start
+    while i < end:
+        if rd8(data + i) == needle:
+            return i
+        i += 1
+    0 - 1
+
+export extern "C" fn noctivue_rt_config_get(path: Int, key_name: Int) -> Int:
+    let key = mix(str_hash(path), str_data(key_name), str_len(key_name))
+    if replaying():
+        return result_load(12, key, 1, 1)
+    let file = read_text(path)
+    var r = 0
+    if rd(file) == 1:
+        r = file
+    else:
+        let text = rd(file + 8)
+        let data = str_data(text)
+        let len = str_len(text)
+        var at = 0
+        while at < len && r == 0:
+            var end = find_byte(data, at, len, 10)
+            if end < 0:
+                end = len
+            let line = trimmed(data, at, end)
+            let n = str_len(line)
+            if n > 0 && rd8(str_data(line)) != 35:
+                let eq = find_byte(str_data(line), 0, n, 61)
+                if eq >= 0:
+                    if noctivue_rt_string_eq(trimmed(str_data(line), 0, eq), key_name) == 1:
+                        r = pair(0, trimmed(str_data(line), eq + 1, n))
+            at = end + 1
+        if r == 0:
+            r = pair(1, concat3(literal("configuration key `"), key_name, literal("` not found")))
+    result_save(12, key, r, 1)
+    r
+
+fn dotenv_bad(line: Int, path: Int):
+    let number = noctivue_rt_str_from_int(line)
+    write_text(0 - 12, concat3(literal("dotenv: ignoring malformed line "), number, concat3(literal(" in `"), path, literal("`"))))
+    newline(0 - 12)
+
+export extern "C" fn noctivue_rt_dotenv_load(path: Int) -> Int:
+    let key = str_hash(path)
+    if replaying():
+        return result_load(13, key, 0, 1)
+    let file = read_text(path)
+    var r = 0
+    if rd(file) == 1:
+        r = pair(1, concat3(literal("cannot read dotenv file `"), path, concat3(literal("`: "), rd(file + 8), literal(""))))
+    else:
+        let text = rd(file + 8)
+        let data = str_data(text)
+        let len = str_len(text)
+        var at = 0
+        var number = 0
+        var loaded = 0
+        while at < len:
+            var end = find_byte(data, at, len, 10)
+            if end < 0:
+                end = len
+            number += 1
+            let line = trimmed(data, at, end)
+            let n = str_len(line)
+            if n > 0 && rd8(str_data(line)) != 35:
+                let eq = find_byte(str_data(line), 0, n, 61)
+                var name = 0
+                if eq >= 0:
+                    name = trimmed(str_data(line), 0, eq)
+                if name == 0 || str_len(name) == 0:
+                    dotenv_bad(number, path)
+                else:
+                    if env_read(name) == 0:
+                        env_write(name, trimmed(str_data(line), eq + 1, n))
+                        loaded += 1
+            at = end + 1
+        r = pair(0, loaded)
+    result_save(13, key, r, 0)
+    r
+
+// ---- time ----
+export extern "C" fn noctivue_rt_time_mono_ms() -> Int:
+    if replaying():
+        return replay_int(9, 0)
+    let cell = mem_new(16)
+    unsafe:
+        let a = QueryPerformanceCounter(cell)
+        let b = QueryPerformanceFrequency(cell + 8)
+    let ticks = rd(cell)
+    let hz = rd(cell + 8)
+    mem_free(cell)
+    let ms = (ticks / hz) * 1000 + ((ticks % hz) * 1000) / hz
+    record_int(9, 0, ms)
+    ms
+
+export extern "C" fn noctivue_rt_time_unix_ms() -> Int:
+    if replaying():
+        return replay_int(10, 0)
+    let cell = mem_new(8)
+    unsafe:
+        GetSystemTimeAsFileTime(cell)
+    let ms = (rd(cell) - 116444736000000000) / 10000
+    mem_free(cell)
+    record_int(10, 0, ms)
+    ms
+
+// ---- SplitMix64, the same sequence as the interpreter and VM ----
+fn lsr(x: Int, n: Int) -> Int:
+    (x >> n) & ((1 << (64 - n)) - 1)
+
+// Handles are 1, 2, 3... Table: capacity followed by one state per handle.
+export extern "C" fn noctivue_rt_rng_seed(seed: Int) -> Int:
+    let g = globals()
+    lock(32)
+    var table = rd(g + 168)
+    let used = rd(g + 176)
+    if table == 0 || used == rd(table):
+        let bigger = mem_new((used * 2 + 17) * 8)
+        wr(bigger, used * 2 + 16)
+        if table != 0:
+            mem_copy(bigger + 8, table + 8, used * 8)
+            mem_free(table)
+        table = bigger
+        wr(g + 168, table)
+    wr(table + 8 + used * 8, seed)
+    wr(g + 176, used + 1)
+    unlock(32)
+    used + 1
+
+export extern "C" fn noctivue_rt_rng_next(handle: Int) -> Int:
+    let g = globals()
+    lock(32)
+    if handle < 1 || handle > rd(g + 176):
+        trap("unknown rng handle (was it seeded?)")
+    let at = rd(g + 168) + handle * 8
+    let state = rd(at) + (0 - 7046029254386353131)
+    wr(at, state)
+    unlock(32)
+    var z = state
+    z = (z ^ lsr(z, 30)) * (0 - 4658895280553007687)
+    z = (z ^ lsr(z, 27)) * (0 - 7723592293110705685)
+    z ^ lsr(z, 31)

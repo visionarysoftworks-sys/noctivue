@@ -1,0 +1,3 @@
+// The compiler requires a main. build.py renames it so programs keep theirs.
+fn main():
+    return

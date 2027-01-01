@@ -58,6 +58,7 @@ mod cmd_run_vm;
 mod cmd_test;
 mod cmd_vendor;
 mod cxx_shim;
+mod noctivue_link;
 mod foreign_runtime;
 mod manifest;
 mod package_shims;

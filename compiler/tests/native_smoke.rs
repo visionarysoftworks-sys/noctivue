@@ -11,15 +11,9 @@ use compiler::backends::{
 };
 use compiler::diagnostics::DiagnosticSink;
 use compiler::{lexer, parser, resolver, typeck};
+use object::{Object, ObjectSymbol};
 
-/// Lower `source` through the full frontend to NIR, compile to an object
-/// file in a unique temp dir, assert the object is non-empty, and return
-/// its path (left on disk for inspection on failure).
-fn compile_source_to_object(
-    case: &str,
-    source: &str,
-    options: &BackendOptions,
-) -> std::path::PathBuf {
+fn lower_test_source(case: &str, source: &str) -> compiler::nir::module::NirModule {
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
     let program = parser::parse(&tokens, &mut sink);
@@ -29,7 +23,18 @@ fn compile_source_to_object(
         !sink.has_errors(),
         "[{case}] fixture failed to typecheck — smoke test bug, not a backend bug"
     );
-    let nir_module = compiler::nir::lowering::lower(module);
+    compiler::nir::lowering::lower(module)
+}
+
+/// Lower `source` through the full frontend to NIR, compile to an object
+/// file in a unique temp dir, assert the object is non-empty, and return
+/// its path (left on disk for inspection on failure).
+fn compile_source_to_object(
+    case: &str,
+    source: &str,
+    options: &BackendOptions,
+) -> std::path::PathBuf {
+    let nir_module = lower_test_source(case, source);
 
     let dir = std::env::temp_dir().join(format!(
         "noctivue-native-smoke-{}-{case}",
@@ -65,6 +70,57 @@ fn arithmetic_call_print_and_interp() {
         "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    let x = add(20, 22)\n    print(\"{x}\")\n",
         &BackendOptions::default(),
     );
+}
+
+#[test]
+fn ordered_map_with_custom_ord_key_compiles_to_native_object() {
+    let source = r#"
+trait Ord:
+    fn compare(other: Self) -> Int
+
+struct Key:
+    value: Int
+
+impl Ord for Key:
+    fn compare(other: Key) -> Int:
+        self.value - other.value
+
+main() -> Int:
+    let map: OrderedMap[Key, Int] = ordered_map_new_builtin()
+    let key = Key { value: 7 }
+    ordered_map_insert_builtin(map, key, 70)
+    ordered_map_release_builtin(map)
+    0
+"#;
+    compile_source_to_object("ordered-map-custom-ord", source, &BackendOptions::default());
+}
+
+#[test]
+fn ordered_set_compiles_to_native_object() {
+    let source = r#"
+main() -> Int:
+    let set: OrderedSet[Int] = ordered_set_new_builtin()
+    ordered_set_insert_builtin(set, 7)
+    ordered_set_contains_builtin(set, 7)
+    ordered_set_release_builtin(set)
+    0
+"#;
+    compile_source_to_object("ordered-set", source, &BackendOptions::default());
+}
+
+#[test]
+fn nested_generic_functions_specialize_for_native_codegen() {
+    let source = r#"
+fn identity[T](value: T) -> T:
+    value
+
+fn wrap[T](value: T) -> T:
+    identity(value)
+
+fn main() -> Int:
+    wrap(42)
+"#;
+    compile_source_to_object("generic_specialization", source, &BackendOptions::default());
 }
 
 #[test]
@@ -160,44 +216,22 @@ main():
             .iter()
             .map(|param| param.inner.clone())
             .collect::<Vec<_>>(),
-        vec![compiler::hir::types::Ty::Int, compiler::hir::types::Ty::Int]
+        vec![
+            compiler::hir::types::Ty::Pointer(Box::new(compiler::hir::types::Ty::Unit), false),
+            compiler::hir::types::Ty::Int,
+        ]
     );
 
-    let error = backends::compile(BackendKind::Cranelift, &nir, &BackendOptions::default())
-        .expect_err("Cranelift does not yet lower closure construction");
-    assert!(
-        error.message.contains("closure_new"),
-        "expected a clean unsupported-instruction error, got: {}",
-        error.message
-    );
-    let span = error
-        .span
-        .as_ref()
-        .expect("Cranelift unsupported-feature diagnostic should carry a source span");
-    let located_source = source
-        .get(span.start..span.end)
-        .expect("backend span should be a valid source range");
-    assert!(
-        located_source.starts_with("\\[base]"),
-        "expected the location to point at the capturing closure, found {located_source:?}"
-    );
-    assert!(error.to_string().contains("source bytes"));
-
-    let llvm_error = backends::llvm::emit_llvm_ir(&nir, &BackendOptions::default())
-        .expect_err("LLVM does not yet lower closure construction");
-    assert!(
-        llvm_error.message.contains("closure"),
-        "expected a capturing-closure diagnostic, got: {}",
-        llvm_error.message
-    );
-    let llvm_span = llvm_error
-        .span
-        .as_ref()
-        .expect("LLVM unsupported-feature diagnostic should carry a source span");
-    let llvm_source = source
-        .get(llvm_span.start..llvm_span.end)
-        .expect("LLVM backend span should be a valid source range");
-    assert!(llvm_source.starts_with("\\[base]"));
+    let mut vm = compiler::nir::vm::Vm::new(nir.clone());
+    assert!(matches!(
+        vm.run().expect("execute captured closure in VM"),
+        compiler::nir::vm::VmValue::Unit
+    ));
+    backends::compile(BackendKind::Cranelift, &nir, &BackendOptions::default())
+        .expect("Cranelift should lower captured closure creation and calls");
+    let llvm_ir = backends::llvm::emit_llvm_ir(&nir, &BackendOptions::default())
+        .expect("LLVM should lower captured closure creation and calls");
+    assert!(llvm_ir.contains("noctivue_rt_closure_new"));
 }
 
 #[test]
@@ -431,4 +465,63 @@ fn cranelift_uses_target_pointer_width_for_c_abi_signatures() {
     };
     let object = compile_source_to_object("pointer_x64", source, &options);
     assert!(object.exists(), "Cranelift did not emit pointer object");
+}
+
+#[test]
+fn noctivue_profile_emits_only_supported_runtime_imports() {
+    let nir = lower_test_source("noctivue-profile", "main():\n    print(\"ready\")\n");
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
+        ..BackendOptions::default()
+    };
+    let bytes =
+        compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+            .expect("Noctivue-native profile should compile the supported print program");
+    let file = object::File::parse(bytes.as_slice()).expect("parse emitted COFF object");
+    let runtime_imports = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok())
+        .filter(|name| name.starts_with("noctivue_rt_") || name.starts_with("noctivue_dashboard_"))
+        .collect::<std::collections::BTreeSet<_>>();
+    let supported = compiler::backends::cranelift::abi::NOCTIVUE_RUNTIME_IMPORTS
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+
+    assert!(
+        runtime_imports.contains("noctivue_rt_print"),
+        "expected the object to import print, found {runtime_imports:?}"
+    );
+    assert!(
+        runtime_imports.iter().all(|name| supported.contains(name)),
+        "object contains runtime imports not provided by the Noctivue runtime: {runtime_imports:?}"
+    );
+}
+
+#[test]
+fn noctivue_profile_rejects_closures_before_codegen() {
+    let source = r#"
+main():
+    let base = 40
+    let callback = \[base](value: Int) => base + value
+    let result = callback(2)
+"#;
+    let nir = lower_test_source("noctivue-closure", source);
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
+        ..BackendOptions::default()
+    };
+    let error =
+        compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+            .expect_err("closures must be rejected until the runtime supports them");
+    let message = error.to_string();
+    assert!(
+        message.contains("noctivue_rt_closure_new"),
+        "unexpected diagnostic: {message}"
+    );
+    assert!(
+        message.contains("not implemented by the Noctivue-native runtime"),
+        "expected a clear unsupported-feature diagnostic: {message}"
+    );
 }

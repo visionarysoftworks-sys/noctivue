@@ -25,7 +25,7 @@ use cranelift_frontend::{FunctionBuilder, Variable};
 use std::collections::HashMap;
 
 use crate::hir::types::Ty;
-use crate::nir::instr::{BitwiseOp, ByteBufferOp, CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, ByteBufferOp, CmpOp, ConstValue, Instr, OrderedCollectionOp};
 use crate::nir::types::{FuncId as NirFuncId, ValueId};
 
 /// Fallible native value mapping using the target's ABI pointer type.
@@ -142,13 +142,27 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
 pub struct RtRefs {
     pub alloc: Option<FuncRef>,
     pub alloc_bytes: Option<FuncRef>,
+    pub closure_new: Option<FuncRef>,
+    pub closure_release: Option<FuncRef>,
+    pub closure_retain: Option<FuncRef>,
+    pub closure_func: Option<FuncRef>,
+    pub closure_env: Option<FuncRef>,
     pub realloc_bytes: Option<FuncRef>,
     pub free_bytes: Option<FuncRef>,
     pub byte_buffer_op: Option<FuncRef>,
+    pub ordered_map_op: Option<FuncRef>,
     pub arc_alloc: Option<FuncRef>,
     pub arc_retain: Option<FuncRef>,
     pub arc_load: Option<FuncRef>,
     pub arc_release: Option<FuncRef>,
+    pub weak_create: Option<FuncRef>,
+    pub weak_load: Option<FuncRef>,
+    pub weak_retain: Option<FuncRef>,
+    pub weak_release: Option<FuncRef>,
+    pub unowned_create: Option<FuncRef>,
+    pub unowned_load: Option<FuncRef>,
+    pub unowned_retain: Option<FuncRef>,
+    pub unowned_release: Option<FuncRef>,
     pub static_load: Option<FuncRef>,
     pub static_store: Option<FuncRef>,
     pub list_get: Option<FuncRef>,
@@ -188,13 +202,27 @@ impl Default for RtRefs {
         Self {
             alloc: None,
             alloc_bytes: None,
+            closure_new: None,
+            closure_release: None,
+            closure_retain: None,
+            closure_func: None,
+            closure_env: None,
             realloc_bytes: None,
             free_bytes: None,
             byte_buffer_op: None,
+            ordered_map_op: None,
             arc_alloc: None,
             arc_retain: None,
             arc_load: None,
             arc_release: None,
+            weak_create: None,
+            weak_load: None,
+            weak_retain: None,
+            weak_release: None,
+            unowned_create: None,
+            unowned_load: None,
+            unowned_retain: None,
+            unowned_release: None,
             static_load: None,
             static_store: None,
             list_get: None,
@@ -397,6 +425,19 @@ fn store_as_i64(
     Some(bits)
 }
 
+fn ordered_value_as_i64(
+    builder: &mut FunctionBuilder,
+    value: ClifValue,
+    ty: &Ty,
+    pointer_type: ClifType,
+) -> Option<ClifValue> {
+    let value_type = clif_type_for_opt_with_pointer(ty, pointer_type)?;
+    if ty.is_signed_integer() && value_type != clif_types::I64 {
+        return Some(builder.ins().sextend(clif_types::I64, value));
+    }
+    store_as_i64(builder, value, ty, pointer_type)
+}
+
 fn load_from_i64(
     builder: &mut FunctionBuilder,
     bits: ClifValue,
@@ -526,20 +567,82 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let value = builder.ins().func_addr(ctx.pointer_type, fref);
             ctx.set(builder, *dst, value);
         }
+        Instr::ClosureEnvGet {
+            dst,
+            env,
+            index,
+            ty,
+        } => {
+            let base = ctx.get(builder, *env);
+            let offset = builder
+                .ins()
+                .iadd_imm_u(base, (*index as i64) * 16 + 8);
+            let raw = builder
+                .ins()
+                .load(clif_types::I64, MemFlagsData::new(), offset, 0);
+            let value = match &ty.inner {
+                Ty::Int | Ty::UInt | Ty::String | Ty::Pointer(_, _) | Ty::Reference(_, _) => raw,
+                Ty::Int8 | Ty::UInt8 => builder.ins().ireduce(clif_types::I8, raw),
+                Ty::Int16 | Ty::UInt16 => builder.ins().ireduce(clif_types::I16, raw),
+                Ty::Int32 | Ty::UInt32 => builder.ins().ireduce(clif_types::I32, raw),
+                Ty::Bool => builder.ins().ireduce(clif_types::I8, raw),
+                Ty::Float | Ty::Float32 => raw,
+                _ => raw,
+            };
+            ctx.set(builder, *dst, value);
+        }
         Instr::ClosureNew {
             dst,
             func,
             captured,
             ty,
         } => {
-            if !captured.is_empty() || !matches!(ty.inner, Ty::Fn(_, _)) {
+            if !matches!(ty.inner, Ty::Fn(_, _)) {
                 return false;
             }
             let Some(fref) = ctx.funcrefs.get(func).copied() else {
                 return false;
             };
-            let value = builder.ins().func_addr(ctx.pointer_type, fref);
-            ctx.set(builder, *dst, value);
+            let function_ptr = builder.ins().func_addr(ctx.pointer_type, fref);
+            let function_raw = if ctx.pointer_type == clif_types::I64 {
+                function_ptr
+            } else {
+                builder.ins().ireduce(clif_types::I64, function_ptr)
+            };
+            let env_bytes = builder
+                .ins()
+                .iconst(clif_types::I64, (captured.len() as i64) * 16);
+            let env_ptr = call_one(builder, ctx.rt.alloc_bytes, &[env_bytes]);
+            for (index, capture) in captured.iter().enumerate() {
+                let value = ctx.get(builder, *capture);
+                let capture_ty = ctx.value_types.get(capture).unwrap_or(&Ty::Unknown);
+                let kind = super::abi::closure_capture_kind(capture_ty);
+                let slot = builder.ins().iadd_imm_u(env_ptr, (index as i64) * 16);
+                let kind_value = builder.ins().iconst(clif_types::I64, kind as i64);
+                builder
+                    .ins()
+                    .store(MemFlagsData::new(), kind_value, slot, 0);
+                let raw = match ctx.value_types.get(capture) {
+                    Some(Ty::Int8) | Some(Ty::UInt8) | Some(Ty::Bool) => {
+                        builder.ins().uextend(clif_types::I64, value)
+                    }
+                    Some(Ty::Int16) | Some(Ty::UInt16) => {
+                        builder.ins().uextend(clif_types::I64, value)
+                    }
+                    Some(Ty::Int32) | Some(Ty::UInt32) => {
+                        builder.ins().uextend(clif_types::I64, value)
+                    }
+                    _ => value,
+                };
+                let offset = builder.ins().iadd_imm_u(slot, 8);
+                builder.ins().store(MemFlagsData::new(), raw, offset, 0);
+            }
+            let handle = call_one(
+                builder,
+                ctx.rt.closure_new,
+                &[function_raw, env_ptr, env_bytes],
+            );
+            ctx.set(builder, *dst, handle);
         }
 
         // Slot overwrite, no instruction emitted: `Move { dst, src }`
@@ -609,36 +712,193 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let zero = builder.ins().iconst(clif_types::I64, 0);
             let (handle, index, value) = match op {
                 ByteBufferOp::New => (zero, ctx.get(builder, args[0]), zero),
+                ByteBufferOp::Clone => (ctx.get(builder, args[0]), zero, zero),
                 ByteBufferOp::Length
                 | ByteBufferOp::Capacity
                 | ByteBufferOp::Snapshot
-                | ByteBufferOp::Release => (ctx.get(builder, args[0]), zero, zero),
+                | ByteBufferOp::Release
+                | ByteBufferOp::ViewLength
+                | ByteBufferOp::ViewRelease => (ctx.get(builder, args[0]), zero, zero),
                 ByteBufferOp::Append => {
                     (ctx.get(builder, args[0]), zero, ctx.get(builder, args[1]))
                 }
                 ByteBufferOp::Get => (ctx.get(builder, args[0]), ctx.get(builder, args[1]), zero),
-                ByteBufferOp::Set => (
+                ByteBufferOp::ViewGet => {
+                    (ctx.get(builder, args[0]), ctx.get(builder, args[1]), zero)
+                }
+                ByteBufferOp::Slice => (
                     ctx.get(builder, args[0]),
                     ctx.get(builder, args[1]),
                     ctx.get(builder, args[2]),
                 ),
+                ByteBufferOp::Align => (ctx.get(builder, args[0]), ctx.get(builder, args[1]), zero),
+                ByteBufferOp::Write { scalar, .. } => {
+                    let value = ctx.get(builder, args[1]);
+                    let value = if scalar.width() == 8 {
+                        value
+                    } else if scalar.is_signed() {
+                        builder.ins().sextend(clif_types::I64, value)
+                    } else {
+                        builder.ins().uextend(clif_types::I64, value)
+                    };
+                    (ctx.get(builder, args[0]), zero, value)
+                }
+                ByteBufferOp::Set | ByteBufferOp::Patch { .. } => (
+                    ctx.get(builder, args[0]),
+                    ctx.get(builder, args[1]),
+                    if let ByteBufferOp::Patch { scalar, .. } = op {
+                        let value = ctx.get(builder, args[2]);
+                        if scalar.width() == 8 {
+                            value
+                        } else if scalar.is_signed() {
+                            builder.ins().sextend(clif_types::I64, value)
+                        } else {
+                            builder.ins().uextend(clif_types::I64, value)
+                        }
+                    } else {
+                        ctx.get(builder, args[2])
+                    },
+                ),
             };
-            let op_code = match op {
-                ByteBufferOp::New => 0,
-                ByteBufferOp::Length => 1,
-                ByteBufferOp::Capacity => 2,
-                ByteBufferOp::Append => 3,
-                ByteBufferOp::Get => 4,
-                ByteBufferOp::Set => 5,
-                ByteBufferOp::Snapshot => 6,
-                ByteBufferOp::Release => 7,
-            };
-            let op_code = builder.ins().iconst(clif_types::I64, op_code);
+            let op_code = op.runtime_code();
+            let op_code = builder.ins().iconst(clif_types::I64, op_code as i64);
             let result = call_one(
                 builder,
                 ctx.rt.byte_buffer_op,
                 &[op_code, handle, index, value],
             );
+            ctx.set(builder, *dst, result);
+        }
+        Instr::OrderedCollection {
+            dst,
+            op,
+            args,
+            key_ty,
+            value_ty,
+            key_kind,
+            compare_func,
+            ty,
+            ..
+        } => {
+            let zero = builder.ins().iconst(clif_types::I64, 0);
+            let (handle, key, value, index) = match op {
+                OrderedCollectionOp::MapNew | OrderedCollectionOp::SetNew => {
+                    (zero, zero, zero, zero)
+                }
+                OrderedCollectionOp::MapLength
+                | OrderedCollectionOp::SetLength
+                | OrderedCollectionOp::MapRelease
+                | OrderedCollectionOp::SetRelease => (ctx.get(builder, args[0]), zero, zero, zero),
+                OrderedCollectionOp::MapInsert | OrderedCollectionOp::SetInsert => {
+                    let Some(key_ty) = ctx.value_types.get(&args[1]) else {
+                        return false;
+                    };
+                    let key_value = ctx.get(builder, args[1]);
+                    let Some(key) =
+                        ordered_value_as_i64(builder, key_value, key_ty, ctx.pointer_type)
+                    else {
+                        return false;
+                    };
+                    let value = if matches!(op, OrderedCollectionOp::MapInsert) {
+                        let Some(value_ty) = ctx.value_types.get(&args[2]) else {
+                            return false;
+                        };
+                        let source_value = ctx.get(builder, args[2]);
+                        let Some(value) =
+                            ordered_value_as_i64(builder, source_value, value_ty, ctx.pointer_type)
+                        else {
+                            return false;
+                        };
+                        value
+                    } else {
+                        zero
+                    };
+                    (ctx.get(builder, args[0]), key, value, zero)
+                }
+                OrderedCollectionOp::MapContains
+                | OrderedCollectionOp::MapRemove
+                | OrderedCollectionOp::SetContains
+                | OrderedCollectionOp::SetRemove => {
+                    let Some(key_ty) = ctx.value_types.get(&args[1]) else {
+                        return false;
+                    };
+                    let key_value = ctx.get(builder, args[1]);
+                    let Some(key) =
+                        ordered_value_as_i64(builder, key_value, key_ty, ctx.pointer_type)
+                    else {
+                        return false;
+                    };
+                    (ctx.get(builder, args[0]), key, zero, zero)
+                }
+                OrderedCollectionOp::MapGetOr => {
+                    let Some(key_ty) = ctx.value_types.get(&args[1]) else {
+                        return false;
+                    };
+                    let key_value = ctx.get(builder, args[1]);
+                    let Some(key) =
+                        ordered_value_as_i64(builder, key_value, key_ty, ctx.pointer_type)
+                    else {
+                        return false;
+                    };
+                    let Some(value_ty) = ctx.value_types.get(&args[2]) else {
+                        return false;
+                    };
+                    let default_value = ctx.get(builder, args[2]);
+                    let Some(default) =
+                        ordered_value_as_i64(builder, default_value, value_ty, ctx.pointer_type)
+                    else {
+                        return false;
+                    };
+                    (ctx.get(builder, args[0]), key, default, zero)
+                }
+                OrderedCollectionOp::MapKeyAt
+                | OrderedCollectionOp::MapValueAt
+                | OrderedCollectionOp::SetAt => (
+                    ctx.get(builder, args[0]),
+                    zero,
+                    zero,
+                    ctx.get(builder, args[1]),
+                ),
+            };
+            let op_code = match op {
+                OrderedCollectionOp::MapNew | OrderedCollectionOp::SetNew => 0,
+                OrderedCollectionOp::MapLength | OrderedCollectionOp::SetLength => 1,
+                OrderedCollectionOp::MapInsert | OrderedCollectionOp::SetInsert => 2,
+                OrderedCollectionOp::MapContains | OrderedCollectionOp::SetContains => 3,
+                OrderedCollectionOp::MapGetOr => 4,
+                OrderedCollectionOp::MapRemove | OrderedCollectionOp::SetRemove => 5,
+                OrderedCollectionOp::MapKeyAt | OrderedCollectionOp::SetAt => 6,
+                OrderedCollectionOp::MapValueAt => 7,
+                OrderedCollectionOp::MapRelease | OrderedCollectionOp::SetRelease => 8,
+            };
+            let op_code = builder.ins().iconst(clif_types::I64, op_code);
+            let comparator = if let Some(func_id) = compare_func {
+                let Some(function) = ctx.funcrefs.get(func_id).copied() else {
+                    return false;
+                };
+                builder.ins().func_addr(ctx.pointer_type, function)
+            } else {
+                zero
+            };
+            let key_kind = builder.ins().iconst(clif_types::I64, *key_kind as i64);
+            let result = call_one(
+                builder,
+                ctx.rt.ordered_map_op,
+                &[op_code, handle, key, value, index, comparator, key_kind],
+            );
+            let result_ty = match op {
+                OrderedCollectionOp::MapKeyAt | OrderedCollectionOp::SetAt => key_ty,
+                OrderedCollectionOp::MapValueAt => {
+                    let Some(value_ty) = value_ty.as_ref() else {
+                        return false;
+                    };
+                    value_ty
+                }
+                _ => &ty.inner,
+            };
+            let Some(result) = load_from_i64(builder, result, result_ty, ctx.pointer_type) else {
+                return false;
+            };
             ctx.set(builder, *dst, result);
         }
 
@@ -694,6 +954,52 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::ArcRelease { src } => {
             let handle = ctx.get(builder, *src);
             call(builder, ctx.rt.arc_release, &[handle]);
+        }
+        Instr::WeakCreate { dst, src, .. } => {
+            let handle = ctx.get(builder, *src);
+            let weak = call_one(builder, ctx.rt.weak_create, &[handle]);
+            ctx.set(builder, *dst, weak);
+        }
+        Instr::WeakLoad { dst, src, .. } => {
+            let weak = ctx.get(builder, *src);
+            let option = call_one(builder, ctx.rt.weak_load, &[weak]);
+            ctx.set(builder, *dst, option);
+        }
+        Instr::UnownedCreate { dst, src, .. } => {
+            let handle = ctx.get(builder, *src);
+            let unowned = call_one(builder, ctx.rt.unowned_create, &[handle]);
+            ctx.set(builder, *dst, unowned);
+        }
+        Instr::UnownedLoad { dst, src, .. } => {
+            let unowned = ctx.get(builder, *src);
+            let bits = call_one(builder, ctx.rt.unowned_load, &[unowned]);
+            let Some(ty) = ctx.value_types.get(dst) else {
+                return false;
+            };
+            let Some(value) = load_from_i64(builder, bits, ty, ctx.pointer_type) else {
+                return false;
+            };
+            ctx.set(builder, *dst, value);
+        }
+        Instr::ClosureRetain { closure } => {
+            let handle = ctx.get(builder, *closure);
+            call(builder, ctx.rt.closure_retain, &[handle]);
+        }
+        Instr::WeakRetain { weak } => {
+            let handle = ctx.get(builder, *weak);
+            call(builder, ctx.rt.weak_retain, &[handle]);
+        }
+        Instr::UnownedRetain { unowned } => {
+            let handle = ctx.get(builder, *unowned);
+            call(builder, ctx.rt.unowned_retain, &[handle]);
+        }
+        Instr::WeakRelease { weak } => {
+            let handle = ctx.get(builder, *weak);
+            call(builder, ctx.rt.weak_release, &[handle]);
+        }
+        Instr::UnownedRelease { unowned } => {
+            let handle = ctx.get(builder, *unowned);
+            call(builder, ctx.rt.unowned_release, &[handle]);
         }
 
         Instr::LayoutOf { dst, ty, alignment } => {
@@ -1577,6 +1883,55 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let s = ctx.get(builder, *server);
             call(builder, ctx.rt.http_server_shutdown, &[s]);
         }
+        Instr::ClosureCall {
+            dst,
+            closure,
+            args,
+            ret_ty,
+        } => {
+            let handle = ctx.get(builder, *closure);
+            let function_ptr = call_one(builder, ctx.rt.closure_func, &[handle]);
+            let env_ptr = call_one(builder, ctx.rt.closure_env, &[handle]);
+            let mut signature = Signature::new(builder.func.signature.call_conv);
+            signature.params.push(AbiParam::new(clif_types::I64));
+            for arg in args {
+                let Some(arg_ty) = ctx.value_types.get(arg) else {
+                    return false;
+                };
+                let Some(clif_ty) = clif_type_for_opt_with_pointer(arg_ty, ctx.pointer_type) else {
+                    return false;
+                };
+                signature.params.push(AbiParam::new(clif_ty));
+            }
+            if !matches!(ret_ty.inner, Ty::Unit) {
+                let Some(return_ty) =
+                    clif_type_for_opt_with_pointer(&ret_ty.inner, ctx.pointer_type)
+                else {
+                    return false;
+                };
+                signature.returns.push(AbiParam::new(return_ty));
+            }
+            let signature = builder.import_signature(signature);
+            let mut call_args = vec![env_ptr];
+            call_args.extend(args.iter().map(|arg| ctx.get(builder, *arg)));
+            let call = builder
+                .ins()
+                .call_indirect(signature, function_ptr, &call_args);
+            let results = builder.inst_results(call);
+            let value = if matches!(ret_ty.inner, Ty::Unit) {
+                builder.ins().iconst(clif_types::I8, 0)
+            } else {
+                results
+                    .first()
+                    .copied()
+                    .unwrap_or_else(|| builder.ins().iconst(clif_types::I64, 0))
+            };
+            ctx.set(builder, *dst, value);
+        }
+        Instr::ClosureRelease { closure } => {
+            let handle = ctx.get(builder, *closure);
+            call(builder, ctx.rt.closure_release, &[handle]);
+        }
 
         Instr::Return { val } => lower_return(builder, ctx, *val),
         Instr::EarlyReturn { val } => lower_return(builder, ctx, Some(*val)),
@@ -1608,12 +1963,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         | Instr::CondBranch { .. }
         | Instr::Switch { .. }
         | Instr::Phi { .. }
-        | Instr::Unreachable
-        | Instr::ClosureCall { .. }
-        | Instr::WeakCreate { .. }
-        | Instr::WeakLoad { .. }
-        | Instr::UnownedCreate { .. }
-        | Instr::UnownedLoad { .. } => {
+        | Instr::Unreachable => {
             return false; // not this category - caller dispatches to Step 2/3/4
         }
     }

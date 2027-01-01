@@ -20,12 +20,24 @@ pub const NOCTIVUE_RT_PRINT: &str = "noctivue_rt_print";
 pub const NOCTIVUE_RT_ALLOC: &str = "noctivue_rt_alloc";
 /// `noctivue_rt_alloc_bytes(bytes: I64) -> I64` — individually freeable storage.
 pub const NOCTIVUE_RT_ALLOC_BYTES: &str = "noctivue_rt_alloc_bytes";
+/// `noctivue_rt_closure_new(func_ptr: I64, env_ptr: I64, env_bytes: I64) -> I64`.
+pub const NOCTIVUE_RT_CLOSURE_NEW: &str = "noctivue_rt_closure_new";
+/// `noctivue_rt_closure_release(handle: I64)`.
+pub const NOCTIVUE_RT_CLOSURE_RELEASE: &str = "noctivue_rt_closure_release";
+/// `noctivue_rt_closure_retain(handle: I64)`.
+pub const NOCTIVUE_RT_CLOSURE_RETAIN: &str = "noctivue_rt_closure_retain";
+/// `noctivue_rt_closure_func(handle: I64) -> I64`.
+pub const NOCTIVUE_RT_CLOSURE_FUNC: &str = "noctivue_rt_closure_func";
+/// `noctivue_rt_closure_env(handle: I64) -> I64`.
+pub const NOCTIVUE_RT_CLOSURE_ENV: &str = "noctivue_rt_closure_env";
 /// `noctivue_rt_realloc_bytes(ptr: I64, bytes: I64) -> I64`.
 pub const NOCTIVUE_RT_REALLOC_BYTES: &str = "noctivue_rt_realloc_bytes";
 /// `noctivue_rt_free_bytes(ptr: I64)`.
 pub const NOCTIVUE_RT_FREE_BYTES: &str = "noctivue_rt_free_bytes";
 /// `noctivue_rt_byte_buffer_op(op, handle, index, value) -> I64`.
 pub const NOCTIVUE_RT_BYTE_BUFFER_OP: &str = "noctivue_rt_byte_buffer_op";
+/// `noctivue_rt_ordered_map_op(op, handle, key, value, index, comparator, key_kind) -> I64`.
+pub const NOCTIVUE_RT_ORDERED_MAP_OP: &str = "noctivue_rt_ordered_map_op";
 /// `noctivue_rt_arc_alloc(value: I64) -> I64` — allocate an ARC header
 /// carrying one machine-word payload and return its opaque handle.
 pub const NOCTIVUE_RT_ARC_ALLOC: &str = "noctivue_rt_arc_alloc";
@@ -35,6 +47,18 @@ pub const NOCTIVUE_RT_ARC_RETAIN: &str = "noctivue_rt_arc_retain";
 pub const NOCTIVUE_RT_ARC_LOAD: &str = "noctivue_rt_arc_load";
 /// `noctivue_rt_arc_release(handle: I64)` — release one strong reference.
 pub const NOCTIVUE_RT_ARC_RELEASE: &str = "noctivue_rt_arc_release";
+/// `noctivue_rt_weak_create(handle: I64) -> I64` — create a non-owning weak handle.
+pub const NOCTIVUE_RT_WEAK_CREATE: &str = "noctivue_rt_weak_create";
+/// `noctivue_rt_weak_load(handle: I64) -> I64` — upgrade to Option<Arc>.
+pub const NOCTIVUE_RT_WEAK_LOAD: &str = "noctivue_rt_weak_load";
+pub const NOCTIVUE_RT_WEAK_RETAIN: &str = "noctivue_rt_weak_retain";
+pub const NOCTIVUE_RT_WEAK_RELEASE: &str = "noctivue_rt_weak_release";
+/// `noctivue_rt_unowned_create(handle: I64) -> I64`.
+pub const NOCTIVUE_RT_UNOWNED_CREATE: &str = "noctivue_rt_unowned_create";
+/// `noctivue_rt_unowned_load(handle: I64) -> I64`.
+pub const NOCTIVUE_RT_UNOWNED_LOAD: &str = "noctivue_rt_unowned_load";
+pub const NOCTIVUE_RT_UNOWNED_RETAIN: &str = "noctivue_rt_unowned_retain";
+pub const NOCTIVUE_RT_UNOWNED_RELEASE: &str = "noctivue_rt_unowned_release";
 /// `noctivue_rt_static_load(id: I64) -> I64`.
 pub const NOCTIVUE_RT_STATIC_LOAD: &str = "noctivue_rt_static_load";
 /// `noctivue_rt_static_store(id: I64, value: I64)`.
@@ -146,6 +170,20 @@ pub const NOCTIVUE_RT_CHAR_EQ: &str = "noctivue_rt_char_eq";
 
 use cranelift_codegen::ir::types as clif_types;
 use cranelift_codegen::ir::Type as ClifType;
+use crate::hir::types::Ty;
+
+/// Tag stored beside each native closure environment slot. Resource tags
+/// let the runtime retain captures when the closure is created and release
+/// them with the environment.
+pub(crate) fn closure_capture_kind(ty: &Ty) -> u64 {
+    match ty {
+        Ty::Fn(_, _) => 1,
+        Ty::Named(name, _) if name == "Weak" => 2,
+        Ty::Named(name, _) if name == "Unowned" => 3,
+        Ty::Named(name, _) if name == "Arc" => 4,
+        _ => 0,
+    }
+}
 
 /// Single source of truth for every runtime import: `(symbol, params,
 /// returns)`. The driver declares exactly this table, in this order, so
@@ -174,10 +212,40 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
         &[clif_types::I64, clif_types::I64],
         &[clif_types::I64],
     ),
+    (
+        NOCTIVUE_RT_CLOSURE_NEW,
+        &[clif_types::I64, clif_types::I64, clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (NOCTIVUE_RT_CLOSURE_RELEASE, &[clif_types::I64], &[]),
+    (NOCTIVUE_RT_CLOSURE_RETAIN, &[clif_types::I64], &[]),
+    (
+        NOCTIVUE_RT_CLOSURE_FUNC,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_CLOSURE_ENV,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
     (NOCTIVUE_RT_FREE_BYTES, &[clif_types::I64], &[]),
     (
         NOCTIVUE_RT_BYTE_BUFFER_OP,
         &[
+            clif_types::I64,
+            clif_types::I64,
+            clif_types::I64,
+            clif_types::I64,
+        ],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_ORDERED_MAP_OP,
+        &[
+            clif_types::I64,
+            clif_types::I64,
+            clif_types::I64,
             clif_types::I64,
             clif_types::I64,
             clif_types::I64,
@@ -193,6 +261,30 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_ARC_RETAIN, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ARC_LOAD, &[clif_types::I64], &[clif_types::I64]),
     (NOCTIVUE_RT_ARC_RELEASE, &[clif_types::I64], &[]),
+    (
+        NOCTIVUE_RT_WEAK_CREATE,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_WEAK_LOAD,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (NOCTIVUE_RT_WEAK_RETAIN, &[clif_types::I64], &[]),
+    (NOCTIVUE_RT_WEAK_RELEASE, &[clif_types::I64], &[]),
+    (
+        NOCTIVUE_RT_UNOWNED_CREATE,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_UNOWNED_LOAD,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (NOCTIVUE_RT_UNOWNED_RETAIN, &[clif_types::I64], &[]),
+    (NOCTIVUE_RT_UNOWNED_RELEASE, &[clif_types::I64], &[]),
     (
         NOCTIVUE_RT_STATIC_LOAD,
         &[clif_types::I64],
@@ -368,4 +460,54 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
         &[clif_types::I64],
         &[clif_types::I64],
     ),
+];
+
+/// Runtime imports implemented by the experimental Noctivue-native runtime
+/// and its Windows glue. The remaining hosted ABI rows are intentionally
+/// unavailable in this profile until their Noctivue implementations land.
+pub const NOCTIVUE_RUNTIME_IMPORTS: &[&str] = &[
+    NOCTIVUE_DASHBOARD_ARITH,
+    NOCTIVUE_DASHBOARD_ECHO,
+    NOCTIVUE_RT_ALLOC,
+    NOCTIVUE_RT_ARC_ALLOC,
+    NOCTIVUE_RT_ARC_LOAD,
+    NOCTIVUE_RT_ARC_RELEASE,
+    NOCTIVUE_RT_ARC_RETAIN,
+    NOCTIVUE_RT_CHAR_EQ,
+    NOCTIVUE_RT_CHAR_GT,
+    NOCTIVUE_RT_CHAR_LE,
+    NOCTIVUE_RT_CHECKED_SDIV,
+    NOCTIVUE_RT_CHECKED_SREM,
+    NOCTIVUE_RT_CHECKED_UDIV,
+    NOCTIVUE_RT_CHECKED_UREM,
+    NOCTIVUE_RT_ENV_SET,
+    NOCTIVUE_RT_EXIT,
+    NOCTIVUE_RT_FREM,
+    NOCTIVUE_RT_FS_EXISTS,
+    NOCTIVUE_RT_HTTP_GET,
+    NOCTIVUE_RT_HTTP_POST,
+    NOCTIVUE_RT_HTTP_SERVER_REGISTER,
+    NOCTIVUE_RT_HTTP_SERVER_SERVE,
+    NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN,
+    NOCTIVUE_RT_HTTP_SERVER_START,
+    NOCTIVUE_RT_IO_WRITE,
+    NOCTIVUE_RT_IO_WRITELN,
+    NOCTIVUE_RT_LIST_APPEND,
+    NOCTIVUE_RT_LIST_GET,
+    NOCTIVUE_RT_LOG_EMIT,
+    NOCTIVUE_RT_PANIC,
+    NOCTIVUE_RT_PRINT,
+    NOCTIVUE_RT_SLEEP_MS,
+    NOCTIVUE_RT_STATIC_LOAD,
+    NOCTIVUE_RT_STATIC_STORE,
+    NOCTIVUE_RT_STR_CONCAT,
+    NOCTIVUE_RT_STR_FROM_BOOL,
+    NOCTIVUE_RT_STR_FROM_CHAR,
+    NOCTIVUE_RT_STR_FROM_FLOAT,
+    NOCTIVUE_RT_STR_FROM_INT,
+    NOCTIVUE_RT_STR_FROM_PARTS,
+    NOCTIVUE_RT_STRING_CHAR_AT,
+    NOCTIVUE_RT_STRING_EQ,
+    NOCTIVUE_RT_STRING_POP,
+    NOCTIVUE_RT_STRING_PUSH,
 ];
