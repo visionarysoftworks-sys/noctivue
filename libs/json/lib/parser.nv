@@ -142,10 +142,11 @@ derive parse_literal(text: String, end: Int, start: Int, literal: String) -> Res
         Result.Ok(value: start + literal.length)
 
 /// INTERNAL - parse a quoted string at `start` and wrap it as a `Value`.
-export fn parse_string(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
-    match parse_string_text(text, end, start):
-        Err(e): Err(e)
-        Ok(step): finish(value::string_value(step.text), step.next)
+shift parse_string(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    route parse_string_text(text, end, start): {
+        Result.Err(error: e): Result.Err(error: e)
+        Result.Ok(value: step): finish(value::string_value(step.text), step.next)
+    }
 
 /// INTERNAL - decode a quoted string at `start`.
 export fn parse_string_text(text: String, end: Int, start: Int) -> Result<TextStep, parse_error::ParseError>:
@@ -228,8 +229,8 @@ export fn parse_string_text(text: String, end: Int, start: Int) -> Result<TextSt
         if !done:
             Err(parse_error::parse_error(i, "unterminated string"))
         else:
-            let step: TextStep(text: out, next: i)
-            Result.Ok(value: step)
+            let step = TextStep(text: out, next: i)
+            Ok(step)
 
 /// INTERNAL - decode `\uXXXX`; `u_index` points at the `u`.
 ///
