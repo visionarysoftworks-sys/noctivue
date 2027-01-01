@@ -5,17 +5,17 @@
 //! `parse_error` (the error record) and the codec modules `pretty`, `query`,
 //! `canonical`, `ops`, `codec` and `limits`, all re-exported by `main`.
 
-export fn package_name() -> String:
+derive package_name() -> String:
     "json"
 
-export fn package_domain() -> String:
+derive package_domain() -> String:
     "Serialization, Schemas & Data Formats"
 
-export fn package_priority() -> String:
+derive package_priority() -> String:
     "P0 - Launch critical"
 
 /// Implemented primitives, grouped by module.
-export fn capabilities() -> [String]:
+derive capabilities() -> [String]:
     [
         "Value (null, bool, number, string, array, object)",
         "parse(text)",
@@ -33,5 +33,5 @@ export fn capabilities() -> [String]:
         "parse_limited(text, max_bytes, max_depth) / depth_of(value) / size_of(value) / defaults()"
     ]
 
-export fn capability_count() -> Int:
+derive capability_count() -> Int:
     capabilities().length
