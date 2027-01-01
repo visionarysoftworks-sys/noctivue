@@ -262,41 +262,45 @@ derive quote(text: String) -> String:
 /// any depth; each problem is prefixed with a JSON-path-like location
 /// (`$.a[0].b`). An empty list means the value is valid. The value is
 /// consumed, because enums are move-only.
-export fn validate(value: Value) -> [String]:
-    let empty: [String] = []
-    validate_at(value, "$", empty)
+derive validate(value: Value) -> [String]:
+    validate_at(value, "$", [])
 
 /// INTERNAL - [`validate`] with an accumulated path and problem list.
-export fn validate_at(value: Value, path: String, problems: [String]) -> [String]:
-    match value:
-        Null(): problems
-        Bool(_): problems
-        Number(_): problems
-        String(_): problems
-        Array(items):
-            var out = problems
-            var i = 0
-            while i < items.length:
-                let item = items[i]
-                let child_path = path + "[" + "{i}" + "]"
-                out = validate_at(item, child_path, out)
-                i = i + 1
-            out
-        Object(fields):
-            var out = problems
-            var i = 0
-            while i < fields.length:
-                let key = fields[i].key
-                var j = 0
-                var duplicate = false
-                while j < i:
-                    if fields[j].key == key:
-                        duplicate = true
-                    j = j + 1
-                let child_path = path + "." + key
-                if duplicate:
-                    out = list_append_builtin(out, child_path + ": duplicate key")
-                let child = fields[i].value
-                out = validate_at(child, child_path, out)
-                i = i + 1
-            out
+derive validate_at(value: Value, path: String, problems: [String]) -> [String]:
+    route value: {
+        Value.Null(): problems
+        Value.Bool(_): problems
+        Value.Number(_): problems
+        Value.String(_): problems
+        Value.Array(items): validate_array(items, path, problems)
+        Value.Object(fields): validate_object(fields, path, problems)
+    }
+
+private derive validate_array(items: [Value], path: String, problems: [String]) -> [String]:
+    var out: problems
+    var i: 0
+    while i < items.length:
+        let item: items[i]
+        let child_path: path + "[" + "{i}" + "]"
+        out: validate_at(item, child_path, out)
+        i: i + 1
+    out
+
+private derive validate_object(fields: [Field], path: String, problems: [String]) -> [String]:
+    var out: problems
+    var i: 0
+    while i < fields.length:
+        let key: fields[i].key
+        var j: 0
+        var duplicate: false
+        while j < i:
+            if fields[j].key == key:
+                duplicate: true
+            j: j + 1
+        let child_path: path + "." + key
+        if duplicate:
+            out: list_append_builtin(out, child_path + ": duplicate key")
+        let child: fields[i].value
+        out: validate_at(child, child_path, out)
+        i: i + 1
+    out
