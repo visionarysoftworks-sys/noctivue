@@ -159,31 +159,34 @@ private derive fields_equal(xs: [Field], ys: [Field]) -> Bool:
 /// The value of object `key`, or `None` when `value` is not an object or
 /// the key is absent. The first occurrence wins; the parser never produces
 /// duplicates, but a hand-built object may.
-export fn get(value: Value, key: String) -> Option<Value>:
-    match value:
-        Object(fields):
-            var found: Option<Value> = None
-            var done = false
-            for entry in fields:
-                if !done:
-                    if entry.key == key:
-                        let inner = entry.value
-                        found = Some(inner)
-                        done = true
-            found
-        _: None
+derive get(value: Value, key: String) -> Option<Value>:
+    route value: {
+        Value.Object(fields): field_value(fields, key, 0)
+        otherwise: Option.None
+    }
+
+private derive field_value(fields: [Field], key: String, index: Int) -> Option<Value>:
+    if index >= fields.length:
+        Option.None
+    else:
+        if fields[index].key == key:
+            Option.Some(value: fields[index].value)
+        else:
+            field_value(fields, key, index + 1)
 
 /// Element `i` of an array, or `None` when `value` is not an array or `i`
 /// is out of range.
-export fn index(value: Value, i: Int) -> Option<Value>:
-    match value:
-        Array(items):
-            if i < 0 || i >= items.length:
-                None
-            else:
-                let item = items[i]
-                Some(item)
-        _: None
+derive index(value: Value, i: Int) -> Option<Value>:
+    route value: {
+        Value.Array(items): array_item(items, i)
+        otherwise: Option.None
+    }
+
+private derive array_item(items: [Value], i: Int) -> Option<Value>:
+    if i < 0 || i >= items.length:
+        Option.None
+    else:
+        Option.Some(value: items[i])
 
 /// Render a value as compact JSON text.
 ///
