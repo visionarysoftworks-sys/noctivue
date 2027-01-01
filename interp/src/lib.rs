@@ -6757,6 +6757,38 @@ mod tests {
     }
 
     #[test]
+    fn redesigned_nested_loop_update_mutates_outer_binding() {
+        run_exit_code(
+            r#"
+shift main() -> Int:
+    var index: Int <- -1
+    var position: Int <- 0
+    for heading in ["name", "age"]:
+        if heading == "age":
+            index: position
+        position: position + 1
+    index
+"#,
+            1,
+        );
+    }
+
+    #[test]
+    fn redesigned_if_update_from_identifier_mutates_outer_binding() {
+        run_exit_code(
+            r#"
+shift main() -> Int:
+    var index: Int <- -1
+    let position: 1
+    if true:
+        index: position
+    index
+"#,
+            1,
+        );
+    }
+
+    #[test]
     fn ui_model_mount_initializes_fields_in_declaration_order_without_main() {
         let source = r#"import @ui
 model Counter:

@@ -66,16 +66,16 @@ fn collect_top_level_type_names(tokens: &[Spanned<Token>]) -> HashSet<String> {
     .map(|s| s.to_string())
     .collect();
 
-    let mut in_indented = false;
+    let mut indent_depth = 0u32;
     let mut brace_depth = 0u32;
     for i in 0..tokens.len() {
         match &tokens[i].node {
-            Token::Indent => in_indented = true,
-            Token::Dedent => in_indented = false,
+            Token::Indent => indent_depth += 1,
+            Token::Dedent => indent_depth = indent_depth.saturating_sub(1),
             Token::LBrace => brace_depth += 1,
             Token::RBrace => brace_depth = brace_depth.saturating_sub(1),
             Token::Ident(ref name) => {
-                if !in_indented && brace_depth == 0 {
+                if indent_depth == 0 && brace_depth == 0 {
                     if i + 1 < tokens.len() {
                         if matches!(&tokens[i + 1].node, Token::Colon) {
                             names.insert(name.clone());
