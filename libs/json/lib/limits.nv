@@ -97,37 +97,47 @@ export fn lim_depth_check(text: String, max_depth: Int) -> Result<Int, String>:
 
 /// Nesting depth of a value: 0 for a scalar, 1 plus the deepest child for
 /// an array or object.
-export fn depth_of(v: value::Value) -> Int:
-    match v:
-        Array(items):
-            var deepest = 0
-            for item in items:
-                let d = depth_of(item)
-                if d > deepest:
-                    deepest = d
-            deepest + 1
-        Object(fields):
-            var deepest = 0
-            for entry in fields:
-                let d = depth_of(entry.value)
-                if d > deepest:
-                    deepest = d
-            deepest + 1
-        _: 0
+derive depth_of(v: value::Value) -> Int:
+    route v: {
+        Value.Array(items): deepest_item_depth(items) + 1
+        Value.Object(fields): deepest_field_depth(fields) + 1
+        otherwise: 0
+    }
+
+private derive deepest_item_depth(items: [value::Value]) -> Int:
+    var deepest: 0
+    for item in items:
+        let d: depth_of(item)
+        if d > deepest:
+            deepest: d
+    deepest
+
+private derive deepest_field_depth(fields: [value::Field]) -> Int:
+    var deepest: 0
+    for entry in fields:
+        let d: depth_of(entry.value)
+        if d > deepest:
+            deepest: d
+    deepest
 
 /// Estimated node count: every `Value` counts 1, so an array adds its
 /// items and an object adds its field values. Object keys are not `Value`
 /// nodes and are not counted.
-export fn size_of(v: value::Value) -> Int:
-    match v:
-        Array(items):
-            var total = 1
-            for item in items:
-                total = total + size_of(item)
-            total
-        Object(fields):
-            var total = 1
-            for entry in fields:
-                total = total + size_of(entry.value)
-            total
-        _: 1
+derive size_of(v: value::Value) -> Int:
+    route v: {
+        Value.Array(items): size_items(items)
+        Value.Object(fields): size_fields(fields)
+        otherwise: 1
+    }
+
+private derive size_items(items: [value::Value]) -> Int:
+    var total: 1
+    for item in items:
+        total: total + size_of(item)
+    total
+
+private derive size_fields(fields: [value::Field]) -> Int:
+    var total: 1
+    for entry in fields:
+        total: total + size_of(entry.value)
+    total
