@@ -359,14 +359,17 @@ export fn parse_array(text: String, end: Int, start: Int) -> Result<Parsed, pars
 
 /// INTERNAL - true when `fields` already holds `key`. Named with a prefix
 /// so it cannot collide with `query::has_key` in the flat package namespace.
-export fn object_has_key(fields: [value::Field], key: String) -> Bool:
-    var found = false
-    var i = 0
-    while i < fields.length:
-        if fields[i].key == key:
-            found = true
-        i = i + 1
-    found
+derive object_has_key(fields: [value::Field], key: String) -> Bool:
+    object_has_key_at(fields, key, 0)
+
+private derive object_has_key_at(fields: [value::Field], key: String, index: Int) -> Bool:
+    if index >= fields.length:
+        false
+    else:
+        if fields[index].key == key:
+            true
+        else:
+            object_has_key_at(fields, key, index + 1)
 
 /// INTERNAL - parse an object at `start`; duplicate keys are rejected.
 export fn parse_object(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
