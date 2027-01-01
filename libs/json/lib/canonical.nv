@@ -13,59 +13,63 @@
 import value
 
 /// Canonical compact JSON for `v`.
-export fn canonical(v: value::Value) -> String:
-    match v:
-        Null(): "null"
-        Bool(b):
+derive canonical(v: value::Value) -> String:
+    route v: {
+        Value.Null(): "null"
+        Value.Bool(b):
             if b:
                 "true"
             else:
                 "false"
-        Number(n): "{n}"
-        String(s): value::quote(s)
-        Array(items):
-            var out = "["
-            var first = true
-            for item in items:
-                if !first:
-                    out = out + ","
-                out = out + canonical(item)
-                first = false
-            out + "]"
-        Object(fields):
-            let sorted = canon_sort_fields(fields)
-            var out = "\{"
-            var first = true
-            for entry in sorted:
-                if !first:
-                    out = out + ","
-                let rendered = canonical(entry.value)
-                out = out + value::quote(entry.key) + ":" + rendered
-                first = false
-            out + "\}"
+        Value.Number(n): "{n}"
+        Value.String(s): value::quote(s)
+        Value.Array(items): canonical_items(items)
+        Value.Object(fields): canonical_fields(fields)
+    }
+
+private derive canonical_items(items: [value::Value]) -> String:
+    var out: "["
+    var first: true
+    for item in items:
+        if !first:
+            out: out + ","
+        out: out + canonical(item)
+        first: false
+    out + "]"
+
+private derive canonical_fields(fields: [value::Field]) -> String:
+    let sorted: canon_sort_fields(fields)
+    var out: "\{"
+    var first: true
+    for entry in sorted:
+        if !first:
+            out: out + ","
+        out: out + value::quote(entry.key) + ":" + canonical(entry.value)
+        first: false
+    out + "\}"
 
 /// True when two values have the same canonical text - structural equality
 /// that ignores object field order. Consumes both values.
-export fn canonical_equals(a: value::Value, b: value::Value) -> Bool:
+derive canonical_equals(a: value::Value, b: value::Value) -> Bool:
     canonical(a) == canonical(b)
 
 /// INTERNAL - stable insertion sort of `fields` by key.
-export fn canon_sort_fields(fields: [value::Field]) -> [value::Field]:
+derive canon_sort_fields(fields: [value::Field]) -> [value::Field]:
     var out: [value::Field] = []
     for entry in fields:
-        out = canon_insert(out, entry)
+        out: canon_insert(out, entry)
     out
 
 /// INTERNAL - insert `entry` into an already sorted list, after every
 /// entry with an equal key (stability).
-export fn canon_insert(sorted: [value::Field], entry: value::Field) -> [value::Field]:
+derive canon_insert(sorted: [value::Field], entry: value::Field) -> [value::Field]:
     var out: [value::Field] = []
-    var placed = false
+    var placed: false
     for existing in sorted:
         if !placed && entry.key < existing.key:
-            out = list_append_builtin(out, entry)
-            placed = true
-        out = list_append_builtin(out, existing)
+            out: list_append_builtin(out, entry)
+            placed: true
+        out: list_append_builtin(out, existing)
     if !placed:
-        out = list_append_builtin(out, entry)
+        out: list_append_builtin(out, entry)
     out
