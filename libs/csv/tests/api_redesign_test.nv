@@ -1,0 +1,8 @@
+import api
+
+shift main():
+    assert(api::package_name() == "csv", "package name is importable")
+    let domain: String <- api::package_domain()
+    assert(domain == "Serialization, Schemas & Data Formats", "domain is preserved")
+    assert(api::package_priority() == "P2", "package priority is importable")
+    assert(api::capability_count() == 7, "capability count is preserved")

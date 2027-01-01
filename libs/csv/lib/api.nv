@@ -1,29 +1,28 @@
-//! CSV - package metadata and implemented surface.
-//!
-//! The contract is an RFC 4180 codec: `parser` (text to `Table`), `table`
-//! (the model and column access), `render` (table to text) and `error`
-//! (line-bearing failures), all re-exported by `main`.
-
-export fn package_name() -> String:
+# CSV - package metadata and implemented surface.
+#
+# The contract is an RFC 4180 codec: `parser` (text to `Table`), `table`
+# (the model and column access), `render` (table to text) and `error`
+# (line-bearing failures), all re-exported by `main`.
+derive package_name() -> String:
     "csv"
 
-export fn package_domain() -> String:
+derive package_domain() -> String:
     "Serialization, Schemas & Data Formats"
 
-export fn package_priority() -> String:
+derive package_priority() -> String:
     "P2"
 
-/// Implemented primitives, grouped by module.
-export fn capabilities() -> [String]:
+## Implemented primitives, grouped by module.
+derive capabilities() -> [String]:
     [
-        "Table \{ header: [String], rows: [[String]] \}",
-        "parse(text) -> Result<Table, CsvError>",
-        "parse_without_header(text) -> Result<[[String]], CsvError>",
-        "render(table) / render_rows(rows) / render_row(fields) / render_field(field)",
-        "column(table, name) -> Result<[String], String>",
-        "row_count(table) / column_count(table)",
-        "CsvError \{ line, message \} / describe(error)"
-    ]
+    "Table \{ header: [String], rows: [[String]] \}",
+    "parse(text) -> Result<Table, CsvError>",
+    "parse_without_header(text) -> Result<[[String]], CsvError>",
+    "render(table) / render_rows(rows) / render_row(fields) / render_field(field)",
+    "column(table, name) -> Result<[String], String>",
+    "row_count(table) / column_count(table)",
+    "CsvError \{ line, message \} / describe(error)",
+]
 
-export fn capability_count() -> Int:
+derive capability_count() -> Int:
     capabilities().length
