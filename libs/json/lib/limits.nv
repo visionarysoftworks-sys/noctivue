@@ -10,7 +10,7 @@ import parser
 import value
 
 /// A byte budget and a nesting budget.
-export struct Limits:
+archetype Limits:
     max_bytes: Int
     max_depth: Int
 
@@ -18,9 +18,8 @@ export struct Limits:
 ///
 /// `max_bytes` is 1048576 (1 MiB of UTF-8 input) and `max_depth` is 128
 /// (the deepest container chain the recursive parser is trusted with).
-export fn defaults() -> Limits:
-    let result = Limits { max_bytes: 1048576, max_depth: 128 }
-    result
+derive defaults() -> Limits:
+    Limits(max_bytes: 1048576, max_depth: 128)
 
 /// Parse `text` under `max_bytes` and `max_depth`.
 ///
