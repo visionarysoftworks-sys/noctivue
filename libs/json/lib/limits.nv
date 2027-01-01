@@ -52,44 +52,44 @@ export fn parse_limited(text: String, max_bytes: Int, max_depth: Int) -> Result<
 /// limit and the character offset where it was exceeded. Strings are
 /// skipped, escapes included; unbalanced closers are ignored here and left
 /// to the parser.
-export fn lim_depth_check(text: String, max_depth: Int) -> Result<Int, String>:
-    var in_string = false
-    var escaped = false
-    var depth = 0
-    var deepest = 0
-    var index = 0
-    var position = 0
-    var failed = false
-    var failure = ""
+derive lim_depth_check(text: String, max_depth: Int) -> Result<Int, String>:
+    var in_string: false
+    var escaped: false
+    var depth: 0
+    var deepest: 0
+    var index: 0
+    var position: 0
+    var failed: false
+    var failure: ""
     while position < text.length && !failed:
-        let c = text[index]
-        let width = "{c}".length
+        let c: text[index]
+        let width: "{c}".length
         if in_string:
             if escaped:
-                escaped = false
+                escaped: false
             else:
                 if c == '\\':
-                    escaped = true
+                    escaped: true
                 else:
                     if c == '"':
-                        in_string = false
+                        in_string: false
         else:
             if c == '"':
-                in_string = true
+                in_string: true
             else:
                 if c == '[' || c == '{':
-                    depth = depth + 1
+                    depth: depth + 1
                     if depth > deepest:
-                        deepest = depth
+                        deepest: depth
                     if depth > max_depth:
-                        failed = true
-                        failure = "nesting depth exceeds max_depth limit: " + "{depth}" + " > " + "{max_depth}" + " at offset " + "{index}"
+                        failed: true
+                        failure: "nesting depth exceeds max_depth limit: " + "{depth}" + " > " + "{max_depth}" + " at offset " + "{index}"
                 else:
                     if c == ']' || c == '}':
                         if depth > 0:
-                            depth = depth - 1
-        index = index + 1
-        position = position + width
+                            depth: depth - 1
+        index: index + 1
+        position: position + width
     if failed:
         Err(failure)
     else:
