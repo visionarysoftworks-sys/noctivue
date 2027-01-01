@@ -1,0 +1,24 @@
+import inspect
+import merge
+import value
+
+shift main():
+    let lookup_fields: [value::Field] = [value::field("key", value::int_value(1))]
+    assert(lookup_fields[0].key == "key", "field key is preserved")
+    let lookup: merge::merge_field_index(fields: lookup_fields, key: "key")
+    assert(lookup == 0, "field lookup returned {lookup}")
+    let base_x: value::field("x", value::int_value(1))
+    let base_y: value::field("y", value::int_value(2))
+    let base_a: value::field("a", value::object_value([base_x, base_y]))
+    let base_b: value::field("b", value::int_value(3))
+    let base: value::object_value([base_a, base_b])
+    let over_y: value::field("y", value::int_value(4))
+    let over_z: value::field("z", value::int_value(5))
+    let over_a: value::field("a", value::object_value([over_y, over_z]))
+    let over_c: value::field("c", value::int_value(6))
+    let overrides: value::object_value([over_a, over_c])
+    let merged: merge::merge(base, overrides)
+    let rendered: inspect::render_debug(merged)
+    let expected: "\{\"a\": \{\"x\": int(1), \"y\": int(4), \"z\": int(5)\}, \"b\": int(3), \"c\": int(6)\}"
+    assert(rendered == expected, "deep merge result: {rendered}")
+    println("merge redesign: ok")
