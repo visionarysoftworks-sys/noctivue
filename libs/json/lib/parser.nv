@@ -270,46 +270,46 @@ derive parse_unicode_escape(text: String, end: Int, u_index: Int) -> Result<Unic
 /// The magnitude is accumulated in NEGATIVE space (like `io::read_int`), so
 /// `-9223372036854775808` is representable and a magnitude that does not fit
 /// is an error, never a wrapped value.
-export fn parse_number(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
-    var i = start
-    var negative = false
+derive parse_number(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    var i: start
+    var negative: false
     if text[i] == '-':
-        negative = true
-        i = i + 1
-    let digits_start = i
-    var acc = 0
-    var overflow = false
-    let floor = 0 - 922337203685477580
-    var leading_zero = false
+        negative: true
+        i: i + 1
+    let digits_start: i
+    var acc: 0
+    var overflow: false
+    let floor: 0 - 922337203685477580
+    var leading_zero: false
     if i < end && text[i] == '0':
-        i = i + 1
+        i: i + 1
         if i < end && ascii::digit_value(text[i]) >= 0:
-            leading_zero = true
+            leading_zero: true
     else:
         while i < end && ascii::digit_value(text[i]) >= 0:
-            let d = ascii::digit_value(text[i])
+            let d: ascii::digit_value(text[i])
             if acc < floor || acc == floor && d > 8:
-                overflow = true
+                overflow: true
             else:
-                acc = acc * 10 - d
-            i = i + 1
-    let digits = i - digits_start
-    let minimum = 0 - 9223372036854775807 - 1
+                acc: acc * 10 - d
+            i: i + 1
+    let digits: i - digits_start
+    let minimum: 0 - 9223372036854775807 - 1
     if leading_zero:
-        Err(parse_error::parse_error(i, "leading zero in number"))
+        Result.Err(error: parse_error::parse_error(i, "leading zero in number"))
     else:
         if digits == 0:
-            Err(parse_error::parse_error(digits_start, "expected a digit"))
+            Result.Err(error: parse_error::parse_error(digits_start, "expected a digit"))
         else:
             if overflow || negative == false && acc == minimum:
-                Err(parse_error::parse_error(digits_start, "number out of range for Int"))
+                Result.Err(error: parse_error::parse_error(digits_start, "number out of range for Int"))
             else:
                 if i < end && is_number_tail(text[i]):
-                    Err(parse_error::parse_error(i, "numbers are Int only (fraction and exponent are not supported)"))
+                    Result.Err(error: parse_error::parse_error(i, "numbers are Int only (fraction and exponent are not supported)"))
                 else:
-                    var result = 0 - acc
+                    var result: 0 - acc
                     if negative:
-                        result = acc
+                        result: acc
                     finish(value::number_value(result), i)
 
 /// INTERNAL - true for the chars that continue a non-integer JSON number.
