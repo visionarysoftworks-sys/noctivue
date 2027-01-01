@@ -2010,7 +2010,9 @@ fn escape_string(s: &str) -> String {
             '\0' => out.push_str("\\0"),
             '{' => out.push_str("\\{"),
             '}' => out.push_str("\\}"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c if (c as u32) < 0x20 || (0x7f..=0x9f).contains(&(c as u32)) => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32))
+            }
             c => out.push(c),
         }
     }
@@ -2025,7 +2027,9 @@ fn escape_char(c: char) -> String {
         '\\' => "\\\\".to_string(),
         '\'' => "\\'".to_string(),
         '\0' => "\\0".to_string(),
-        c if (c as u32) < 0x20 => format!("\\u{{{:x}}}", c as u32),
+        c if (c as u32) < 0x20 || (0x7f..=0x9f).contains(&(c as u32)) => {
+            format!("\\u{{{:x}}}", c as u32)
+        }
         c => c.to_string(),
     }
 }
@@ -2748,6 +2752,13 @@ derive point_x(region: Region) -> Int:
         // Regression: a plain string literal containing braces was printed
         // with bare `{`/`}`, so it reparsed as string interpolation.
         let src = "fn f() -> String:\n    \"Clock \\{ now \\}\"\n";
+        let out = format_v2(src).expect("format");
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn v2_escapes_del_control_characters_in_strings_and_chars() {
+        let src = "fn f() -> String:\n    \"\\u{7f}\"\n\nfn c() -> Char:\n    '\\u{7f}'\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }

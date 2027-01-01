@@ -1,0 +1,17 @@
+import text
+
+shift main():
+    assert(text::char_count(text::ascii_table()) == 128, "ASCII table length")
+    assert(text::ascii_code('A') == 65, "ASCII lookup")
+    assert(text::ascii_code('\u{7f}') == 127, "DEL lookup")
+    assert(text::ascii_code('é') == 0 - 1, "non-ASCII lookup")
+    assert(text::char_count("aé") == 2, "character count uses chars")
+    assert(text::quote("a\"b") == "\"a\\\"b\"", "quote escapes quotes")
+    assert(text::quote("a\nb") == "\"a\\nb\"", "quote escapes newlines")
+    assert(text::quote("é") == "\"é\"", "quote preserves non-ASCII")
+    assert(text::hex_digit(15) == "f", "hex digit")
+    assert(text::hex_digit(16) == "?", "invalid hex digit")
+    assert(text::hex_byte(10) == "0a", "hex byte")
+    assert(text::hex_byte(256) == "??", "invalid hex byte")
+    assert(text::bytes_body([10, 255]) == "0a ff", "hex byte sequence")
+    println("text redesign: ok")
