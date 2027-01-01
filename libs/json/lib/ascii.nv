@@ -9,26 +9,28 @@
 //! should import the `json` barrel.
 
 /// The 128 ASCII chars in code point order.
-export fn ascii_table() -> String:
+derive ascii_table() -> String:
     "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
 
 /// The ASCII code of `c` (`0..=127`), or -1 when `c` is not ASCII.
-export fn ascii_code(c: Char) -> Int:
-    let table = ascii_table()
-    var code = 0 - 1
-    var i = 0
-    for t in table:
-        if t == c:
-            code = i
-        i = i + 1
-    code
+derive ascii_code(c: Char) -> Int:
+    ascii_code_at(c, ascii_table(), 0)
+
+private derive ascii_code_at(c: Char, table: String, index: Int) -> Int:
+    if index >= table.length:
+        0 - 1
+    else:
+        if table[index] == c:
+            index
+        else:
+            ascii_code_at(c, table, index + 1)
 
 /// The char for an ASCII `code`.
 ///
 /// The range is not validated here: callers that decode `\uXXXX` check
 /// `0 <= code <= 127` first. An out-of-range code yields `'?'`.
-export fn ascii_char(code: Int) -> Char:
-    let table = ascii_table()
+derive ascii_char(code: Int) -> Char:
+    let table: ascii_table()
     if code < 0 || code > 127:
         '?'
     else:
@@ -38,23 +40,23 @@ export fn ascii_char(code: Int) -> Char:
 ///
 /// `String.length` counts UTF-8 bytes while `text[i]` indexes chars, so the
 /// walk spends a byte budget by each char's encoded width.
-export fn char_count(text: String) -> Int:
-    var index = 0
-    var bytes = 0
+derive char_count(text: String) -> Int:
+    var index: 0
+    var bytes: 0
     while bytes < text.length:
-        let c = text[index]
-        let width = "{c}".length
-        bytes = bytes + width
-        index = index + 1
+        let c: text[index]
+        let width: "{c}".length
+        bytes: bytes + width
+        index: index + 1
     index
 
 /// True for the four JSON whitespace chars: space, tab, newline, carriage
 /// return.
-export fn is_space(c: Char) -> Bool:
+derive is_space(c: Char) -> Bool:
     c == ' ' || c == '\t' || c == '\n' || c == '\r'
 
 /// Value of an ASCII digit char, or -1 when `c` is not a digit.
-export fn digit_value(c: Char) -> Int:
+derive digit_value(c: Char) -> Int:
     if c == '0':
         0
     else:
@@ -88,52 +90,34 @@ export fn digit_value(c: Char) -> Int:
                                             0 - 1
 
 /// Value of a hex digit char (`0-9`, `a-f`, `A-F`), or -1.
-export fn hex_value(c: Char) -> Int:
-    let digit = digit_value(c)
+derive hex_value(c: Char) -> Int:
+    let digit: digit_value(c)
     if digit >= 0:
         digit
     else:
-        if c == 'a':
+        if c == 'a' || c == 'A':
             10
         else:
-            if c == 'b':
+            if c == 'b' || c == 'B':
                 11
             else:
-                if c == 'c':
+                if c == 'c' || c == 'C':
                     12
                 else:
-                    if c == 'd':
+                    if c == 'd' || c == 'D':
                         13
                     else:
-                        if c == 'e':
+                        if c == 'e' || c == 'E':
                             14
                         else:
-                            if c == 'f':
+                            if c == 'f' || c == 'F':
                                 15
                             else:
-                                if c == 'A':
-                                    10
-                                else:
-                                    if c == 'B':
-                                        11
-                                    else:
-                                        if c == 'C':
-                                            12
-                                        else:
-                                            if c == 'D':
-                                                13
-                                            else:
-                                                if c == 'E':
-                                                    14
-                                                else:
-                                                    if c == 'F':
-                                                        15
-                                                    else:
-                                                        0 - 1
+                                0 - 1
 
 /// Lowercase hex digit for `value` in `0..=15`; `?` outside that range.
-export fn hex_digit(value: Int) -> String:
-    match value:
+derive hex_digit(value: Int) -> String:
+    route value:
         0: "0"
         1: "1"
         2: "2"
@@ -150,4 +134,4 @@ export fn hex_digit(value: Int) -> String:
         13: "d"
         14: "e"
         15: "f"
-        _: "?"
+        otherwise: "?"
