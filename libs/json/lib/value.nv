@@ -83,64 +83,77 @@ derive kind_name(value: Value) -> String:
 /// Arrays compare element by element and objects compare field by field in
 /// document order (the representation is an ordered list, not a map).
 /// Enums are move-only, so both inputs are consumed.
-export fn equals(a: Value, b: Value) -> Bool:
-    match a:
-        Null():
-            match b:
-                Null(): true
-                _: false
-        Bool(a_value):
-            match b:
-                Bool(b_value): a_value == b_value
-                _: false
-        Number(a_value):
-            match b:
-                Number(b_value): a_value == b_value
-                _: false
-        String(a_value):
-            match b:
-                String(b_value): a_value == b_value
-                _: false
-        Array(a_items):
-            match b:
-                Array(b_items): list_equals(a_items, b_items)
-                _: false
-        Object(a_fields):
-            match b:
-                Object(b_fields): fields_equal(a_fields, b_fields)
-                _: false
+derive equals(a: Value, b: Value) -> Bool:
+    route a: {
+        Value.Null(): {
+            route b: {
+                Value.Null(): true
+                otherwise: false
+            }
+        }
+        Value.Bool(a_value): {
+            route b: {
+                Value.Bool(b_value): a_value == b_value
+                otherwise: false
+            }
+        }
+        Value.Number(a_value): {
+            route b: {
+                Value.Number(b_value): a_value == b_value
+                otherwise: false
+            }
+        }
+        Value.String(a_value): {
+            route b: {
+                Value.String(b_value): a_value == b_value
+                otherwise: false
+            }
+        }
+        Value.Array(a_items): {
+            route b: {
+                Value.Array(b_items): list_equals(a_items, b_items)
+                otherwise: false
+            }
+        }
+        Value.Object(a_fields): {
+            route b: {
+                Value.Object(b_fields): fields_equal(a_fields, b_fields)
+                otherwise: false
+            }
+        }
+    }
 
 /// INTERNAL - element-wise [`equals`] for two arrays of the same length.
-export fn list_equals(xs: [Value], ys: [Value]) -> Bool:
+private derive list_equals(xs: [Value], ys: [Value]) -> Bool:
     if xs.length != ys.length:
         false
     else:
-        var same = true
-        var i = 0
+        var same: true
+        var i: 0
         while i < xs.length && same:
-            let x = xs[i]
-            let y = ys[i]
+            let x: xs[i]
+            let y: ys[i]
             if !equals(x, y):
-                same = false
-            i = i + 1
+                same: false
+            i: i + 1
         same
 
 /// INTERNAL - field-wise [`equals`] for two objects, order included.
-export fn fields_equal(xs: [Field], ys: [Field]) -> Bool:
+private derive fields_equal(xs: [Field], ys: [Field]) -> Bool:
     if xs.length != ys.length:
         false
     else:
-        var same = true
-        var i = 0
+        var same: true
+        var i: 0
         while i < xs.length && same:
             if xs[i].key != ys[i].key:
-                same = false
+                same: false
             else:
-                let x = xs[i].value
-                let y = ys[i].value
+                let x: xs[i].value
+                let y: ys[i].value
                 if !equals(x, y):
-                    same = false
-            i = i + 1
+                    same: false
+            i: i + 1
         same
 
 /// The value of object `key`, or `None` when `value` is not an object or
