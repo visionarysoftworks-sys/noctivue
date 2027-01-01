@@ -1,2 +1,2 @@
-export fn answer() -> Int32:
+derive answer() -> Int32:
     42
