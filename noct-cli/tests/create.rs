@@ -101,11 +101,11 @@ fn create_generates_canonical_tree_byte_exact() {
     );
     assert_eq!(
         read(&dir, "hello_world/lib/main.nv"),
-        "//! hello_world — created by `noct create`.\n\nmain():\n    println(\"Hello from hello_world!\")\n"
+        "# hello_world — created by `noct create`.\nshift main():\n    println(\"Hello from hello_world!\")\n"
     );
     assert_eq!(
         read(&dir, "hello_world/tests/main_test.nv"),
-        "//! Smoke test for hello_world (run: noct run tests/main_test.nv or noct test).\n\nfn double(x: Int) -> Int:\n    x * 2\n\nmain():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
+        "# Smoke test for hello_world (run: noct run tests/main_test.nv or noct test).\nderive double(x: Int) -> Int:\n    x * 2\n\nshift main():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
     );
     assert_eq!(
         read(&dir, "hello_world/docs/overview.md"),
@@ -386,9 +386,9 @@ fn create_template_ci_adds_a_real_ci_workflow() {
 /// The scaffolded tree must already be in `noct fmt`'s canonical form.
 ///
 /// This is the invariant that broke once already: the templates shipped
-/// without the blank line after the `//!` doc comment, and with a
-/// line-broken body where the formatter renders sibling statements
-/// `;`-joined (DECISIONS.md Issue 5 gives the formatter ownership of
+/// with legacy `//!` comments and declarations, and with a line-broken
+/// body where the formatter renders sibling statements `;`-joined
+/// (DECISIONS.md Issue 5 gives the formatter ownership of
 /// semicolon placement). Every new project then failed `noct fmt
 /// --check` — the FIRST gate of the second-developer loop
 /// (`e2e.rs::second_developer_loop_…`). Asserting it here catches

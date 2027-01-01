@@ -161,7 +161,6 @@ fn print_with_tokens(
     for c in cx.take_moddocs() {
         out.push_str(&c);
         out.push('\n');
-        first = false;
     }
     if !program.imports.is_empty() {
         if !first {
@@ -2498,6 +2497,17 @@ mod tests {
         assert!(output.contains("## Function docs\n"), "{output}");
         assert!(!output.contains("///"), "{output}");
         assert_eq!(format_v2(&output).expect("reformat comments"), output);
+    }
+
+    #[test]
+    fn legacy_module_docs_convert_to_stable_hash_comments() {
+        let source = "//! module note\n\nmain():\n    println(\"ready\")\n";
+        let output = format_v2(source).expect("format legacy module docs");
+        assert_eq!(
+            output,
+            "# module note\nmain():\n    println(\"ready\")\n"
+        );
+        assert_eq!(format_v2(&output).expect("reformat module docs"), output);
     }
 
     #[test]

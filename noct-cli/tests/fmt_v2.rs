@@ -91,7 +91,13 @@ const GOLDEN_OUT: &[u8] = b"//! kitchen sink for v2.\n\nimport tank::engine\nimp
 #[test]
 fn fmt_v2_kitchen_sink_golden() {
     let expected = String::from_utf8_lossy(GOLDEN_OUT)
-        .replace("const MAX_USERS: Int = 1000", "const MAX_USERS: Int <- 1000")
+        .replace("//! kitchen sink for v2.\n\n", "# kitchen sink for v2.\n")
+        .replace("///", "##")
+        .replace("// seed the RNG-ish", "# seed the RNG-ish")
+        .replace(
+            "const MAX_USERS: Int = 1000",
+            "const MAX_USERS: Int <- 1000",
+        )
         .replace("b: Int = 1", "b: Int <- 1");
     assert_eq!(fmt_v2_ok("golden", GOLDEN_IN), expected.into_bytes());
 }
@@ -219,7 +225,7 @@ fn fmt_v2_check_and_semicolons() {
     );
     assert_eq!(
         out,
-        b"main():\n    let a = 1  // first\n    let b = 2; println(a + b)\n".to_vec()
+        b"main():\n    let a = 1  # first\n    let b = 2; println(a + b)\n".to_vec()
     );
 
     // --check names dirty files without writing.

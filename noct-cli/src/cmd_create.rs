@@ -227,7 +227,7 @@ fn scaffold(name: &str, root: &std::path::Path, template_ci: bool) -> Result<usi
 /// `noct fmt --check` on the very first gate of the second-developer loop.
 fn main_source(name: &str) -> String {
     format!(
-        "//! {name} — created by `noct create`.\n\nmain():\n    println(\"Hello from {name}!\")\n"
+        "# {name} — created by `noct create`.\nshift main():\n    println(\"Hello from {name}!\")\n"
     )
 }
 
@@ -243,7 +243,7 @@ fn main_source(name: &str) -> String {
 /// as one line.
 fn test_source(name: &str) -> String {
     format!(
-        "//! Smoke test for {name} (run: noct run tests/main_test.nv or noct test).\n\nfn double(x: Int) -> Int:\n    x * 2\n\nmain():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
+        "# Smoke test for {name} (run: noct run tests/main_test.nv or noct test).\nderive double(x: Int) -> Int:\n    x * 2\n\nshift main():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
     )
 }
 
