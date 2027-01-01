@@ -195,6 +195,51 @@ impl Ty {
     }
 }
 
+/// Host effects in this set require an explicit `World` capability as their
+/// first source-level argument. The capability is injected only for
+/// `main(world: World)`; these names are shared by type checking, interpretation,
+/// and NIR lowering so the erased runtime argument stays consistent.
+pub fn builtin_requires_world(name: &str) -> bool {
+    matches!(
+        name,
+        "sleep_builtin"
+            | "exit_builtin"
+            | "args_builtin"
+            | "fs_read_text"
+            | "fs_write_text"
+            | "fs_read_bytes"
+            | "fs_write_bytes"
+            | "fs_exists"
+            | "fs_list_dir_builtin"
+            | "fs_modified_millis_builtin"
+            | "io_write"
+            | "io_writeln"
+            | "env_get_builtin"
+            | "env_set_builtin"
+            | "config_get_builtin"
+            | "process_run_builtin"
+            | "http_send_builtin"
+            | "http_server_listen"
+            | "http_server_register_route"
+            | "http_server_serve_loop"
+            | "http_server_shutdown"
+            | "dotenv_load_builtin"
+            | "log_emit_builtin"
+            | "db_open_builtin"
+            | "db_exec_builtin"
+            | "db_query_builtin"
+            | "db_close_builtin"
+            | "time_mono_ms_builtin"
+            | "time_unix_ms_builtin"
+            | "rng_seed_builtin"
+            | "rng_next_builtin"
+    )
+}
+
+pub fn is_world_capability(ty: &Ty) -> bool {
+    matches!(ty, Ty::Named(name, args) if name == "World" && args.is_empty())
+}
+
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

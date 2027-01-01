@@ -187,6 +187,19 @@ pub enum Instr {
         args: Vec<ValueId>,
         ty: NirTy,
     },
+    /// `%dst = ordered_collection <op> <args>` — insertion-ordered generic
+    /// Map/Set operations. Key comparison is a concrete Ord implementation
+    /// when `compare_func` is present, otherwise the backend uses `key_kind`.
+    OrderedCollection {
+        dst: ValueId,
+        op: OrderedCollectionOp,
+        args: Vec<ValueId>,
+        ty: NirTy,
+        key_ty: Ty,
+        value_ty: Option<Ty>,
+        key_kind: u64,
+        compare_func: Option<FuncId>,
+    },
 
     // ── Memory (Managed) ────────────────────────────────────────────────────
     /// `%dst = heap_alloc %src, ty` — allocate on heap (managed mode), moving src value
@@ -257,6 +270,14 @@ pub enum Instr {
         src: ValueId,
         ty: NirTy,
     },
+    /// Increment the lifetime of an owned closure handle.
+    ClosureRetain { closure: ValueId },
+    /// Retain a weak or unowned observer handle.
+    WeakRetain { weak: ValueId },
+    UnownedRetain { unowned: ValueId },
+    /// Release a weak or unowned observer handle.
+    WeakRelease { weak: ValueId },
+    UnownedRelease { unowned: ValueId },
 
     // ── Aggregates ──────────────────────────────────────────────────────────
     /// `%dst = struct_new [field0, field1, ...]` — construct struct
@@ -580,18 +601,284 @@ pub enum Instr {
         args: Vec<ValueId>,
         ret_ty: NirTy,
     },
+    /// Read captured value `index` from a closure environment.
+    ClosureEnvGet {
+        dst: ValueId,
+        env: ValueId,
+        index: u32,
+        ty: NirTy,
+    },
+    /// Release a native closure handle and its environment.
+    ClosureRelease { closure: ValueId },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteBufferScalar {
+    U8,
+    I8,
+    U16,
+    I16,
+    U32,
+    I32,
+    U64,
+    I64,
+}
+
+impl ByteBufferScalar {
+    pub fn from_suffix(suffix: &str) -> Option<Self> {
+        match suffix {
+            "u8" => Some(Self::U8),
+            "i8" => Some(Self::I8),
+            "u16" => Some(Self::U16),
+            "i16" => Some(Self::I16),
+            "u32" => Some(Self::U32),
+            "i32" => Some(Self::I32),
+            "u64" => Some(Self::U64),
+            "i64" => Some(Self::I64),
+            _ => None,
+        }
+    }
+
+    pub fn ty(self) -> Ty {
+        match self {
+            Self::U8 => Ty::UInt8,
+            Self::I8 => Ty::Int8,
+            Self::U16 => Ty::UInt16,
+            Self::I16 => Ty::Int16,
+            Self::U32 => Ty::UInt32,
+            Self::I32 => Ty::Int32,
+            Self::U64 => Ty::UInt,
+            Self::I64 => Ty::Int,
+        }
+    }
+
+    pub fn width(self) -> usize {
+        match self {
+            Self::U8 | Self::I8 => 1,
+            Self::U16 | Self::I16 => 2,
+            Self::U32 | Self::I32 => 4,
+            Self::U64 | Self::I64 => 8,
+        }
+    }
+
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::U8 => "u8",
+            Self::I8 => "i8",
+            Self::U16 => "u16",
+            Self::I16 => "i16",
+            Self::U32 => "u32",
+            Self::I32 => "i32",
+            Self::U64 => "u64",
+            Self::I64 => "i64",
+        }
+    }
+
+    pub fn is_signed(self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64)
+    }
+
+    fn index(self) -> u64 {
+        match self {
+            Self::U8 => 0,
+            Self::I8 => 1,
+            Self::U16 => 2,
+            Self::I16 => 3,
+            Self::U32 => 4,
+            Self::I32 => 5,
+            Self::U64 => 6,
+            Self::I64 => 7,
+        }
+    }
+
+    pub fn encode(self, value: i128, endian: ByteBufferEndian) -> [u8; 8] {
+        match endian {
+            ByteBufferEndian::Little => (value as u64).to_le_bytes(),
+            ByteBufferEndian::Big => (value as u64).to_be_bytes(),
+        }
+    }
+
+    pub fn decode(self, bytes: &[u8], endian: ByteBufferEndian) -> i128 {
+        let mut raw = 0u64;
+        match endian {
+            ByteBufferEndian::Little => {
+                for (index, byte) in bytes.iter().enumerate() {
+                    raw |= u64::from(*byte) << (index * 8);
+                }
+            }
+            ByteBufferEndian::Big => {
+                for byte in bytes {
+                    raw = (raw << 8) | u64::from(*byte);
+                }
+            }
+        }
+        match self {
+            Self::U8 => i128::from(raw as u8),
+            Self::I8 => i128::from(raw as u8 as i8),
+            Self::U16 => i128::from(raw as u16),
+            Self::I16 => i128::from(raw as u16 as i16),
+            Self::U32 => i128::from(raw as u32),
+            Self::I32 => i128::from(raw as u32 as i32),
+            Self::U64 => i128::from(raw),
+            Self::I64 => i128::from(raw as i64),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteBufferEndian {
+    Little,
+    Big,
+}
+
+impl ByteBufferEndian {
+    fn index(self) -> u64 {
+        match self {
+            Self::Little => 0,
+            Self::Big => 1,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Little => "le",
+            Self::Big => "be",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ByteBufferOp {
     New,
+    Clone,
     Length,
     Capacity,
     Append,
     Get,
     Set,
+    Slice,
+    ViewLength,
+    ViewGet,
+    ViewRelease,
+    Write {
+        scalar: ByteBufferScalar,
+        endian: ByteBufferEndian,
+    },
+    Patch {
+        scalar: ByteBufferScalar,
+        endian: ByteBufferEndian,
+    },
+    Align,
     Snapshot,
     Release,
+}
+
+impl ByteBufferOp {
+    pub fn builtin_name(self) -> Option<String> {
+        match self {
+            Self::Write { scalar, endian } => {
+                let endian = if scalar.width() == 1 {
+                    String::new()
+                } else {
+                    format!("_{}", endian.name())
+                };
+                Some(format!(
+                    "byte_buffer_write_{}{endian}_builtin",
+                    scalar.suffix()
+                ))
+            }
+            Self::Patch { scalar, endian } => {
+                let endian = if scalar.width() == 1 {
+                    String::new()
+                } else {
+                    format!("_{}", endian.name())
+                };
+                Some(format!(
+                    "byte_buffer_patch_{}{endian}_builtin",
+                    scalar.suffix()
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn from_builtin_name(name: &str) -> Option<(Self, Ty)> {
+        let (is_write, suffix) = if let Some(suffix) = name.strip_prefix("byte_buffer_write_") {
+            (true, suffix)
+        } else if let Some(suffix) = name.strip_prefix("byte_buffer_patch_") {
+            (false, suffix)
+        } else {
+            return None;
+        };
+        let suffix = suffix.strip_suffix("_builtin")?;
+        let mut parts = suffix.split('_');
+        let scalar = ByteBufferScalar::from_suffix(parts.next()?)?;
+        let endian = match (parts.next(), scalar.width()) {
+            (None, 1) => ByteBufferEndian::Little,
+            (Some("le"), 2 | 4 | 8) => ByteBufferEndian::Little,
+            (Some("be"), 2 | 4 | 8) => ByteBufferEndian::Big,
+            _ => return None,
+        };
+        if parts.next().is_some() {
+            return None;
+        }
+        let op = if is_write {
+            Self::Write { scalar, endian }
+        } else {
+            Self::Patch { scalar, endian }
+        };
+        let result_ty = if is_write {
+            Ty::Result(Box::new(Ty::Int), Box::new(Ty::String))
+        } else {
+            Ty::Result(Box::new(scalar.ty()), Box::new(Ty::String))
+        };
+        Some((op, result_ty))
+    }
+
+    pub fn runtime_code(self) -> u64 {
+        match self {
+            Self::New => 0,
+            Self::Length => 1,
+            Self::Capacity => 2,
+            Self::Append => 3,
+            Self::Get => 4,
+            Self::Set => 5,
+            Self::Snapshot => 6,
+            Self::Release => 7,
+            Self::Patch {
+                scalar: ByteBufferScalar::U8,
+                endian: ByteBufferEndian::Little,
+            } => 8,
+            Self::Align => 9,
+            Self::Clone => 26,
+            Self::Slice => 27,
+            Self::ViewLength => 28,
+            Self::ViewGet => 29,
+            Self::ViewRelease => 46,
+            Self::Write { scalar, endian } => 10 + scalar.index() * 2 + endian.index(),
+            Self::Patch { scalar, endian } => 30 + scalar.index() * 2 + endian.index(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderedCollectionOp {
+    MapNew,
+    MapLength,
+    MapInsert,
+    MapContains,
+    MapGetOr,
+    MapRemove,
+    MapKeyAt,
+    MapValueAt,
+    MapRelease,
+    SetNew,
+    SetLength,
+    SetInsert,
+    SetContains,
+    SetRemove,
+    SetAt,
+    SetRelease,
 }
 
 impl Instr {
@@ -619,6 +906,7 @@ impl Instr {
             | Instr::RawAlloc { dst, .. }
             | Instr::RawRealloc { dst, .. }
             | Instr::ByteBuffer { dst, .. }
+            | Instr::OrderedCollection { dst, .. }
             | Instr::HeapAlloc { dst, .. }
             | Instr::StaticLoad { dst, .. }
             | Instr::LayoutOf { dst, .. }
@@ -669,7 +957,8 @@ impl Instr {
             | Instr::ToString { dst, .. }
             | Instr::Phi { dst, .. }
             | Instr::ClosureNew { dst, .. }
-            | Instr::ClosureCall { dst, .. } => Some(*dst),
+            | Instr::ClosureCall { dst, .. }
+            | Instr::ClosureEnvGet { dst, .. } => Some(*dst),
             Instr::Store { .. }
             | Instr::RawFree { .. }
             | Instr::ArcRetain { .. }
@@ -691,7 +980,13 @@ impl Instr {
             | Instr::Switch { .. }
             | Instr::Return { .. }
             | Instr::Unreachable
-            | Instr::EarlyReturn { .. } => None,
+            | Instr::EarlyReturn { .. }
+            | Instr::ClosureRetain { .. }
+            | Instr::WeakRetain { .. }
+            | Instr::UnownedRetain { .. }
+            | Instr::WeakRelease { .. }
+            | Instr::UnownedRelease { .. }
+            | Instr::ClosureRelease { .. } => None,
         }
     }
 
@@ -737,6 +1032,7 @@ impl Instr {
             | Instr::RawAlloc { .. }
             | Instr::RawRealloc { .. }
             | Instr::ByteBuffer { .. }
+            | Instr::OrderedCollection { .. }
             | Instr::HeapAlloc { .. }
             | Instr::StaticLoad { .. }
             | Instr::LayoutOf { .. }
@@ -789,7 +1085,14 @@ impl Instr {
             | Instr::ToString { .. }
             | Instr::Phi { .. }
             | Instr::ClosureNew { .. }
-            | Instr::ClosureCall { .. } => None,
+            | Instr::ClosureCall { .. }
+            | Instr::ClosureEnvGet { .. }
+            | Instr::ClosureRetain { .. }
+            | Instr::WeakRetain { .. }
+            | Instr::UnownedRetain { .. }
+            | Instr::WeakRelease { .. }
+            | Instr::UnownedRelease { .. }
+            | Instr::ClosureRelease { .. } => None,
         })
     }
 }
@@ -888,6 +1191,9 @@ impl fmt::Display for Instr {
             Instr::ByteBuffer { dst, op, args, .. } => {
                 write!(f, "{} = byte_buffer {:?} {:?}", dst, op, args)
             }
+            Instr::OrderedCollection { dst, op, args, .. } => {
+                write!(f, "{} = ordered_collection {:?} {:?}", dst, op, args)
+            }
             Instr::RawFree { ptr } => write!(f, "raw_free {}", ptr),
             Instr::HeapAlloc { dst, src, ty } => {
                 write!(f, "{} = heap_alloc {}, : {}", dst, src, ty)
@@ -912,6 +1218,11 @@ impl fmt::Display for Instr {
             Instr::UnownedLoad { dst, src, ty } => {
                 write!(f, "{} = unowned_load {} : {}", dst, src, ty)
             }
+            Instr::ClosureRetain { closure } => write!(f, "closure_retain {}", closure),
+            Instr::WeakRetain { weak } => write!(f, "weak_retain {}", weak),
+            Instr::UnownedRetain { unowned } => write!(f, "unowned_retain {}", unowned),
+            Instr::WeakRelease { weak } => write!(f, "weak_release {}", weak),
+            Instr::UnownedRelease { unowned } => write!(f, "unowned_release {}", unowned),
             Instr::StructNew {
                 dst,
                 fields,
@@ -1169,6 +1480,17 @@ impl fmt::Display for Instr {
                     .join(", "),
                 ret_ty
             ),
+            Instr::ClosureEnvGet {
+                dst,
+                env,
+                index,
+                ty,
+            } => {
+                write!(f, "{} = closure_env_get {}, {} : {}", dst, env, index, ty)
+            }
+            Instr::ClosureRelease { closure } => {
+                write!(f, "closure_release {}", closure)
+            }
         }
     }
 }
