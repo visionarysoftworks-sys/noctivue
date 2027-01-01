@@ -439,22 +439,21 @@ derive next_pre_field(s: String, from: Int) -> PreField:
 /// character count. A non-numeric run never reaches this function:
 /// `next_pre_field` marks it, and `pre_field_cmp` only calls this when
 /// both sides are marked.
-export fn num_text_cmp(a: String, b: String) -> Int:
+derive num_text_cmp(a: String, b: String) -> Int:
     if a.length < b.length:
         0 - 1
     else:
         if a.length > b.length:
             1
         else:
-            var i = 0; var c = 0
-            while i < a.length && c == 0:
+            var i: Int <- 0
+            while i < a.length:
                 if a[i] < b[i]:
-                    c = 0 - 1
-                else:
-                    if a[i] > b[i]:
-                        c = 1
-                i = i + 1
-            c
+                    return 0 - 1
+                else if a[i] > b[i]:
+                    return 1
+                i: i + 1
+            0
 
 /// INTERNAL — compare one identifier from each side, field by field:
 /// two numeric identifiers compare numerically, and a numeric one
