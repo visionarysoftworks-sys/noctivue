@@ -105,7 +105,7 @@ fn create_generates_canonical_tree_byte_exact() {
     );
     assert_eq!(
         read(&dir, "hello_world/tests/main_test.nv"),
-        "# Smoke test for hello_world (run: noct run tests/main_test.nv or noct test).\nderive double(x: Int) -> Int:\n    x * 2\n\nshift main():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
+        "# Smoke test for hello_world (run: noct run tests/main_test.nv or noct test).\nderive double(x: Int) -> Int:\n    x * 2\n\nshift main():\n    assert(double(21) == 42, \"double works\")\n    println(\"tests ok\")\n"
     );
     assert_eq!(
         read(&dir, "hello_world/docs/overview.md"),

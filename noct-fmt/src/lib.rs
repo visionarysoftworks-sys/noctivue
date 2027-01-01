@@ -226,6 +226,7 @@ struct Cx<'a> {
     line_starts: Vec<usize>,
     comments: Vec<Comment>,
     consumed: HashSet<usize>,
+    no_semicolon_join: bool,
 }
 
 impl<'a> Cx<'a> {
@@ -305,6 +306,7 @@ impl<'a> Cx<'a> {
             line_starts,
             comments,
             consumed: HashSet::new(),
+            no_semicolon_join: false,
         })
     }
 
@@ -966,7 +968,9 @@ fn print_redesign_function_decl(
     if let Some(t) = &f.return_ty {
         head.push_str(&format!(" -> {}", print_type(t)));
     }
-    match &f.body {
+    let previous_no_semicolon_join = cx.no_semicolon_join;
+    cx.no_semicolon_join = true;
+    let lines = match &f.body {
         FunctionBody::Expr(e) => {
             let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e, cx)), level)];
             append_suffix(&mut v, suffix);
@@ -978,7 +982,9 @@ fn print_redesign_function_decl(
             v.extend(print_block(b, level + 1, cx));
             v
         }
-    }
+    };
+    cx.no_semicolon_join = previous_no_semicolon_join;
+    lines
 }
 
 fn print_function_decl(
@@ -1072,6 +1078,12 @@ fn print_stmts(stmts: &[Stmt], level: usize, cx: &mut Cx) -> Vec<String> {
     // statements with `; ` while the joined line fits the cap.
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
+    if cx.no_semicolon_join {
+        return rendered
+            .into_iter()
+            .flat_map(|statement| statement.lines)
+            .collect();
+    }
     while i < rendered.len() {
         if !rendered[i].joinable || rendered[i].lines.len() != 1 {
             out.extend(rendered[i].lines.drain(..));
@@ -2687,6 +2699,15 @@ derive point_x(region: Region) -> Int:
             output.contains("    let blue: hex_value(text[5]) * 16 + hex_value(text[6])\n")
         );
         assert!(output.contains("    var alpha: Int <- 255\n"));
+        assert!(!output.contains(';'), "{output}");
+    }
+
+    #[test]
+    fn v2_keeps_redesigned_effect_statements_on_separate_lines() {
+        let source = "shift main():\n    first()\n    if true:\n        second()\n        third()\n";
+        let output = format_v2(source).expect("format redesigned effect body");
+        assert!(output.contains("    first()\n    if true:\n"), "{output}");
+        assert!(output.contains("        second()\n        third()\n"), "{output}");
         assert!(!output.contains(';'), "{output}");
     }
 

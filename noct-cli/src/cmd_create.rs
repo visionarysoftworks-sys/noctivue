@@ -243,7 +243,7 @@ fn main_source(name: &str) -> String {
 /// as one line.
 fn test_source(name: &str) -> String {
     format!(
-        "# Smoke test for {name} (run: noct run tests/main_test.nv or noct test).\nderive double(x: Int) -> Int:\n    x * 2\n\nshift main():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
+        "# Smoke test for {name} (run: noct run tests/main_test.nv or noct test).\nderive double(x: Int) -> Int:\n    x * 2\n\nshift main():\n    assert(double(21) == 42, \"double works\")\n    println(\"tests ok\")\n"
     )
 }
 
