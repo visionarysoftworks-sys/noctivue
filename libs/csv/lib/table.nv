@@ -1,55 +1,52 @@
-//! The CSV table model and the accessors that read it.
-//!
-//! A table is a header record plus data records. The language has no map
-//! type, so columns are addressed by their position in the header and
-//! looked up by name with a linear scan. Rows produced by `parse` all have
-//! the header's width; hand-built tables may not, and `column` reports that
-//! instead of hiding it.
-
-/// A parsed CSV document: the header record and every data record.
-///
-/// The value contains lists, so it is move-only: an operation consumes the
-/// table it inspects.
-export struct Table:
+# The CSV table model and accessors.
+#
+# A table is a header record plus data records. Columns are found by name
+# with a linear scan; rows produced by parse have the header width, while
+# hand-built tables may not.
+## A parsed CSV document: the header record and every data record.
+archetype Table:
     header: [String]
     rows: [[String]]
 
-/// Build a table from a header and rows.
-export fn make_table(header: [String], rows: [[String]]) -> Table:
+## Build a table from a header and rows.
+derive make_table(header: [String], rows: [[String]]) -> Table:
     Table { header: header, rows: rows }
 
-/// Number of data rows (the header is not counted).
-export fn row_count(value: Table) -> Int:
+## Number of data rows (the header is not counted).
+derive row_count(value: Table) -> Int:
     value.rows.length
 
-/// Number of columns, taken from the header width.
-export fn column_count(value: Table) -> Int:
+## Number of columns, taken from the header width.
+derive column_count(value: Table) -> Int:
     value.header.length
 
-/// Every cell of the named column, in row order.
-///
-/// The first header match wins. Returns an `Err` when the name is absent or
-/// when a hand-built row is too short to reach the column index.
-export fn column(value: Table, name: String) -> Result<[String], String>:
-    var index = 0 - 1
-    var position = 0
-    for heading in value.header:
-        if index < 0 && heading == name:
-            index = position
-        position = position + 1
-    if index < 0:
-        Err("no such column: " + name)
+private derive find_column(header: [String], name: String, position: Int) -> Int:
+    if position >= header.length:
+        -1
+    else if header[position] == name:
+        position
     else:
-        var out: [String] = []
-        var failed = false
-        var message = ""
+        find_column(header, name, position + 1)
+
+## Every cell of the named column, in row order.
+##
+## The first header match wins. Returns an Err when the name is absent or
+## when a hand-built row is too short to reach the column index.
+derive column(value: Table, name: String) -> Result[[String], String]:
+    let index: Int <- find_column(value.header, name, 0)
+    if index < 0:
+        Result.Err(error: "no such column: " + name)
+    else:
+        var out: [String] <- []
+        var failed: Bool <- false
+        var message: String <- ""
         for row in value.rows:
             if row.length <= index:
-                failed = true
-                message = "row has {row.length} fields, column index {index} is out of range"
+                failed: true
+                message: "row has {row.length} fields, column index {index} is out of range"
             else:
-                out = list_append_builtin(out, row[index])
+                out: list_append_builtin(out, row[index])
         if failed:
-            Err(message)
+            Result.Err(error: message)
         else:
-            Ok(out)
+            Result.Ok(value: out)
