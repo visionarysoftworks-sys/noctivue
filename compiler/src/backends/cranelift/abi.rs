@@ -168,9 +168,9 @@ pub const NOCTIVUE_RT_STRING_POP: &str = "noctivue_rt_string_pop";
 pub const NOCTIVUE_RT_STRING_EQ: &str = "noctivue_rt_string_eq";
 pub const NOCTIVUE_RT_CHAR_EQ: &str = "noctivue_rt_char_eq";
 
+use crate::hir::types::Ty;
 use cranelift_codegen::ir::types as clif_types;
 use cranelift_codegen::ir::Type as ClifType;
-use crate::hir::types::Ty;
 
 /// Tag stored beside each native closure environment slot. Resource tags
 /// let the runtime retain captures when the closure is created and release
@@ -469,6 +469,9 @@ pub const NOCTIVUE_RUNTIME_IMPORTS: &[&str] = &[
     NOCTIVUE_DASHBOARD_ARITH,
     NOCTIVUE_DASHBOARD_ECHO,
     NOCTIVUE_RT_ALLOC,
+    NOCTIVUE_RT_ALLOC_BYTES,
+    NOCTIVUE_RT_REALLOC_BYTES,
+    NOCTIVUE_RT_FREE_BYTES,
     NOCTIVUE_RT_ARC_ALLOC,
     NOCTIVUE_RT_ARC_LOAD,
     NOCTIVUE_RT_ARC_RELEASE,

@@ -71,8 +71,7 @@ use super::abi::{
     NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS,
     NOCTIVUE_RT_UNOWNED_CREATE, NOCTIVUE_RT_UNOWNED_LOAD, NOCTIVUE_RT_UNOWNED_RELEASE,
     NOCTIVUE_RT_UNOWNED_RETAIN, NOCTIVUE_RT_WEAK_CREATE, NOCTIVUE_RT_WEAK_LOAD,
-    NOCTIVUE_RT_WEAK_RELEASE, NOCTIVUE_RT_WEAK_RETAIN, NOCTIVUE_RUNTIME_IMPORTS,
-    RUNTIME_IMPORTS,
+    NOCTIVUE_RT_WEAK_RELEASE, NOCTIVUE_RT_WEAK_RETAIN, NOCTIVUE_RUNTIME_IMPORTS, RUNTIME_IMPORTS,
 };
 use super::lower::{
     cast_value, clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr,
@@ -445,9 +444,6 @@ fn validate_noctivue_module(module: &NirModule) -> Result<(), CompileError> {
         for block in &function.blocks {
             for instruction in &block.instrs {
                 let unavailable = match instruction {
-                    Instr::RawAlloc { .. } => Some(NOCTIVUE_RT_ALLOC_BYTES),
-                    Instr::RawRealloc { .. } => Some(NOCTIVUE_RT_REALLOC_BYTES),
-                    Instr::RawFree { .. } => Some(NOCTIVUE_RT_FREE_BYTES),
                     Instr::ByteBuffer { .. } => Some(NOCTIVUE_RT_BYTE_BUFFER_OP),
                     Instr::OrderedCollection { .. } => Some(NOCTIVUE_RT_ORDERED_MAP_OP),
                     Instr::ClosureNew { .. }
@@ -939,8 +935,12 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
             return Some("`main` cannot be an imported C function".to_string())
         }
 
-        Some(function) if !function.sig.params.is_empty() => {
-            return Some("native `main` cannot have parameters".to_string())
+        Some(function)
+            if !function.sig.params.is_empty()
+                && !(function.sig.params.len() == 1
+                    && crate::hir::types::is_world_capability(&function.sig.params[0].inner)) =>
+        {
+            return Some("native `main` only accepts one `World` capability parameter".to_string())
         }
         _ => {}
     }
@@ -1761,34 +1761,6 @@ fn compile_function(
             is_entry,
         };
 
-        // Bind the entry block's function-params by defining their slots
-        // (params are just pre-defined variables — same `def_var` as every
-        // other definition, no special binding map).
-        builder.switch_to_block(clif_blocks[&entry_nir_id]);
-        let entry_block_ref = nir_func.entry_block().expect("checked non-empty above");
-        let clif_params = builder.block_params(clif_blocks[&entry_nir_id]).to_vec();
-        for (i, (val_id, _ty)) in entry_block_ref.params.iter().enumerate() {
-            if is_entry
-                && nir_func.sig.params.len() == 1
-                && crate::hir::types::is_world_capability(&nir_func.sig.params[0].inner)
-            {
-                let world = builder.ins().iconst(clif_types::I64, 1);
-                lower_ctx.set(&mut builder, *val_id, world);
-                continue;
-            }
-            let p = *clif_params
-                .get(i)
-                .ok_or_else(|| CompileError::MalformedFunction {
-                    function: nir_func.name.clone(),
-                    reason: format!(
-                        "NIR declares {} params, Cranelift signature has {}",
-                        entry_block_ref.params.len(),
-                        clif_params.len()
-                    ),
-                })?;
-            lower_ctx.set(&mut builder, *val_id, p);
-        }
-
         // Lower every block in NIR order. This is a valid emission order
         // for if/while/for/int-match's shapes: `lowering.rs` never makes a
         // later block's Phi/value visible to an earlier one — every
@@ -1798,6 +1770,30 @@ fn compile_function(
         for block in &nir_func.blocks {
             let clif_block = clif_blocks[&block.id];
             builder.switch_to_block(clif_block);
+            if block.id == entry_nir_id {
+                let clif_params = builder.block_params(clif_block).to_vec();
+                for (i, (val_id, _ty)) in block.params.iter().enumerate() {
+                    if is_entry
+                        && nir_func.sig.params.len() == 1
+                        && crate::hir::types::is_world_capability(&nir_func.sig.params[0].inner)
+                    {
+                        let world = builder.ins().iconst(clif_types::I64, 1);
+                        lower_ctx.set(&mut builder, *val_id, world);
+                        continue;
+                    }
+                    let p = *clif_params
+                        .get(i)
+                        .ok_or_else(|| CompileError::MalformedFunction {
+                            function: nir_func.name.clone(),
+                            reason: format!(
+                                "NIR declares {} params, Cranelift signature has {}",
+                                block.params.len(),
+                                clif_params.len()
+                            ),
+                        })?;
+                    lower_ctx.set(&mut builder, *val_id, p);
+                }
+            }
 
             // Bind this block's own Phi dsts to their Cranelift block
             // params (the entry block's "phis" are function params,

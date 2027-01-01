@@ -116,7 +116,7 @@ jobs:
 
             [System.IO.File]::WriteAllText(
               (Join-Path $work "app.nv"),
-              "main():`n    print(`"ok`")`n",
+              "main():`n    let data = alloc_bytes_builtin(4)`n    let resized = realloc_bytes_builtin(data, 8)`n    free_bytes_builtin(resized)`n    print(`"ok`")`n",
               [System.Text.UTF8Encoding]::new($false)
             )
             & $noct build app.nv --runtime=noctivue --emit-object=app.obj --target x86_64-pc-windows-msvc

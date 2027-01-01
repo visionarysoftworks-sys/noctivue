@@ -525,3 +525,31 @@ main():
         "expected a clear unsupported-feature diagnostic: {message}"
     );
 }
+
+#[test]
+fn noctivue_profile_accepts_raw_byte_memory() {
+    let nir = lower_test_source(
+        "noctivue-raw-memory",
+        "fn main() -> Int:\n    let data = alloc_bytes_builtin(4)\n    let resized = realloc_bytes_builtin(data, 8)\n    free_bytes_builtin(resized)\n    0\n",
+    );
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
+        ..BackendOptions::default()
+    };
+    let bytes =
+        compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+            .expect("raw byte memory should compile in the Noctivue-native profile");
+    let file = object::File::parse(bytes.as_slice()).expect("parse emitted COFF object");
+    let names = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok())
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in [
+        "noctivue_rt_alloc_bytes",
+        "noctivue_rt_realloc_bytes",
+        "noctivue_rt_free_bytes",
+    ] {
+        assert!(names.contains(name), "missing raw-memory import {name}");
+    }
+}

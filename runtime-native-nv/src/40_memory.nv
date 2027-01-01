@@ -7,6 +7,54 @@ export extern "C" fn noctivue_rt_alloc(bytes: Int) -> Int:
     count(0, 1)
     mem_new(bytes)
 
+// Individually reallocatable/raw byte storage. Unlike `alloc`, this storage
+// has a stable payload size header and can be resized or released separately.
+// The returned pointer is 16-byte aligned and has a 16-byte control header.
+export extern "C" fn noctivue_rt_alloc_bytes(bytes: Int) -> Int:
+    if bytes < 0:
+        trap("allocation size overflow")
+    if bytes == 0:
+        return 0
+    var block = 0
+    unsafe:
+        block = HeapAlloc(GetProcessHeap(), 8 as UInt32, bytes + 16)
+    if block == 0:
+        oom()
+    wr(block, 0 - 1)
+    wr(block + 8, bytes)
+    count(0, 1)
+    block + 16
+
+export extern "C" fn noctivue_rt_realloc_bytes(ptr: Int, bytes: Int) -> Int:
+    if bytes < 0:
+        trap("allocation size overflow")
+    if ptr == 0:
+        return noctivue_rt_alloc_bytes(bytes)
+    if bytes == 0:
+        noctivue_rt_free_bytes(ptr)
+        return 0
+    let block = ptr - 16
+    if rd(block) != 0 - 1:
+        trap("invalid realloc pointer")
+    let old_bytes = rd(block + 8)
+    let out = noctivue_rt_alloc_bytes(bytes)
+    var copy_bytes = old_bytes
+    if bytes < copy_bytes:
+        copy_bytes = bytes
+    mem_copy(out, ptr, copy_bytes)
+    noctivue_rt_free_bytes(ptr)
+    out
+
+export extern "C" fn noctivue_rt_free_bytes(ptr: Int):
+    if ptr == 0:
+        return
+    let block = ptr - 16
+    if rd(block) != 0 - 1:
+        trap("invalid free pointer")
+    wr(block, 0)
+    unsafe:
+        let ignored = HeapFree(GetProcessHeap(), 0 as UInt32, block)
+
 // List: [len, element...], one 64-bit slot each.
 export extern "C" fn noctivue_rt_list_get(list: Int, index: Int) -> Int:
     if index < 0 || index >= rd(list):
