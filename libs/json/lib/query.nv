@@ -1,119 +1,128 @@
 //! Query helpers: type predicates and container views over `Value`.
 //!
 //! Every function consumes its value - enums are move-only - and returns
-//! fresh data. Patterns use the unqualified variant names that
-//! `import value` introduces, because this compiler cannot match a foreign
-//! enum through a qualified path (`value::Null` is a parse error).
+//! fresh data.
 
 import ascii
 import value
 
 /// True for the JSON null value.
-export fn is_null(v: value::Value) -> Bool:
-    match v:
-        Null(): true
-        _: false
+derive is_null(v: value::Value) -> Bool:
+    route v: {
+        Value.Null(): true
+        otherwise: false
+    }
 
 /// True for a JSON boolean.
-export fn is_bool(v: value::Value) -> Bool:
-    match v:
-        Bool(_): true
-        _: false
+derive is_bool(v: value::Value) -> Bool:
+    route v: {
+        Value.Bool(_): true
+        otherwise: false
+    }
 
 /// True for a JSON number (an `Int`).
-export fn is_number(v: value::Value) -> Bool:
-    match v:
-        Number(_): true
-        _: false
+derive is_number(v: value::Value) -> Bool:
+    route v: {
+        Value.Number(_): true
+        otherwise: false
+    }
 
 /// True for a JSON string.
-export fn is_string(v: value::Value) -> Bool:
-    match v:
-        String(_): true
-        _: false
+derive is_string(v: value::Value) -> Bool:
+    route v: {
+        Value.String(_): true
+        otherwise: false
+    }
 
 /// True for a JSON array.
-export fn is_array(v: value::Value) -> Bool:
-    match v:
-        Array(_): true
-        _: false
+derive is_array(v: value::Value) -> Bool:
+    route v: {
+        Value.Array(_): true
+        otherwise: false
+    }
 
 /// True for a JSON object.
-export fn is_object(v: value::Value) -> Bool:
-    match v:
-        Object(_): true
-        _: false
+derive is_object(v: value::Value) -> Bool:
+    route v: {
+        Value.Object(_): true
+        otherwise: false
+    }
 
 /// Size of the value: array elements, object fields, or the character
 /// count of a string. `null`, booleans and numbers are scalars with
 /// length 0.
-export fn length(v: value::Value) -> Int:
-    match v:
-        Array(items): items.length
-        Object(fields): fields.length
-        String(text): ascii::char_count(text)
-        _: 0
+derive length(v: value::Value) -> Int:
+    route v: {
+        Value.Array(items): items.length
+        Value.Object(fields): fields.length
+        Value.String(text): ascii::char_count(text)
+        otherwise: 0
+    }
 
 /// True when [`length`] is 0: an empty array, object or string, or any
 /// scalar (`null`, bool, number).
-export fn is_empty(v: value::Value) -> Bool:
+derive is_empty(v: value::Value) -> Bool:
     length(v) == 0
 
 /// Object keys in document order; empty for any other kind.
-export fn keys(v: value::Value) -> [String]:
-    match v:
-        Object(fields):
-            var out: [String] = []
-            for entry in fields:
-                out = list_append_builtin(out, entry.key)
-            out
-        _:
-            let empty: [String] = []
-            empty
+derive keys(v: value::Value) -> [String]:
+    route v: {
+        Value.Object(fields): keys_from_fields(fields)
+        otherwise: []
+    }
+
+private derive keys_from_fields(fields: [value::Field]) -> [String]:
+    var out: [String] = []
+    for entry in fields:
+        out: list_append_builtin(out, entry.key)
+    out
 
 /// Object field values in document order; empty for any other kind.
-export fn values(v: value::Value) -> [value::Value]:
-    match v:
-        Object(fields):
-            var out: [value::Value] = []
-            for entry in fields:
-                out = list_append_builtin(out, entry.value)
-            out
-        _:
-            let empty: [value::Value] = []
-            empty
+derive values(v: value::Value) -> [value::Value]:
+    route v: {
+        Value.Object(fields): values_from_fields(fields)
+        otherwise: []
+    }
+
+private derive values_from_fields(fields: [value::Field]) -> [value::Value]:
+    var out: [value::Value] = []
+    for entry in fields:
+        out: list_append_builtin(out, entry.value)
+    out
 
 /// Object fields in document order; empty for any other kind.
-export fn entries(v: value::Value) -> [value::Field]:
-    match v:
-        Object(fields): fields
-        _:
-            let empty: [value::Field] = []
-            empty
+derive entries(v: value::Value) -> [value::Field]:
+    route v: {
+        Value.Object(fields): fields
+        otherwise: []
+    }
 
 /// Array items; empty for any other kind.
-export fn array_items(v: value::Value) -> [value::Value]:
-    match v:
-        Array(items): items
-        _:
-            let empty: [value::Value] = []
-            empty
+derive array_items(v: value::Value) -> [value::Value]:
+    route v: {
+        Value.Array(items): items
+        otherwise: []
+    }
 
 /// Number of object fields; 0 for any other kind.
-export fn field_count(v: value::Value) -> Int:
-    match v:
-        Object(fields): fields.length
-        _: 0
+derive field_count(v: value::Value) -> Int:
+    route v: {
+        Value.Object(fields): fields.length
+        otherwise: 0
+    }
 
 /// True when `v` is an object with a field named `key` (first match).
-export fn has_key(v: value::Value, key: String) -> Bool:
-    match v:
-        Object(fields):
-            var found = false
-            var i = 0
-            while i < fields.length && !found:
-                if fields[i].key == key:
-                    found = true
-                i = i + 1
-            found
-        _: false
+derive has_key(v: value::Value, key: String) -> Bool:
+    route v: {
+        Value.Object(fields): has_key_in(fields, key, 0)
+        otherwise: false
+    }
+
+private derive has_key_in(fields: [value::Field], key: String, index: Int) -> Bool:
+    if index >= fields.length:
+        false
+    else:
+        if fields[index].key == key:
+            true
+        else:
+            has_key_in(fields, key, index + 1)
