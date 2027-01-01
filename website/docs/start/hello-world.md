@@ -67,7 +67,7 @@ shift main(): print("Hello, Noctivue!")
 And when the program earns it, write the **expanded** form:
 
 ```nv
-//! Greet the person running the program.
+## Greet the person running the program.
 
 derive greeting(name: String) -> String:
     "Hello, {name}!"

@@ -9,6 +9,14 @@
   "patterns": [
     {
       "name": "comment.documentation.noctivue",
+      "match": "##.*$"
+    },
+    {
+      "name": "comment.line.hash.noctivue",
+      "match": "#(?!\\[).*$"
+    },
+    {
+      "name": "comment.documentation.noctivue",
       "match": "///.*$"
     },
     {

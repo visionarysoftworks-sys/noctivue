@@ -130,7 +130,7 @@ disabled by default.
 
 ## `noct doc`
 
-Generate Markdown from `///` and `//!` comments:
+Generate Markdown from `##` declaration comments:
 
 ```bash
 noct doc

@@ -234,10 +234,10 @@ Output:
 Like every construct, functions have a size ladder:
 
 ```nv
-// Minimal: one expression, inline
+# Minimal: one expression, inline
 derive double(n: Int) -> Int: n * 2
 
-// Compact guards: one check per line
+# Compact guards: one check per line
 derive clamp(n: Int, low: Int, high: Int) -> Int:
     if n < low:
         return low
@@ -245,7 +245,7 @@ derive clamp(n: Int, low: Int, high: Int) -> Int:
         return high
     n
 
-// Expanded: room for names and steps
+# Expanded: room for names and steps
 derive label_for(score: Int) -> String:
     let passing: 60
     if score >= passing:

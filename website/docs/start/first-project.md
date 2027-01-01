@@ -47,7 +47,7 @@ hello_app/
 The generated `lib/main.nv` is:
 
 ```nv
-//! hello_app — created by `noct create`.
+## hello_app — created by `noct create`.
 
 shift main():
     println("Hello from hello_app!")
@@ -56,7 +56,7 @@ shift main():
 The generated `tests/main_test.nv` is:
 
 ```nv
-//! Smoke test for hello_app (run: noct run tests/main_test.nv or noct test).
+## Smoke test for hello_app (run: noct run tests/main_test.nv or noct test).
 
 derive double(x: Int) -> Int:
     x * 2
@@ -144,7 +144,7 @@ The executable is self-contained: it runs without the `noct` toolchain.
 Edit `lib/main.nv`:
 
 ```nv
-//! hello_app — a tiny greeting with a name.
+## hello_app — a tiny greeting with a name.
 
 derive greeting(name: String) -> String:
     "Hello, {name}!"
@@ -166,7 +166,7 @@ Hello, Noctivue!
 
 ## Generate documentation
 
-`noct doc` reads `///` and `//!` comments. By default it prints the generated
+`noct doc` reads `##` declaration comments. By default it prints the generated
 Markdown to the terminal:
 
 ```bash

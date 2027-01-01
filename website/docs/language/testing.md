@@ -54,7 +54,7 @@ better than "assertion failed".
 `noct create` gives every project a `tests/main_test.nv`:
 
 ```nv
-//! Smoke test for hello_app (run: noct run tests/main_test.nv or noct test).
+## Smoke test for hello_app (run: noct run tests/main_test.nv or noct test).
 
 derive double(x: Int) -> Int:
     x * 2
@@ -94,7 +94,7 @@ a summary.
 Test files use the same language as the rest of the program:
 
 ```nv
-//! Tests for the basket total.
+## Tests for the basket total.
 
 archetype Item:
     name: String

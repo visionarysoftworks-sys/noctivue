@@ -13,14 +13,11 @@ This page is for looking things up. For explanations, follow the
 
 - Source files use the `.nv` extension.
 - Encoding is UTF-8 **without** a BOM.
-- `//` starts a line comment.
-- `///` documents the declaration that follows.
-- `//!` documents the file and is usually the first line.
+- `#` starts a line comment.
+- `##` documents the declaration that follows.
 
 ```nv
-//! Shopping cart utilities.
-
-/// Return the sum of two integers.
+## Return the sum of two integers.
 derive add(a: Int, b: Int) -> Int:
     a + b
 ```
@@ -28,32 +25,32 @@ derive add(a: Int, b: Int) -> Int:
 ## Declarations
 
 ```nv
-// Pure function
+# Pure function
 derive add(a: Int, b: Int) -> Int:
     a + b
 
-// Effect-capable function
+# Effect-capable function
 shift announce(message: String):
     println(message)
 
-// Generic function and generic archetype
+# Generic function and generic archetype
 derive identity[Type](x: Type) -> Type:
     x
 
 archetype Box[Type]:
     value: Type
 
-// Product data
+# Product data
 archetype Point:
     x: Int
     y: Int
 
-// Closed sum data
+# Closed sum data
 state Shape:
     Circle(radius: Float)
     Unknown
 
-// Contract and implementation
+# Contract and implementation
 contract Adder:
     add(n: Int) -> Int
 
@@ -61,23 +58,23 @@ extend Counter with Adder:
     add(n: Int) -> Int:
         self.value + n
 
-// Constants and statics (type annotation required)
+# Constants and statics (type annotation required)
 const LIMIT: Int <- 100
 static VERSION: Int <- 1
 static hits: Int <- 0
 
-// Public by default
+# Public by default
 derive shout(text: String) -> String:
     text + "!"
 
 private derive internal(text: String) -> String:
     text.trim()
 
-// Import a module
+# Import a module
 import util
 import math::ops
 
-// Import an SDK standard library package (no manifest dependency)
+# Import an SDK standard library package (no manifest dependency)
 import @date
 import @date as d
 ```
@@ -124,18 +121,18 @@ See [Pointers and unsafe](/docs/language/pointers-and-unsafe),
 ## Statements
 
 ```nv
-let name: "Ada"           // inferred immutable binding
-let age: Int <- 36        // typed immutable binding
-var count: 0              // inferred mutable binding
-count: count + 1          // colon update
+let name: "Ada"           # inferred immutable binding
+let age: Int <- 36        # typed immutable binding
+var count: 0              # inferred mutable binding
+count: count + 1          # colon update
 
-if count > 0:             // condition must be Bool
+if count > 0:             # condition must be Bool
     println("positive")
 
-if (count > limit):       // parenthesize a condition ending in a name
+if (count > limit):       # parenthesize a condition ending in a name
     return "over"
 
-if count < 10:            // compact single statement
+if count < 10:            # compact single statement
     println("small")
 else:
     if count == 10:
@@ -149,9 +146,9 @@ while count < 3:
 loop:
     break
 
-for n in 1..4: println("{n}")  // inline works for ranges and list literals
+for n in 1..4: println("{n}")  # inline works for ranges and list literals
 
-for item in items:              // a variable iterable needs a block
+for item in items:              # a variable iterable needs a block
     println("{item}")
 
 route count:
@@ -164,14 +161,14 @@ derive area(shape: Shape) -> Float:
         Shape.Circle(radius: r): 3.14159 * r * r
         Shape.Unknown: 0.0
 
-return "done"             // inside a function returning String
-break                     // inside a loop
-continue                  // inside a loop
+return "done"             # inside a function returning String
+break                     # inside a loop
+continue                  # inside a loop
 
-unsafe:                   // required for deref and foreign calls
+unsafe:                   # required for deref and foreign calls
     let value: *ptr
 
-defer println("cleanup")  // runs when the current scope exits
+defer println("cleanup")  # runs when the current scope exits
 ```
 
 `route` is an exhaustive, value-producing expression. `if` also produces a
@@ -180,36 +177,36 @@ value when all branches return compatible values.
 ## Expressions
 
 ```nv
-42                         // Int
-3.14                       // Float (Float literal with decimal point)
-true                       // Bool
-"hello"                    // String
-'a'                        // Char
-null                       // raw-pointer null
+42                         # Int
+3.14                       # Float (Float literal with decimal point)
+true                       # Bool
+"hello"                    # String
+'a'                        # Char
+null                       # raw-pointer null
 
-"Hello, {name}!"           // interpolation
-"a" + "b"                  // concatenation
-values[0]                  // index
-point.x                    // field
-pair.0                     // tuple field
-add(2, 3)                  // call
-add(a: 2, b: 3)            // named arguments
-1..4                       // range, exclusive
-1..=4                      // range, inclusive
-maybe ?? fallback          // Option fallback
-maybe?                     // Option propagation (None returns early)
-result?                    // Result propagation (Err returns early)
-\x => x * 2                // closure
-\(x, y) => x + y           // multi-parameter closure
-values |> map(transform: f) // pipeline call sugar
-(1, "a")                   // tuple
-value as Float             // cast
-a & b                      // bitwise and (also | ^ << >> ~)
-&value                     // address-of (*const T)
-&mut value                 // mutable address-of (*mut T)
-*ptr                       // dereference (inside unsafe)
-sizeof(expr)               // byte size of the expression's type
-alignof(expr)              // alignment of the expression's type
+"Hello, {name}!"           # interpolation
+"a" + "b"                  # concatenation
+values[0]                  # index
+point.x                    # field
+pair.0                     # tuple field
+add(2, 3)                  # call
+add(a: 2, b: 3)            # named arguments
+1..4                       # range, exclusive
+1..=4                      # range, inclusive
+maybe ?? fallback          # Option fallback
+maybe?                     # Option propagation (None returns early)
+result?                    # Result propagation (Err returns early)
+\x => x * 2                # closure
+\(x, y) => x + y           # multi-parameter closure
+values |> map(transform: f) # pipeline call sugar
+(1, "a")                   # tuple
+value as Float             # cast
+a & b                      # bitwise and (also | ^ << >> ~)
+&value                     # address-of (*const T)
+&mut value                 # mutable address-of (*mut T)
+*ptr                       # dereference (inside unsafe)
+sizeof(expr)               # byte size of the expression's type
+alignof(expr)              # alignment of the expression's type
 ```
 
 `route` is an exhaustive, value-producing expression. `if` also produces a
@@ -247,26 +244,26 @@ integer operands.
 ## Types
 
 ```nv
-Int                         // 64-bit integer
+Int                         # 64-bit integer
 Int8  Int16  Int32  Int64
 UInt  UInt8  UInt16  UInt32  UInt64
-Float                       // 64-bit float
+Float                       # 64-bit float
 Float32  Float64
 Bool
 String
 Char
-Unit                        // no return value
+Unit                        # no return value
 
-[Int]                       // list
-[Int; 3]                    // fixed-size array
-(Int, String)               // tuple
-Option[Int]                 // Option.Some(value: Int) or Option.None
-Result[Int, String]         // Result.Ok(value: Int) or Result.Err(error: String)
-(Int) -> Int                // function type
-\(Int, Int) -> Int           // multi-parameter function type
-*const Int                  // read-only raw pointer
-*mut Int                    // mutable raw pointer
-Adder                       // contract as a parameter type
+[Int]                       # list
+[Int; 3]                    # fixed-size array
+(Int, String)               # tuple
+Option[Int]                 # Option.Some(value: Int) or Option.None
+Result[Int, String]         # Result.Ok(value: Int) or Result.Err(error: String)
+(Int) -> Int                # function type
+\(Int, Int) -> Int           # multi-parameter function type
+*const Int                  # read-only raw pointer
+*mut Int                    # mutable raw pointer
+Adder                       # contract as a parameter type
 ```
 
 Annotate generics with square brackets and inline bounds:

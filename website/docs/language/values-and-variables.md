@@ -208,7 +208,7 @@ one string argument in the current build, so build the sentence first:
 shift main():
     let a: 2
     let b: 3
-    // print(a, b) is not supported today
+    # print(a, b) is not supported today
     print("{a} and {b}")
 ```
 

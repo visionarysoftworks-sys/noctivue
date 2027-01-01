@@ -68,6 +68,25 @@ fn cleanup(path: &PathBuf) {
 const SRC: &[u8] = b"/// Adds two numbers.\nfn add(a: Int, b: Int) -> Int:\n    a + b\n";
 
 #[test]
+fn doc_renders_hash_style_declaration_comments() {
+    let path = write_case(
+        "hash_doc",
+        b"## Adds two numbers.\nderive add(a: Int, b: Int) -> Int:\n    a + b\n",
+    );
+    let s = path.to_string_lossy().to_string();
+    let out = run_cli(&["doc", &s]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Adds two numbers."), "got:\n{stdout}");
+    cleanup(&path);
+}
+
+#[test]
 fn doc_renders_signature_and_docs_to_stdout_writing_nothing() {
     let path = write_case("doc", SRC);
     let s = path.to_string_lossy().to_string();

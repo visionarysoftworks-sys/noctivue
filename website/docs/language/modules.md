@@ -152,7 +152,7 @@ Top-level declarations are public by default, including types and functions.
 Use `private` only for helpers that should stay inside their module:
 
 ```nv
-// lib/shop.nv
+# lib/shop.nv
 state Category:
     Food
     Tool
@@ -175,7 +175,7 @@ private derive internal_code(item: Item) -> Int:
 ```
 
 ```nv
-// lib/main.nv
+# lib/main.nv
 import shop
 
 shift main():

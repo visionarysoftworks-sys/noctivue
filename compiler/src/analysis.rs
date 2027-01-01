@@ -2330,7 +2330,10 @@ pub fn doc_comment_for(source: &str, item_start: usize) -> Option<String> {
     while i > 0 {
         i -= 1;
         let trimmed = lines[i].trim_start();
-        match trimmed.strip_prefix("///") {
+        match trimmed
+            .strip_prefix("##")
+            .or_else(|| trimmed.strip_prefix("///"))
+        {
             Some(rest) => docs.push(rest.strip_prefix(' ').unwrap_or(rest).to_string()),
             None => break,
         }

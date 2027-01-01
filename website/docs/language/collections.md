@@ -199,7 +199,7 @@ The list methods you may expect from other languages are **not usable** in the
 current build:
 
 ```nv
-// Does not produce a usable list today
+# Does not produce a usable list today
 let doubled: values.map(\n => n * 2)
 let evens: values.filter(\n => n % 2 == 0)
 values.sort(\(a, b) => a - b)

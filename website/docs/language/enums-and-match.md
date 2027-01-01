@@ -74,8 +74,8 @@ block's final expression is the row's value. `Option` and `Result` use the
 same qualified-variant syntax:
 
 ```nv
-Option[String]                 // Option.Some(value: text), Option.None
-Result[Int, String]            // Result.Ok(value: number), Result.Err(error: text)
+Option[String]                 # Option.Some(value: text), Option.None
+Result[Int, String]            # Result.Ok(value: number), Result.Err(error: text)
 ```
 
 See [Options and results](/docs/language/options-and-results) for propagation

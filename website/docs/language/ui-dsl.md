@@ -11,7 +11,7 @@ keywords. Import `@ui` in each file that declares a model, pulse, surface, or
 bind, or uses a UI component.
 
 ```nv
-// CLI execution remains gated by E0210 until a render host is connected.
+# CLI execution remains gated by E0210 until a render host is connected.
 import @ui
 
 model Counter:
@@ -102,7 +102,7 @@ rather than built-in syntax.
 values and unique within that list.
 
 ```nv
-// CLI execution remains gated by E0210 until a render host is connected.
+# CLI execution remains gated by E0210 until a render host is connected.
 lazy_column:
     for item in items key item.id:
         text(value: item.name)

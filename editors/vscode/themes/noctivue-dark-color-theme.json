@@ -66,6 +66,7 @@
     {
       "name": "Comments",
       "scope": [
+        "comment.line.hash.noctivue",
         "comment.line.double-slash.noctivue",
         "comment.block.noctivue",
         "comment.line.number-sign.nestpkg"

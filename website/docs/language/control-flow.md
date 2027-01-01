@@ -35,7 +35,7 @@ and the final `else` runs only when none of them match.
 The condition must be a `Bool`. There is no truthiness:
 
 ```nv
-// Not valid: Option<Int> is not Bool
+# Not valid: Option<Int> is not Bool
 if maybe_value:
     ...
 ```

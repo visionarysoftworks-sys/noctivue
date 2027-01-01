@@ -8,12 +8,17 @@ use std::fs;
 fn main() {
     let mut patterns: Vec<Pattern> = Vec::new();
 
-    // 1. Comments. Doc comments must precede the generic line comment:
-    // TextMate uses the first matching pattern, and `//` matches `///` too.
+    // 1. Comments. Specific forms precede generic forms so docs and attributes
+    // are not mistaken for ordinary comments.
     patterns.push(Pattern::simple(
         "comment.documentation.noctivue",
-        r"///.*$",
+        r"##.*$",
     ));
+    patterns.push(Pattern::simple(
+        "comment.line.hash.noctivue",
+        r"#(?!\[).*$",
+    ));
+    patterns.push(Pattern::simple("comment.documentation.noctivue", r"///.*$"));
     patterns.push(Pattern::simple(
         "comment.line.double-slash.noctivue",
         r"//.*$",

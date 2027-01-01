@@ -17,10 +17,10 @@ Noctivue keeps a consistent role-first shape across three density levels:
 The same declaration can be rendered at different densities:
 
 ```nv
-// Minimal/compact
+# Minimal/compact
 derive double(value: Int) -> Int: value * 2
 
-// Expanded
+# Expanded
 derive double(value: Int) -> Int:
     let doubled: value * 2
     doubled
