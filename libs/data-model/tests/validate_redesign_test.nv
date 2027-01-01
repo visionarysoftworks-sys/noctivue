@@ -1,0 +1,15 @@
+import validate
+import value
+
+shift main():
+    let valid: value::array_value([value::int_value(1), value::text_value("ok")])
+    assert(validate::validate(valid).length == 0, "valid values have no problems")
+    let bytes: value::bytes_value([10, 300])
+    let first: value::field("payload", bytes)
+    let duplicate: value::field("payload", value::int_value(1))
+    let invalid: value::object_value([first, duplicate])
+    let problems: validate::validate(invalid)
+    assert(problems.length == 2, "both byte and duplicate-key problems are reported")
+    assert(problems[0] == "$[\"payload\"][1]: byte 300 is outside 0..255", "byte path and order")
+    assert(problems[1] == "$[\"payload\"]: duplicate key", "duplicate path and order")
+    println("validate redesign: ok")
