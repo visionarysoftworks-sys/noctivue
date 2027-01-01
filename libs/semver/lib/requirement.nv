@@ -54,16 +54,12 @@ import version::parse_version_from
 import version::version_to_string
 
 /// A parsed requirement, constructed with the named-field literal form.
-export struct Requirement:
+archetype Requirement:
     base: Version
     /// True for the `=1.2.3` exact-pin spelling.
     exact: Bool
 
-// ── internals (defined before use, and `export`ed for linking) ─────────────
-//
-// `export` only because the linker drops private items of dependency
-// files (rule 1 in `libs/README.md`); defined above its caller because
-// the resolver is single-pass. INTERNAL — not for application code.
+// ── internal helpers ───────────────────────────────────────────────────────
 /// INTERNAL — true when `s` carries range punctuation, the sign the
 /// caller used a range rather than a bare caret/exact requirement.
 /// Detected before parsing so the error names the real problem instead
@@ -73,7 +69,7 @@ export struct Requirement:
 /// this runs BEFORE `version.nv`'s ASCII guard, on raw caller input,
 /// and `String.length` counts bytes while `s[i]` counts characters — so
 /// the naive form indexes past the end of a non-ASCII requirement.
-derive has_range_syntax(s: String) -> Bool:
+private derive has_range_syntax(s: String) -> Bool:
     var i: Int <- 0
     var found: Bool <- false
     var budget: Int <- s.length

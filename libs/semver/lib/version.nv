@@ -85,7 +85,7 @@ import digits
 /// `pre` and `build` hold the section text WITHOUT its `-` / `+`
 /// sigil, and are the empty string when the section is absent — the
 /// parser rejects an empty section, so emptiness is a sound "absent".
-export struct Version:
+archetype Version:
     major: Int
     minor: Int
     patch: Int
@@ -96,22 +96,14 @@ export struct Version:
 /// just past it, and whether that identifier is wholly numeric (which
 /// decides the comparison rule: numeric identifiers compare
 /// numerically and rank below alphanumeric ones).
-export struct PreField:
+private archetype PreField:
     text: String
     numeric: Bool
     nxt: Int
 
-// ── internals (defined before use, and `export`ed for linking) ─────────────
-//
-// Every helper below is `export` only because the linker drops private
-// items of dependency files (rule 1 in `libs/README.md`,
-// compiler/src/modules.rs): when this package is consumed, its
-// `lib/*.nv` are dependencies, so a private helper called by an
-// exported function would vanish and fail resolution. Application code
-// should not import them. They are defined above their callers because
-// the resolver is single-pass.
+// ── internal helpers ───────────────────────────────────────────────────────
 /// INTERNAL — `i` when it is a real index, otherwise `fallback`.
-derive or_fallback(i: Int, fallback: Int) -> Int:
+private derive or_fallback(i: Int, fallback: Int) -> Int:
     if i < 0:
         fallback
     else:
@@ -122,7 +114,7 @@ derive or_fallback(i: Int, fallback: Int) -> Int:
 /// counts bytes, `s[i]` counts characters), so the walk spends bytes:
 /// a multi-byte char costs its own width, which is what stops a
 /// non-ASCII input from running off the end of the string.
-derive index_of_char(s: String, target: Char, start: Int, end: Int) -> Int:
+private derive index_of_char(s: String, target: Char, start: Int, end: Int) -> Int:
     var i: Int <- start
     var budget: Int <- end - start
     while budget > 0:
@@ -144,7 +136,7 @@ derive index_of_char(s: String, target: Char, start: Int, end: Int) -> Int:
 /// string. The SemVer grammar is ASCII anyway (identifiers are
 /// `[0-9A-Za-z-]`), so `parse_version_from` refuses non-ASCII up front
 /// with a named error instead of guessing.
-derive is_ascii_run(s: String, start: Int, end: Int) -> Bool:
+private derive is_ascii_run(s: String, start: Int, end: Int) -> Bool:
     var ok: Bool <- true
     var i: Int <- start
     var budget: Int <- end - start
@@ -161,7 +153,7 @@ derive is_ascii_run(s: String, start: Int, end: Int) -> Bool:
 /// by concatenation. `String` has no slice expression and there is no
 /// `char -> String` conversion, so this is the only way to get a
 /// substring, and `version.nv` keeps it in one place for that reason.
-derive copy_range(s: String, start: Int, end: Int) -> String:
+private derive copy_range(s: String, start: Int, end: Int) -> String:
     var out: String <- ""
     var i: Int <- start
     var budget: Int <- end - start
@@ -176,7 +168,7 @@ derive copy_range(s: String, start: Int, end: Int) -> String:
 /// INTERNAL — true when `[start, end)` is non-empty and every char in
 /// it is a digit. Wholly-numeric-ness is what makes a pre-release
 /// identifier compare numerically.
-derive is_numeric_run(s: String, start: Int, end: Int) -> Bool:
+private derive is_numeric_run(s: String, start: Int, end: Int) -> Bool:
     if end <= start:
         false
     else:
@@ -195,7 +187,7 @@ derive is_numeric_run(s: String, start: Int, end: Int) -> Bool:
 /// INTERNAL — true when `[start, end)` is non-empty and every char in
 /// it is an ASCII alphanumeric or `-`: the character class the spec
 /// allows inside one identifier.
-derive is_ident_run(s: String, start: Int, end: Int) -> Bool:
+private derive is_ident_run(s: String, start: Int, end: Int) -> Bool:
     if end <= start:
         false
     else:
@@ -217,7 +209,7 @@ derive is_ident_run(s: String, start: Int, end: Int) -> Bool:
 /// `strict_numeric` is set — no wholly-numeric identifier with a
 /// leading zero. Pre-release sets it (the spec forbids `01`); build
 /// metadata does not (the spec allows `+001`).
-derive valid_dotted_idents(s: String, start: Int, end: Int, strict_numeric: Bool) -> Bool:
+private derive valid_dotted_idents(s: String, start: Int, end: Int, strict_numeric: Bool) -> Bool:
     if end <= start:
         false
     else:
@@ -246,7 +238,7 @@ derive valid_dotted_idents(s: String, start: Int, end: Int, strict_numeric: Bool
 /// rather than read as 0). `end` is a byte bound and the walk spends
 /// it, so a non-ASCII char ends in a `non-digit` error instead of an
 /// out-of-range panic.
-derive field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
+private derive field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
     if end <= start:
         Result.Err(error: "empty field in version: {s}")
     else:
@@ -276,7 +268,7 @@ derive field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
 /// the position of the `-`, `+`, or the end of the string. Keeping the
 /// core in its own function is what lets the suffixes be parsed without
 /// the dot scan ever seeing a dot inside `rc.1`.
-shift parse_core(s: String, start: Int, end: Int) -> Result<Version, String>:
+private shift parse_core(s: String, start: Int, end: Int) -> Result<Version, String>:
     let first_dot: index_of_char(s, '.', start, end)
     if first_dot < 0:
         Result.Err(error: "not MAJOR.MINOR.PATCH: {s}")
@@ -299,7 +291,7 @@ shift parse_core(s: String, start: Int, end: Int) -> Result<Version, String>:
 /// `stop`, or `""` when `dash` is -1. Validation is the spec's: dotted
 /// identifiers of alphanumerics and hyphens, and no leading zero in a
 /// wholly-numeric identifier.
-derive parse_pre(s: String, dash: Int, stop: Int) -> Result<String, String>:
+private derive parse_pre(s: String, dash: Int, stop: Int) -> Result<String, String>:
     if dash < 0:
         Result.Ok(value: "")
     else if valid_dotted_idents(s, dash + 1, stop, true) == false:
@@ -311,7 +303,7 @@ derive parse_pre(s: String, dash: Int, stop: Int) -> Result<String, String>:
 /// the end of the string, or `""` when `plus` is -1. Same identifier
 /// class as a pre-release, but a numeric identifier may carry a
 /// leading zero.
-derive parse_build(s: String, plus: Int) -> Result<String, String>:
+private derive parse_build(s: String, plus: Int) -> Result<String, String>:
     if plus < 0:
         Result.Ok(value: "")
     else if valid_dotted_idents(s, plus + 1, s.length, false) == false:
@@ -425,7 +417,7 @@ derive core_gte(a: Version, b: Version) -> Bool:
 /// the identifier is wholly digits, because that picks the comparison
 /// rule. The cursor is a char index and the dot scan is byte-bounded,
 /// so this cannot run off the end of a hand-built non-ASCII string.
-derive next_pre_field(s: String, from: Int) -> PreField:
+private derive next_pre_field(s: String, from: Int) -> PreField:
     let dot: index_of_char(s, '.', from, s.length)
     let stop: or_fallback(dot, s.length)
     PreField { text: copy_range(s, from, stop), numeric: is_numeric_run(s, from, stop), nxt: stop + 1 }
@@ -439,7 +431,7 @@ derive next_pre_field(s: String, from: Int) -> PreField:
 /// character count. A non-numeric run never reaches this function:
 /// `next_pre_field` marks it, and `pre_field_cmp` only calls this when
 /// both sides are marked.
-derive num_text_cmp(a: String, b: String) -> Int:
+private derive num_text_cmp(a: String, b: String) -> Int:
     if a.length < b.length:
         0 - 1
     else:
@@ -460,7 +452,7 @@ derive num_text_cmp(a: String, b: String) -> Int:
 /// always ranks BELOW an alphanumeric one (the spec's `1.0.0-1 <
 /// 1.0.0-alpha`, which is why `alpha` cannot be sorted by treating
 /// digits as text).
-derive pre_field_cmp(x: PreField, y: PreField) -> Int:
+private derive pre_field_cmp(x: PreField, y: PreField) -> Int:
     if x.numeric && y.numeric:
         num_text_cmp(x.text, y.text)
     else:
@@ -482,7 +474,7 @@ derive pre_field_cmp(x: PreField, y: PreField) -> Int:
 /// The FIRST difference decides; if one list is a prefix of the other,
 /// the SHORTER one has lower precedence (`alpha` precedes
 /// `alpha.1`), and two identical texts are equal.
-derive pre_cmp(a: String, b: String) -> Int:
+private derive pre_cmp(a: String, b: String) -> Int:
     var ia: Int <- 0
     var ib: Int <- 0
     while true:
