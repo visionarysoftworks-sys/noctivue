@@ -1,0 +1,16 @@
+import canonical
+import value
+
+shift main():
+    let b: value::field("b", value::int_value(1))
+    let a: value::field("a", value::int_value(2))
+    let first: value::object_value([b, a])
+    assert(canonical::canonical(first) == "\{\"a\":2,\"b\":1\}", "canonical keys are sorted")
+    let x1: value::field("x", value::int_value(1))
+    let y1: value::field("y", value::int_value(2))
+    let xy: value::object_value([x1, y1])
+    let y2: value::field("y", value::int_value(2))
+    let x2: value::field("x", value::int_value(1))
+    let yx: value::object_value([y2, x2])
+    assert(canonical::canonical_equals(xy, yx), "canonical equality ignores object order")
+    println("canonical redesign: ok")
