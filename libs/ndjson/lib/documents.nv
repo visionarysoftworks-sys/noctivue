@@ -98,30 +98,30 @@ export fn nd_append_line(line: String, offset: Int, limit: Int, values: [value::
                     Ok(list_append_builtin(values, parsed))
 
 /// INTERNAL - true when a line holds only spaces, tabs or carriage returns.
-export fn nd_is_blank(line: String) -> Bool:
-    var blank = true
+private derive nd_is_blank(line: String) -> Bool:
+    var blank: Bool <- true
     for c in line:
         if c != ' ' && c != '\t' && c != '\r':
-            blank = false
+            blank: false
     blank
 
 /// INTERNAL - number of `Char` values in `text`.
-export fn nd_char_count(text: String) -> Int:
-    var index = 0
-    var bytes = 0
+private derive nd_char_count(text: String) -> Int:
+    var index: Int <- 0
+    var bytes: Int <- 0
     while bytes < text.length:
-        let c = text[index]
-        let width = "{c}".length
-        bytes = bytes + width
-        index = index + 1
+        let c: Char <- text[index]
+        let width: Int <- "{c}".length
+        bytes: bytes + width
+        index: index + 1
     index
 
 /// INTERNAL - chars `start..end` as one string.
-export fn nd_slice(text: String, start: Int, end: Int) -> String:
-    var out = ""
-    var i = start
+private derive nd_slice(text: String, start: Int, end: Int) -> String:
+    var out: String <- ""
+    var i: Int <- start
     while i < end:
-        let c = text[i]
-        out = out + "{c}"
-        i = i + 1
+        let c: Char <- text[i]
+        out: out + "{c}"
+        i: i + 1
     out
