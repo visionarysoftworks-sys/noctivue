@@ -79,7 +79,7 @@
 
 import digits
 
-/// A parsed version. Exported because callers hold it across module
+/// A parsed version. Public because callers hold it across module
 /// boundaries; constructed with the named-field literal form.
 ///
 /// `pre` and `build` hold the section text WITHOUT its `-` / `+`
