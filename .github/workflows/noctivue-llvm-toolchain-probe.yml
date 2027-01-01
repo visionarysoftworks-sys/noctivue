@@ -14,9 +14,12 @@ permissions:
 jobs:
   llvm-toolchain:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Install LLVM
         shell: pwsh
@@ -76,3 +79,53 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path -LiteralPath probe.exe)) { throw "lld-link did not produce probe.exe" }
           Get-Item -LiteralPath probe.exe | Select-Object Name, Length
+
+      - name: Build and link the Noctivue runtime bootstrap
+        shell: pwsh
+        run: |
+          cargo build -p noct-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $work = Join-Path $env:RUNNER_TEMP "noctivue-runtime-bootstrap"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $runtimeDir = Join-Path $env:GITHUB_WORKSPACE "runtime-native-nv"
+          $runtimeSource = Join-Path $work "runtime.nv"
+          $sourceParts = Get-ChildItem -LiteralPath (Join-Path $runtimeDir "src") -Filter "*.nv" |
+            Sort-Object Name |
+            ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }
+          [System.IO.File]::WriteAllText($runtimeSource, ($sourceParts -join ""), [System.Text.UTF8Encoding]::new($false))
+
+          $noct = Join-Path $env:GITHUB_WORKSPACE "target\debug\noct.exe"
+          Push-Location $work
+          try {
+            & $noct build runtime.nv --runtime=noctivue --emit-object=runtime.raw.obj --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            llvm-objcopy --redefine-sym noctivue_main=nvrt_unused_main runtime.raw.obj runtime.obj
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $llvmMc = Get-Command llvm-mc -ErrorAction SilentlyContinue
+            if ($llvmMc) {
+              llvm-mc -filetype=obj -triple=x86_64-pc-windows-msvc (Join-Path $runtimeDir "glue\glue.s") -o glue.obj
+            } else {
+              clang -c --target=x86_64-pc-windows-msvc (Join-Path $runtimeDir "glue\glue.s") -o glue.obj
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            llvm-dlltool -m i386:x86-64 -d (Join-Path $runtimeDir "glue\kernel32.def") -l kernel32.lib
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            [System.IO.File]::WriteAllText(
+              (Join-Path $work "app.nv"),
+              "main():`n    print(`"ok`")`n",
+              [System.Text.UTF8Encoding]::new($false)
+            )
+            & $noct build app.nv --runtime=noctivue --emit-object=app.obj --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            lld-link /nologo /machine:x64 /entry:nv_start /subsystem:console /nodefaultlib /dynamicbase /nxcompat /out:bootstrap.exe app.obj runtime.obj glue.obj kernel32.lib
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!(Test-Path -LiteralPath bootstrap.exe)) { throw "lld-link did not produce bootstrap.exe" }
+            Get-Item -LiteralPath bootstrap.exe | Select-Object Name, Length
+          } finally {
+            Pop-Location
+          }
