@@ -333,7 +333,7 @@ derive parse_build(s: String, plus: Int) -> Result<String, String>:
 /// The manifest grammar (P-003 v1) rejects the two suffix sections
 /// outright; this parser accepts them on purpose. See the module doc
 /// for the one-directional gap and what it does NOT change.
-export fn parse_version(s: String) -> Result<Version, String>:
+shift parse_version(s: String) -> Result<Version, String>:
     parse_version_from(s, 0)
 
 /// Parse a version starting at `start`, with the same grammar.
@@ -342,9 +342,9 @@ export fn parse_version(s: String) -> Result<Version, String>:
 /// language has no slice expression and no `char -> String`
 /// conversion, so re-materialising the tail would need machinery this
 /// library should not grow.
-export fn parse_version_from(s: String, start: Int) -> Result<Version, String>:
+shift parse_version_from(s: String, start: Int) -> Result<Version, String>:
     if start >= s.length:
-        Err("empty version")
+        Result.Err(error: "empty version")
     else:
         // ASCII first, over the WHOLE string: it is what makes every
         // index below a byte position AND a character position at the
@@ -352,19 +352,20 @@ export fn parse_version_from(s: String, start: Int) -> Result<Version, String>:
         // and a range that started at a non-zero `start` could not make
         // that claim about the part before it.
         if is_ascii_run(s, 0, s.length) == false:
-            Err("non-ASCII character in version (the SemVer grammar is ASCII): {s}")
+            Result.Err(error: "non-ASCII character in version (the SemVer grammar is ASCII): {s}")
         else:
             // Order of the split: the first `+` ends the version part,
             // and the first `-` BEFORE it ends the core. A `-` inside
             // build metadata (`1.0.0+build-1`) is therefore not
             // mistaken for the pre-release sigil, and a `.` inside
             // either suffix is not mistaken for a fourth core field.
-            let plus = index_of_char(s, '+', start, s.length)
-            let version_end = or_fallback(plus, s.length)
-            let dash = index_of_char(s, '-', start, version_end)
-            let core = parse_core(s, start, or_fallback(dash, version_end))?
-            let pre = parse_pre(s, dash, version_end)?; let build = parse_build(s, plus)?
-            Ok(Version { major: core.major, minor: core.minor, patch: core.patch, pre: pre, build: build })
+            let plus: index_of_char(s, '+', start, s.length)
+            let version_end: or_fallback(plus, s.length)
+            let dash: index_of_char(s, '-', start, version_end)
+            let core: parse_core(s, start, or_fallback(dash, version_end))?
+            let pre: parse_pre(s, dash, version_end)?
+            let build: parse_build(s, plus)?
+            Result.Ok(value: Version { major: core.major, minor: core.minor, patch: core.patch, pre: pre, build: build })
 
 /// Canonical rendering — the exact inverse of [`parse_version`], so
 /// the suffixes survive a round trip (`1.0.0-0A.is.legal+001` renders
