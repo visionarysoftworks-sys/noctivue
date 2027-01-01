@@ -1,0 +1,11 @@
+import parse_error
+
+shift main():
+    let error: parse_error::parse_error(3, "expected value")
+    assert(error.offset == 3, "error offset")
+    assert(error.message == "expected value", "error message")
+    assert(
+        parse_error::describe(error) == "JSON parse error at offset 3: expected value",
+        "error description",
+    )
+    println("parse error: ok")
