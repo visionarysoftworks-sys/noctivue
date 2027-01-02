@@ -138,6 +138,333 @@ fn native_byte_buffer_grows_patches_snapshots_and_releases() {
 }
 
 #[test]
+fn differential_byte_buffer_clone_is_deep_and_independently_released() {
+    let source = r#"fn main() -> Int:
+    let original = byte_buffer_new_builtin(0)
+    byte_buffer_append_builtin(original, 65)
+    let cloned = original.clone()
+    byte_buffer_append_builtin(original, 66)
+    byte_buffer_append_builtin(cloned, 67)
+    let original_snapshot = byte_buffer_snapshot_builtin(original)
+    let clone_snapshot = byte_buffer_snapshot_builtin(cloned)
+    let clone_length = byte_buffer_len_builtin(cloned)
+    print("{original_snapshot[0]}:{original_snapshot[1]}:{clone_snapshot[0]}:{clone_snapshot[1]}")
+    byte_buffer_release_builtin(original)
+    print(":{clone_length}")
+    byte_buffer_release_builtin(cloned)
+    0
+"#;
+    let expected = "65:66:65:67:2";
+    let (run, run_vm, cranelift) = check_three_way("byte_buffer_clone", source);
+    for (backend, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &cranelift),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{backend} exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend} clone behavior"
+        );
+    }
+
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        let llvm = build_and_run_with_backend("byte_buffer_clone_llvm", source, Some("llvm"));
+        assert_eq!(llvm.status.code(), Some(0), "LLVM exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&llvm.stdout),
+            expected,
+            "LLVM clone behavior"
+        );
+    }
+}
+
+#[test]
+fn differential_byte_buffer_slice_is_borrowed_and_explicitly_released() {
+    let source = r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(0)
+    byte_buffer_append_builtin(buffer, 10)
+    byte_buffer_append_builtin(buffer, 20)
+    byte_buffer_append_builtin(buffer, 30)
+    match byte_buffer_slice_builtin(buffer, 1, 2):
+        Ok(view):
+            let length = byte_buffer_view_len_builtin(view)
+            let first = byte_buffer_view_get_builtin(view, 0)
+            let last = byte_buffer_view_get_builtin(view, 1)
+            print("view:{length}:{first}:{last}|")
+            byte_buffer_view_release_builtin(view)
+            byte_buffer_append_builtin(buffer, 40)
+        Err(message): print("unexpected:{message}|")
+    match byte_buffer_slice_builtin(buffer, 3, 2):
+        Ok(view):
+            print("unexpected-range")
+            byte_buffer_view_release_builtin(view)
+        Err(message): print("err:{message}|")
+    print("owner:{byte_buffer_len_builtin(buffer)}")
+    byte_buffer_release_builtin(buffer)
+    0
+"#;
+    let expected = concat!(
+        "view:2:20:30|",
+        "err:byte_buffer_slice_builtin: range is out of bounds|",
+        "owner:4"
+    );
+    let (run, run_vm, cranelift) = check_three_way("byte_buffer_slice", source);
+    for (backend, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &cranelift),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{backend} exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend} slice behavior"
+        );
+    }
+
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        let llvm = build_and_run_with_backend("byte_buffer_slice_llvm", source, Some("llvm"));
+        assert_eq!(llvm.status.code(), Some(0), "LLVM exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&llvm.stdout),
+            expected,
+            "LLVM slice behavior"
+        );
+    }
+}
+
+#[test]
+fn differential_byte_buffer_patch_returns_errors_without_mutating_on_failure() {
+    let source = r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(1)
+    byte_buffer_append_builtin(buffer, 65)
+    let success: Result[UInt8, String] = byte_buffer_patch_u8_builtin(buffer, 0, 66)
+    match success:
+        Ok(previous): print("ok:{previous}|")
+        Err(message): print("unexpected:{message}|")
+    match byte_buffer_patch_u8_builtin(buffer, 4, 67):
+        Ok(_): print("unexpected-bounds|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u8_builtin(buffer, -1, 67):
+        Ok(_): print("unexpected-negative-offset|")
+        Err(message): print("err:{message}|")
+    let current = byte_buffer_get_builtin(buffer, 0)
+    print("current:{current}")
+    byte_buffer_release_builtin(buffer)
+    0
+"#;
+    let expected = concat!(
+        "ok:65|",
+        "err:byte_buffer_patch_u8_builtin: offset is out of bounds|",
+        "err:byte_buffer_patch_u8_builtin: offset is out of range|",
+        "current:66"
+    );
+    let (run, run_vm, cranelift) = check_three_way("byte_buffer_patch_result", source);
+    for (backend, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &cranelift),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{backend} exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend} patch result"
+        );
+    }
+
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        let llvm =
+            build_and_run_with_backend("byte_buffer_patch_result_llvm", source, Some("llvm"));
+        assert_eq!(llvm.status.code(), Some(0), "LLVM exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&llvm.stdout),
+            expected,
+            "LLVM patch result"
+        );
+    }
+}
+
+#[test]
+fn differential_byte_buffer_alignment_pads_and_checks_invalid_alignment() {
+    let source = r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(1)
+    byte_buffer_append_builtin(buffer, 65)
+    byte_buffer_append_builtin(buffer, 66)
+    let padding: Result[Int, String] = byte_buffer_align_builtin(buffer, 4)
+    match padding:
+        Ok(count): print("padding:{count}|")
+        Err(message): print("unexpected:{message}|")
+    match byte_buffer_align_builtin(buffer, 0):
+        Ok(_): print("unexpected-zero|")
+        Err(message): print("err:{message}|")
+    let length = byte_buffer_len_builtin(buffer)
+    let zero = byte_buffer_get_builtin(buffer, 2)
+    print("length:{length}:zero:{zero}")
+    byte_buffer_release_builtin(buffer)
+    0
+"#;
+    let expected = concat!(
+        "padding:2|",
+        "err:byte_buffer_align_builtin: alignment must be positive|",
+        "length:4:zero:0"
+    );
+    let (run, run_vm, cranelift) = check_three_way("byte_buffer_align", source);
+    for (backend, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &cranelift),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{backend} exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend} align result"
+        );
+    }
+
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        let llvm = build_and_run_with_backend("byte_buffer_align_llvm", source, Some("llvm"));
+        assert_eq!(llvm.status.code(), Some(0), "LLVM exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&llvm.stdout),
+            expected,
+            "LLVM align result"
+        );
+    }
+}
+
+#[test]
+fn differential_byte_buffer_typed_writes_and_patches_round_trip_endian_values() {
+    let source = r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(0)
+    let wide: UInt64 = 18446744073709551615
+    byte_buffer_write_u8_builtin(buffer, 200)
+    byte_buffer_write_i8_builtin(buffer, -2)
+    byte_buffer_write_u16_le_builtin(buffer, 4660)
+    byte_buffer_write_u16_be_builtin(buffer, 4660)
+    byte_buffer_write_i16_le_builtin(buffer, -2)
+    byte_buffer_write_i16_be_builtin(buffer, -2)
+    byte_buffer_write_u32_le_builtin(buffer, 305419896)
+    byte_buffer_write_u32_be_builtin(buffer, 305419896)
+    byte_buffer_write_i32_le_builtin(buffer, -2)
+    byte_buffer_write_i32_be_builtin(buffer, -2)
+    byte_buffer_write_u64_le_builtin(buffer, wide)
+    byte_buffer_write_u64_be_builtin(buffer, wide)
+    byte_buffer_write_i64_le_builtin(buffer, -2)
+    byte_buffer_write_i64_be_builtin(buffer, -2)
+    let length = byte_buffer_len_builtin(buffer)
+    print("len:{length}|")
+    match byte_buffer_patch_u8_builtin(buffer, 0, 200):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_i8_builtin(buffer, 1, -2):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u16_le_builtin(buffer, 2, 4660):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u16_be_builtin(buffer, 4, 4660):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_i16_le_builtin(buffer, 6, -2):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_i16_be_builtin(buffer, 8, -2):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u32_le_builtin(buffer, 10, 305419896):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u32_be_builtin(buffer, 14, 305419896):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_i32_le_builtin(buffer, 18, -2):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_i32_be_builtin(buffer, 22, -2):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u64_le_builtin(buffer, 26, wide):
+        Ok(old):
+            if old != wide:
+                print("bad-u64-le|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u64_be_builtin(buffer, 34, wide):
+        Ok(old):
+            if old != wide:
+                print("bad-u64-be|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_i64_le_builtin(buffer, 42, -2):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_i64_be_builtin(buffer, 50, -2):
+        Ok(old): print("{old}|")
+        Err(message): print("err:{message}|")
+    match byte_buffer_patch_u32_be_builtin(buffer, 56, 1):
+        Ok(_): print("unexpected-bounds|")
+        Err(message): print("bounds:{message}|")
+    let after = byte_buffer_len_builtin(buffer)
+    print("after:{after}")
+    byte_buffer_release_builtin(buffer)
+    0
+"#;
+    let expected = concat!(
+        "len:58|",
+        "200|-2|4660|4660|-2|-2|",
+        "305419896|305419896|-2|-2|",
+        "-2|-2|",
+        "bounds:byte_buffer_patch_u32_be_builtin: offset is out of bounds|",
+        "after:58"
+    );
+    let (run, run_vm, cranelift) = check_three_way("byte_buffer_typed_codec", source);
+    for (backend, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &cranelift),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{backend} exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend} typed ByteBuffer result"
+        );
+    }
+
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        let llvm = build_and_run_with_backend("byte_buffer_typed_codec_llvm", source, Some("llvm"));
+        assert_eq!(llvm.status.code(), Some(0), "LLVM exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&llvm.stdout),
+            expected,
+            "LLVM typed ByteBuffer result"
+        );
+    }
+}
+
+#[test]
 fn native_binary_file_io_runs_on_available_backends() {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let path = std::env::temp_dir().join(format!(
@@ -147,7 +474,7 @@ fn native_binary_file_io_runs_on_available_backends() {
     let path = path.to_string_lossy().replace('\\', "/");
     let invalid_path = format!("{path}.invalid");
     let source = format!(
-        "main():\n    match fs_write_bytes(\"{path}\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"{path}\"):\n                Ok(bytes):\n                    print(\"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\")\n                Err(e):\n                    print(\"read:{{e}}\")\n        Err(e):\n            print(\"write:{{e}}\")\n    match fs_write_bytes(\"{invalid_path}\", [256]):\n        Ok(_):\n            print(\":unexpected\")\n        Err(e):\n            print(\":err:{{e}}\")\n    let present = fs_exists(\"{path}\")\n    let absent = fs_exists(\"{invalid_path}\")\n    print(\":exists:{{present}}:{{absent}}\")\n"
+        "main(world: World):\n    match fs_write_bytes(world, \"{path}\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(world, \"{path}\"):\n                Ok(bytes):\n                    print(\"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\")\n                Err(e):\n                    print(\"read:{{e}}\")\n        Err(e):\n            print(\"write:{{e}}\")\n    match fs_write_bytes(world, \"{invalid_path}\", [256]):\n        Ok(_):\n            print(\":unexpected\")\n        Err(e):\n            print(\":err:{{e}}\")\n    let present = fs_exists(world, \"{path}\")\n    let absent = fs_exists(world, \"{invalid_path}\")\n    print(\":exists:{{present}}:{{absent}}\")\n"
     );
     let clang_available = Command::new("clang")
         .arg("--version")
@@ -187,6 +514,69 @@ fn native_binary_file_io_runs_on_available_backends() {
         std::process::id()
     )));
     let _ = std::fs::remove_file(format!("{path}.invalid"));
+}
+
+#[test]
+fn binary_file_io_failures_match_all_available_backends() {
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!(
+        "noctivue-native-binary-failure-{}-{id}.bin",
+        std::process::id()
+    ));
+    let path = path.to_string_lossy().replace('\\', "/");
+    let _ = std::fs::remove_file(&path);
+    let source = format!(
+        "main(world: World):\n    match fs_read_bytes(world, \"{path}\"):\n        Ok(_):\n            print(\"unexpected-read|\")\n        Err(_):\n            print(\"read-error|\")\n    match fs_write_bytes(world, \"{path}\", [0, 256]):\n        Ok(_):\n            print(\"unexpected-write\")\n        Err(message):\n            print(\"write-error:{{message}}\")\n"
+    );
+    let expected = concat!(
+        "read-error|",
+        "write-error:fs_write_bytes: element at index 1 is not an Int in 0..=255"
+    );
+    let (source_path, _) = write_case("binary_io_failures", &source);
+    let run = run_cli("run", &source_path);
+    let run_vm = run_cli("run-vm", &source_path);
+    let cranelift = build_and_run("binary_io_failures", &source);
+    let llvm = if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        Some(build_and_run_with_backend(
+            "binary_io_failures_llvm",
+            &source,
+            Some("llvm"),
+        ))
+    } else {
+        None
+    };
+    if let Some(parent) = source_path.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+    for (backend, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &cranelift),
+    ] {
+        assert_eq!(output.status.code(), Some(0), "{backend} exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend} binary I/O failure behavior"
+        );
+    }
+
+    if let Some(llvm) = llvm {
+        assert_eq!(llvm.status.code(), Some(0), "LLVM exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&llvm.stdout),
+            expected,
+            "LLVM binary I/O failure behavior"
+        );
+    }
+    assert!(
+        !std::path::Path::new(&path).exists(),
+        "failed binary I/O must not create the file"
+    );
 }
 
 #[test]
@@ -250,6 +640,52 @@ fn native_build_links_multiple_source_files() {
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ordered_map_and_set_preserve_iteration_order_natively() {
+    let source = r#"fn main() -> Int:
+    let map: OrderedMap[Int, Int] = ordered_map_new_builtin()
+    ordered_map_insert_builtin(map, 2, 20)
+    ordered_map_insert_builtin(map, 1, 10)
+    ordered_map_insert_builtin(map, 2, 22)
+    let first_key = ordered_map_key_at_builtin(map, 0)
+    let first_value = ordered_map_value_at_builtin(map, 0)
+    let removed = ordered_map_remove_builtin(map, 2)
+    ordered_map_insert_builtin(map, 2, 23)
+    let last_key = ordered_map_key_at_builtin(map, 1)
+
+    let set: OrderedSet[Int] = ordered_set_new_builtin()
+    ordered_set_insert_builtin(set, 2)
+    ordered_set_insert_builtin(set, 1)
+    ordered_set_remove_builtin(set, 2)
+    ordered_set_insert_builtin(set, 2)
+    let last_set_key = ordered_set_at_builtin(set, 1)
+
+    print("{first_key}:{first_value}:{removed}:{last_key}:{last_set_key}")
+    ordered_map_release_builtin(map)
+    ordered_set_release_builtin(set)
+    0
+"#;
+    let (run, run_vm, native) = check_three_way("ordered_collections_native", source);
+    for (label, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &native),
+    ] {
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{label}] ordered collections exit: {:?}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "2:22:true:2:2",
+            "[{label}] ordered collection output"
+        );
+    }
 }
 
 #[test]
@@ -346,6 +782,59 @@ fn native_non_capturing_closure_runs_on_available_backends() {
             "42",
             "[{backend}] closure stdout"
         );
+    }
+}
+
+#[test]
+fn native_captured_closure_can_escape_and_runs_on_available_backends() {
+    let source = r#"fn make_adder(base: Int) -> (Int) -> Int:
+    \[base](value: Int) => base + value
+
+main():
+    let add = make_adder(40)
+    print("{add(2)}")
+"#;
+    let (run, run_vm, native) = check_three_way("native_captured_closure", source);
+    for (label, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("Cranelift", &native),
+    ] {
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[{label}] captured closure exit: {:?}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "42",
+            "[{label}] captured closure stdout"
+        );
+    }
+
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if clang_available {
+        let output =
+            build_and_run_with_backend("native_captured_closure_llvm", source, Some("llvm"));
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "[LLVM] captured closure exit: {:?}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "42",
+            "[LLVM] captured closure stdout"
+        );
+    } else {
+        eprintln!("skipping LLVM captured-closure regression: clang is unavailable");
     }
 }
 
@@ -1000,7 +1489,7 @@ fn llvm_explicit_exit_flushes_and_terminates() {
     }
     let out = build_and_run_with_backend(
         "llvm_exit",
-        "main():\n    print(\"before\")\n    exit_builtin(23)\n    print(\"after\")\n",
+        "main(world: World):\n    print(\"before\")\n    exit_builtin(world, 23)\n    print(\"after\")\n",
         Some("llvm"),
     );
     assert_eq!(out.status.code(), Some(23));
@@ -1036,7 +1525,7 @@ fn native_int_main_rejects_exit_codes_outside_os_range() {
 fn differential_three_way_explicit_exit_flushes_and_stops() {
     let (run, run_vm, native) = check_three_way(
         "diff3_explicit_exit",
-        "main():\n    print(\"before\")\n    exit_builtin(23)\n    print(\"after\")\n",
+        "main(world: World):\n    print(\"before\")\n    exit_builtin(world, 23)\n    print(\"after\")\n",
     );
     for (label, output) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
         assert_eq!(output.status.code(), Some(23), "[{label}] exit status");
@@ -1052,7 +1541,7 @@ fn differential_three_way_explicit_exit_flushes_and_stops() {
 fn native_explicit_exit_rejects_invalid_status_after_flushing() {
     let out = build_and_run(
         "exit_invalid",
-        "main():\n    print(\"before\")\n    exit_builtin(256)\n",
+        "main(world: World):\n    print(\"before\")\n    exit_builtin(world, 256)\n",
     );
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "before");
@@ -1063,11 +1552,21 @@ fn native_explicit_exit_rejects_invalid_status_after_flushing() {
 fn native_process_arguments_exclude_the_executable_path() {
     let out = build_and_run_with_args(
         "native_args",
-        "main():\n    let args = args_builtin()\n    print(\"{args.length}:{args[0]}:{args[1]}\")\n",
+        "main(world: World):\n    let args = args_builtin(world)\n    print(\"{args.length}:{args[0]}:{args[1]}\")\n",
         &["alpha", "beta"],
     );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "2:alpha:beta");
+}
+
+#[test]
+fn world_capability_is_injected_and_forwarded_across_backends() {
+    let source = "shift argument_count(world: World) -> Int:\n    args_builtin(world).length\n\nshift main(world: World) -> Int:\n    argument_count(world)\n";
+    let (run, run_vm, native) = check_three_way("world_capability", source);
+    for (label, output) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
+        assert_eq!(output.status.code(), Some(0), "[{label}] exit status");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    }
 }
 
 #[test]
@@ -1654,7 +2153,7 @@ fn differential_three_way_sleep_negative_traps() {
 fn differential_three_way_fs_exists() {
     let (_run, _run_vm, native) = check_three_way(
         "diff3_fs_exists",
-        "fn main():\n    let here = fs_exists(\"definitely-not-here-xyz\")\n    print(\"{here}\")\n",
+        "fn main(world: World):\n    let here = fs_exists(world, \"definitely-not-here-xyz\")\n    print(\"{here}\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_fs_exists] exit");
     assert_eq!(
@@ -1668,7 +2167,7 @@ fn differential_three_way_fs_exists() {
 fn differential_three_way_io_writes() {
     let (_run, _run_vm, native) = check_three_way(
         "diff3_io_writes",
-        "fn main():\n    io_write(\"ab\")\n    io_writeln(\"cd\")\n",
+        "fn main(world: World):\n    io_write(world, \"ab\")\n    io_writeln(world, \"cd\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_io_writes] exit");
     assert_eq!(
@@ -1686,7 +2185,7 @@ fn differential_three_way_env_set() {
     // `parity_hostio.rs`, where `env_get` (Option-shaped, VM-only) runs.
     let (_run, _run_vm, native) = check_three_way(
         "diff3_env_set",
-        "fn main():\n    env_set_builtin(\"NOCTIVUE_DIFF3_MARKER\", \"1\")\n    print(\"set-ok\")\n",
+        "fn main(world: World):\n    env_set_builtin(world, \"NOCTIVUE_DIFF3_MARKER\", \"1\")\n    print(\"set-ok\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_env_set] exit");
     assert_eq!(
@@ -1700,7 +2199,7 @@ fn differential_three_way_env_set() {
 fn differential_three_way_log_emit() {
     let (run, run_vm, native) = check_three_way(
         "diff3_log_emit",
-        "fn main():\n    log_emit_builtin(\"info\", \"hello-log\")\n    log_emit_builtin(\"warn\", \"careful\")\n    print(\"logged\")\n",
+        "fn main(world: World):\n    log_emit_builtin(world, \"info\", \"hello-log\")\n    log_emit_builtin(world, \"warn\", \"careful\")\n    print(\"logged\")\n",
     );
     assert_eq!(run.status.code(), Some(0), "[diff3_log_emit] exit");
     assert_eq!(
@@ -1760,72 +2259,72 @@ fn native_build_rejects_vm_only_hostio_loudly() {
         // Step 3 lands, pin this back to `http_send`.
         (
             "hostio_nohttp_send",
-            "fn main():\n    http_send_builtin(\"GET\", \"http://127.0.0.1:9/\", [], \"\")\n",
+            "fn main(world: World):\n    http_send_builtin(world, \"GET\", \"http://127.0.0.1:9/\", [], \"\")\n",
             "",
         ),
         (
             "hostio_nolisten",
-            "fn main():\n    http_server_listen(0)\n",
+            "fn main(world: World):\n    http_server_listen(world, 0)\n",
             "http_server_listen",
         ),
         (
             "hostio_noserve",
-            "fn main():\n    http_server_serve_loop(1)\n",
+            "fn main(world: World):\n    http_server_serve_loop(world, 1)\n",
             "http_server_serve_loop",
         ),
         (
             "hostio_nodb_open",
-            "fn main():\n    db_open_builtin(\":memory:\")\n",
+            "fn main(world: World):\n    db_open_builtin(world, \":memory:\")\n",
             "db_open",
         ),
         (
             "hostio_nodb_exec",
-            "fn main():\n    db_exec_builtin(1, \"SELECT 1\", \"[]\")\n",
+            "fn main(world: World):\n    db_exec_builtin(world, 1, \"SELECT 1\", \"[]\")\n",
             "db_exec",
         ),
         (
             "hostio_nodb_query",
-            "fn main():\n    db_query_builtin(1, \"SELECT 1\", \"[]\")\n",
+            "fn main(world: World):\n    db_query_builtin(world, 1, \"SELECT 1\", \"[]\")\n",
             "db_query",
         ),
         (
             "hostio_nodb_close",
-            "fn main():\n    db_close_builtin(1)\n",
+            "fn main(world: World):\n    db_close_builtin(world, 1)\n",
             "db_close",
         ),
         (
             "hostio_nofs_read",
-            "fn main():\n    fs_read_text(\"x\")\n",
+            "fn main(world: World):\n    fs_read_text(world, \"x\")\n",
             "fs_read",
         ),
         (
             "hostio_nofs_write",
-            "fn main():\n    fs_write_text(\"x\", \"y\")\n",
+            "fn main(world: World):\n    fs_write_text(world, \"x\", \"y\")\n",
             "fs_write",
         ),
         (
             "hostio_nofs_list_dir",
-            "fn main():\n    fs_list_dir_builtin(\"x\")\n",
+            "fn main(world: World):\n    fs_list_dir_builtin(world, \"x\")\n",
             "fs_list_dir",
         ),
         (
             "hostio_nofs_mtime",
-            "fn main():\n    fs_modified_millis_builtin(\"x\")\n",
+            "fn main(world: World):\n    fs_modified_millis_builtin(world, \"x\")\n",
             "fs_modified_millis",
         ),
         (
             "hostio_noenv_get",
-            "fn main():\n    env_get_builtin(\"x\")\n",
+            "fn main(world: World):\n    env_get_builtin(world, \"x\")\n",
             "env_get",
         ),
         (
             "hostio_noconfig",
-            "fn main():\n    config_get_builtin(\"x\", \"y\")\n",
+            "fn main(world: World):\n    config_get_builtin(world, \"x\", \"y\")\n",
             "config_get",
         ),
         (
             "hostio_nodotenv",
-            "fn main():\n    dotenv_load_builtin(\"x\")\n",
+            "fn main(world: World):\n    dotenv_load_builtin(world, \"x\")\n",
             "dotenv_load",
         ),
     ];
