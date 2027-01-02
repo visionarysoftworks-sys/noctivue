@@ -59,7 +59,7 @@ impl Conn {
     }
 }
 
-const SRC: &str = "/// Adds two numbers.\nfn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    println(add(1, 2))\n";
+const SRC: &str = "/// Adds two numbers.\nderive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    println(add(1, 2))\n";
 const URI: &str = "file:///c%3A/tmp/smoke.nv";
 
 #[test]
@@ -103,7 +103,7 @@ fn hover_over_stdio_returns_section_ordered_card() {
     let text = serde_json::to_string(hover.get("result").unwrap_or(&serde_json::Value::Null))
         .expect("serialize result");
     for needle in [
-        "fn add(a: Int, b: Int) -> Int",
+        "derive add(a: Int, b: Int) -> Int",
         "Adds two numbers.",
         "Declared in",
     ] {
@@ -205,7 +205,7 @@ fn diagnostics_carry_versions_and_hover_sees_latest_change() {
     let text = serde_json::to_string(hover.get("result").unwrap_or(&serde_json::Value::Null))
         .expect("serialize result");
     assert!(
-        text.contains("fn add2(a: Int, b: Int) -> Int"),
+        text.contains("derive add2(a: Int, b: Int) -> Int"),
         "stale hover: {text}"
     );
     let _ = child.kill();
@@ -238,18 +238,14 @@ fn definition_over_stdio_jumps_to_path_dep() {
     std::fs::create_dir_all(&dep_lib).expect("dep lib");
     let app_lib = base.join("app").join("lib");
     std::fs::create_dir_all(&app_lib).expect("app lib");
-    std::fs::write(
-        dep_lib.join("main.nv"),
-        "export fn helper() -> Int:\n    7\n",
-    )
-    .expect("dep");
+    std::fs::write(dep_lib.join("main.nv"), "derive helper() -> Int:\n    7\n").expect("dep");
     std::fs::write(
         base.join("app").join("nestpkg.nvpm"),
         "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
     )
     .expect("manifest");
     let main_path = app_lib.join("main.nv");
-    let src = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
+    let src = "import dep\n\nshift main():\n    let n: Int <- helper()\n    print(\"{n}\")\n";
     std::fs::write(&main_path, src).expect("main");
     let uri = format!("file:///{}", main_path.to_string_lossy().replace('\\', "/"));
 
@@ -478,7 +474,7 @@ fn every_advertised_capability_answers_over_stdio() {
     let _ = std::fs::remove_dir_all(&base);
     let lib = base.join("lib");
     std::fs::create_dir_all(&lib).expect("workspace lib dir");
-    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    let n: Int = add(1, 2)\n    println(\"{n}\")\n";
+    let src = "derive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    let n: Int <- add(1, 2)\n    println(\"{n}\")\n";
     let main_path = lib.join("main.nv");
     std::fs::write(&main_path, src).expect("write main.nv");
     let file_uri = format!("file:///{}", main_path.to_string_lossy().replace('\\', "/"));
@@ -513,7 +509,7 @@ fn every_advertised_capability_answers_over_stdio() {
     );
 
     let td = serde_json::json!({ "uri": file_uri });
-    // On the `add` call in `let n: Int = add(1, 2)` (0-based line 4, col 17).
+    // On the `add` call in `let n: Int <- add(1, 2)` (0-based line 4, col 17).
     let pos = serde_json::json!({ "line": 4, "character": 17 });
     let range = serde_json::json!({
         "start": { "line": 0, "character": 0 },
@@ -729,12 +725,12 @@ fn indexed_workspace(label: &str) -> PathBuf {
             .join("mathkit")
             .join("lib")
             .join("main.nv"),
-        "export fn double(value: Int) -> Int:\n    value * 2\n",
+        "derive double(value: Int) -> Int:\n    value * 2\n",
     )
     .expect("mathkit main");
     std::fs::write(
         base.join("apps").join("app").join("lib").join("main.nv"),
-        "import mathkit\n\nmain():\n    let n: Int = double(2)\n    print(\"{n}\")\n",
+        "import mathkit\n\nshift main():\n    let n: Int <- double(2)\n    print(\"{n}\")\n",
     )
     .expect("app main");
     base
@@ -851,7 +847,7 @@ fn definition_falls_back_to_index_across_packages() {
         })
         .to_string(),
     );
-    // `double` in `let n: Int = double(2)` (0-based line 3, char 19).
+    // `double` in `let n: Int <- double(2)` (0-based line 3, char 19).
     conn.send(
         &serde_json::json!({
             "jsonrpc": "2.0",
@@ -893,7 +889,7 @@ fn watched_file_change_updates_index() {
     });
 
     let mut source = std::fs::read_to_string(&mathkit_main).expect("read mathkit main");
-    source.push_str("\nexport fn triple(value: Int) -> Int:\n    value * 3\n");
+    source.push_str("\nderive triple(value: Int) -> Int:\n    value * 3\n");
     std::fs::write(&mathkit_main, source).expect("write mathkit main");
 
     conn.send(
@@ -1193,7 +1189,8 @@ fn import_path_completion_lists_indexed_packages() {
 
 #[test]
 fn signature_help_resolves_a_cross_file_call_and_active_parameter() {
-    let app = "import mathkit\n\nmain():\n    let n: Int = combine(1, 2)\n    print(\"{n}\")\n";
+    let app =
+        "import mathkit\n\nshift main():\n    let n: Int <- combine(1, 2)\n    print(\"{n}\")\n";
     let base = feature_workspace("signature", app);
     let (mut child, mut conn) = spawn_server();
     initialize_workspace(&mut conn, &base);
@@ -1231,7 +1228,7 @@ fn signature_help_resolves_a_cross_file_call_and_active_parameter() {
 
 #[test]
 fn references_on_imported_symbol_span_both_files() {
-    let app = "import mathkit\n\nmain():\n    let n: Int = double(2)\n    print(\"{n}\")\n";
+    let app = "import mathkit\n\nshift main():\n    let n: Int <- double(2)\n    print(\"{n}\")\n";
     let base = feature_workspace("references", app);
     let (mut child, mut conn) = spawn_server();
     initialize_workspace(&mut conn, &base);
@@ -1291,7 +1288,7 @@ fn references_on_imported_symbol_span_both_files() {
 
 #[test]
 fn rename_of_imported_symbol_touches_both_files() {
-    let app = "import mathkit\n\nmain():\n    let n: Int = double(2)\n    print(\"{n}\")\n";
+    let app = "import mathkit\n\nshift main():\n    let n: Int <- double(2)\n    print(\"{n}\")\n";
     let base = feature_workspace("rename", app);
     let (mut child, mut conn) = spawn_server();
     initialize_workspace(&mut conn, &base);
@@ -1378,7 +1375,8 @@ fn wait_for_exit(child: &mut std::process::Child) -> std::process::ExitStatus {
 fn incremental_did_change_applies_ranged_edits() {
     let (mut child, mut conn) = spawn_server();
     initialize(&mut conn);
-    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    println(add(1, 2))\n";
+    let src =
+        "derive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    println(add(1, 2))\n";
     conn.send(
         &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":URI,"languageId":"noctivue","version":1,"text":src}}})
             .to_string(),
@@ -1401,7 +1399,7 @@ fn incremental_did_change_applies_ranged_edits() {
     let text = serde_json::to_string(hover.get("result").unwrap_or(&serde_json::Value::Null))
         .expect("serialize result");
     assert!(
-        text.contains("fn add2(a: Int, b: Int) -> Int"),
+        text.contains("derive add2(a: Int, b: Int) -> Int"),
         "ranged edits were not applied in order: {text}"
     );
     let _ = child.kill();
@@ -1419,14 +1417,14 @@ fn did_save_reanalyzes_after_on_disk_dependency_change() {
     let app_lib = base.join("app").join("lib");
     std::fs::create_dir_all(&app_lib).expect("app lib");
     let dep_main = dep_lib.join("main.nv");
-    std::fs::write(&dep_main, "export fn helper() -> Int:\n    7\n").expect("dep");
+    std::fs::write(&dep_main, "derive helper() -> Int:\n    7\n").expect("dep");
     std::fs::write(
         base.join("app").join("nestpkg.nvpm"),
         "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
     )
     .expect("manifest");
     let main_path = app_lib.join("main.nv");
-    let src = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
+    let src = "import dep\n\nshift main():\n    let n: Int <- helper()\n    print(\"{n}\")\n";
     std::fs::write(&main_path, src).expect("main");
     let uri = file_uri(&main_path);
 
@@ -1445,7 +1443,7 @@ fn did_save_reanalyzes_after_on_disk_dependency_change() {
 
     // `helper` disappears from the dependency on disk; the open document is
     // untouched, so only a save-triggered re-analysis can notice.
-    std::fs::write(&dep_main, "export fn other() -> Int:\n    7\n").expect("rewrite dep");
+    std::fs::write(&dep_main, "derive other() -> Int:\n    7\n").expect("rewrite dep");
     conn.send(
         &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}})
             .to_string(),
@@ -1516,7 +1514,7 @@ fn exit_without_shutdown_is_nonzero() {
 // ── Configuration, dynamic registration and pull diagnostics ───────────────
 
 const BROKEN_SRC: &str =
-    "fn add(a: Int, b: Int) -> Int:\n    a + missing\n\nmain():\n    println(add(1, 2))\n";
+    "derive add(a: Int, b: Int) -> Int:\n    a + missing\n\nshift main():\n    println(add(1, 2))\n";
 
 /// `initialize` with explicit client capabilities, then `initialized`.
 /// Returns what the server advertised.
@@ -1709,7 +1707,7 @@ fn workspace_diagnostic_reports_open_documents_and_honors_partial_result_token()
     open_document(
         &mut conn,
         clean_uri,
-        "fn ok() -> Int:\n    1\n\nmain():\n    let n: Int = ok()\n    print(\"{n}\")\n",
+        "derive ok() -> Int:\n    1\n\nshift main():\n    let n: Int <- ok()\n    print(\"{n}\")\n",
         1,
     );
 
@@ -2111,7 +2109,7 @@ fn concurrent_requests_interleaved_with_change_answer_each_id_once() {
     let result = serde_json::to_string(response.get("result").unwrap_or(&serde_json::Value::Null))
         .unwrap_or_default();
     assert!(
-        result.contains("fn add2(a: Int, b: Int) -> Int"),
+        result.contains("derive add2(a: Int, b: Int) -> Int"),
         "hover after the change is stale: {result}"
     );
     let _ = child.kill();
@@ -2127,9 +2125,9 @@ fn cancelled_request_answers_exactly_once() {
     // Big enough that the analysis is still running when the cancel lands.
     let mut big = String::new();
     for i in 0..800 {
-        big.push_str(&format!("fn f{i}(a: Int) -> Int:\n    a + {i}\n\n"));
+        big.push_str(&format!("derive f{i}(a: Int) -> Int:\n    a + {i}\n\n"));
     }
-    big.push_str("main():\n    let n: Int = f0(1)\n    print(\"{n}\")\n");
+    big.push_str("shift main():\n    let n: Int <- f0(1)\n    print(\"{n}\")\n");
     open_document(&mut conn, URI, &big, 1);
 
     hover(&mut conn, 50, URI, 1600, 12);
@@ -2272,7 +2270,7 @@ fn formatting_returns_edits_for_unformatted_input_and_null_when_refused() {
     open_document(
         &mut conn,
         uri,
-        "fn add(a: Int, b: Int) -> Int:\n    a+b\n\n\n",
+        "derive add(a: Int, b: Int) -> Int:\n    a+b\n\n\n",
         1,
     );
     request(
@@ -2304,7 +2302,7 @@ fn formatting_returns_edits_for_unformatted_input_and_null_when_refused() {
 
     // Refused input (tab indentation is a loud `noct fmt` refusal): null,
     // never a partial edit.
-    change_document(&mut conn, uri, "fn f():\n\ta\n", 2);
+    change_document(&mut conn, uri, "derive f():\n\ta\n", 2);
     request(
         &mut conn,
         3,
@@ -2325,7 +2323,7 @@ fn on_type_formatting_indents_after_a_colon_block_and_dedents_braces() {
     let (mut child, mut conn) = spawn_server();
     initialize(&mut conn);
     let uri = "file:///c%3A/tmp/on-type.nv";
-    open_document(&mut conn, uri, "fn outer():\n    if ready:\n\n", 1);
+    open_document(&mut conn, uri, "shift outer():\n    if ready:\n\n", 1);
     // Fresh empty line after `if ready:`: one level deeper than the `if`.
     request(
         &mut conn,
@@ -2358,7 +2356,7 @@ fn on_type_formatting_indents_after_a_colon_block_and_dedents_braces() {
     change_document(
         &mut conn,
         uri,
-        "fn outer():\n    if ready:\n        run()\n        }\n",
+        "shift outer():\n    if ready:\n        run()\n        }\n",
         2,
     );
     request(
@@ -2395,7 +2393,7 @@ fn folding_ranges_cover_a_function_with_a_nested_if() {
     open_document(
         &mut conn,
         uri,
-        "fn outer(x: Int) -> Int:\n    if x > 0:\n        return x\n    return 0\n",
+        "derive outer(x: Int) -> Int:\n    if x > 0:\n        return x\n    return 0\n",
         1,
     );
     request(
@@ -2459,7 +2457,8 @@ fn selection_range_chains_from_a_call_out_to_the_file() {
     let (mut child, mut conn) = spawn_server();
     initialize(&mut conn);
     let uri = "file:///c%3A/tmp/selection.nv";
-    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    println(add(1, 2))\n";
+    let src =
+        "derive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    println(add(1, 2))\n";
     open_document(&mut conn, uri, src, 1);
     // Inside `add(1, 2)` on the last code line.
     let position = serde_json::json!({ "line": 4, "character": 16 });
@@ -2515,10 +2514,10 @@ fn document_highlight_returns_every_whole_word_occurrence() {
     open_document(
         &mut conn,
         uri,
-        "fn clamp(value: Int) -> Int:\n    let copy: Int = value\n    value + copy\n",
+        "derive clamp(value: Int) -> Int:\n    let copy: Int <- value\n    value + copy\n",
         1,
     );
-    // `value` in `let copy: Int = value` (line 1, column 22).
+    // `value` in `let copy: Int <- value` (line 1, column 22).
     request(
         &mut conn,
         2,
@@ -2580,7 +2579,8 @@ fn semantic_tokens_delta_decodes_to_the_same_array_as_a_full_request() {
     let (mut child, mut conn) = spawn_server();
     initialize(&mut conn);
     let uri = "file:///c%3A/tmp/delta.nv";
-    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    println(add(1, 2))\n";
+    let src =
+        "derive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    println(add(1, 2))\n";
     open_document(&mut conn, uri, src, 1);
     let text_document = serde_json::json!({ "uri": uri });
 
@@ -2646,7 +2646,7 @@ fn code_action_offers_the_compiler_suggested_fix() {
     let uri = "file:///c%3A/tmp/quickfix.nv";
     // `countt` is one edit apart from the in-scope `count`: the type checker
     // attaches a suggested fix to the unknown-identifier error.
-    let src = "main():\n    let count: Int = 1\n    print(countt)\n";
+    let src = "shift main():\n    let count: Int <- 1\n    print(countt)\n";
     open_document(&mut conn, uri, src, 1);
     let (line, character) = position_of(src, "countt");
     let range = serde_json::json!({
@@ -2686,20 +2686,20 @@ fn code_action_offers_the_compiler_suggested_fix() {
 }
 
 const LINT_SRC: &str = concat!(
-    "enum Color:\n",
+    "state Color:\n",
     "    Red\n",
     "    Green\n",
     "\n",
-    "fn describe(c: Color) -> String:\n",
-    "    match c:\n",
+    "derive describe(c: Color) -> String:\n",
+    "    route c:\n",
     "        Red:\n",
     "            \"red\"\n",
-    "        _:\n",
+    "        otherwise:\n",
     "            \"other\"\n",
 );
 
-/// L-001 (a bare match arm naming a visible variant) surfaces as a pulled
-/// lint warning and as a quickfix replacing the binding with `Red()`; the
+/// L-001 (a bare route row naming a visible variant) surfaces as a pulled
+/// lint warning and as a quickfix replacing the binding with `Color.Red`; the
 /// document-wide fix-all is offered too and `context.only` filters it.
 #[test]
 fn lint_warnings_appear_in_pull_diagnostics_and_code_actions() {
@@ -2767,7 +2767,10 @@ fn lint_warnings_appear_in_pull_diagnostics_and_code_actions() {
     let (_, edits) = changes.iter().next().expect("one edited document");
     let edits = edits.as_array().cloned().unwrap_or_default();
     assert_eq!(edits.len(), 1, "one replacement edit: {lint_quickfix}");
-    assert_eq!(edits[0].get("newText"), Some(&serde_json::json!("Red()")));
+    assert_eq!(
+        edits[0].get("newText"),
+        Some(&serde_json::json!("Color.Red"))
+    );
     assert_eq!(edits[0].get("range"), Some(&range));
 
     // The fix-all source action applies every lint autofix of the document.
@@ -2819,7 +2822,7 @@ fn workspace_diagnostic_analyzes_unopened_indexed_files_with_progress() {
         .join("main.nv");
     std::fs::write(
         &mathkit_main,
-        "export fn double(value: Int) -> Int:\n    value + missing\n",
+        "derive double(value: Int) -> Int:\n    value + missing\n",
     )
     .expect("write broken mathkit main");
     let (mut child, mut conn) = spawn_server();
