@@ -1022,11 +1022,11 @@ fn spacing() -> Space:
 #[test]
 fn typeck_string_index_is_char() {
     let source = r#"
-fn first_char(value: String) -> Char:
+derive first_char(value: String) -> Char:
     value[0]
 
-main():
-    let first = first_char("é")
+shift main():
+    let first: first_char("é")
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
@@ -1134,15 +1134,15 @@ fn inferred_and_typed_constants_have_their_declared_types() {
 #[test]
 fn typeck_allows_numeric_and_character_casts() {
     let source = r#"
-fn conversions(value: Int) -> Char:
-    let narrow = value as UInt8
-    let as_float = narrow as Float32
-    let back_to_int = as_float as Int
+derive conversions(value: Int) -> Char:
+    let narrow: value as UInt8
+    let as_float: narrow as Float32
+    let back_to_int: as_float as Int
     back_to_int as Char
 
-main():
-    let scalar = 'é' as Int
-    let converted = scalar as Char
+shift main():
+    let scalar: 'é' as Int
+    let converted: scalar as Char
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
@@ -1165,7 +1165,7 @@ main():
 
 #[test]
 fn typeck_rejects_non_numeric_casts() {
-    let source = "main():\n    let invalid = true as Int\n";
+    let source = "shift main():\n    let invalid: true as Int\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -1176,23 +1176,23 @@ fn typeck_rejects_non_numeric_casts() {
 }
 
 #[test]
-fn typeck_resolves_trait_methods_for_concrete_receivers() {
+fn typeck_resolves_contract_methods_for_concrete_receivers() {
     let source = r#"
-trait ReadValue:
-    fn read() -> Int
-    fn identity(other: Self) -> Self
+contract ReadValue:
+    read(self: &Self) -> Int
+    identity(self: &Self, other: Self) -> Self
 
-struct Counter:
+archetype Counter:
     value: Int
 
-impl ReadValue for Counter:
-    fn read() -> Int:
+extend Counter with ReadValue:
+    read(self: &Counter) -> Int:
         self.value
-    fn identity(other: Counter) -> Counter:
+    identity(self: &Counter, other: Counter) -> Counter:
         other
 
-fn read_counter(counter: Counter) -> Int:
-    counter.identity(counter).read()
+derive read_counter(counter: Counter, other: Counter) -> Int:
+    counter.identity(other).read()
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
@@ -1374,19 +1374,19 @@ derive invalid(item: Item) -> Int:
 }
 
 #[test]
-fn typeck_rejects_trait_method_signature_and_call_mismatches() {
+fn typeck_rejects_contract_method_signature_and_call_mismatches() {
     let source = r#"
-trait ReadValue:
-    fn read(value: Int) -> Int
+contract ReadValue:
+    read(self: &Self, value: Int) -> Int
 
-struct Counter:
+archetype Counter:
     value: Int
 
-impl ReadValue for Counter:
-    fn read(value: Bool) -> Int:
+extend Counter with ReadValue:
+    read(self: &Counter, value: Bool) -> Int:
         self.value
 
-fn read_counter(counter: Counter) -> Int:
+derive read_counter(counter: Counter) -> Int:
     counter.read(true)
 "#;
     let mut sink = DiagnosticSink::new();
@@ -1408,14 +1408,14 @@ fn read_counter(counter: Counter) -> Int:
 }
 
 #[test]
-fn typeck_collects_native_link_libraries_from_extern_declarations() {
+fn typeck_ffi_block_registers_foreign_functions() {
     let source = r#"
-#[link(name = "m")]
-extern "C" fn fabs(value: Float) -> Float
+ffi:
+    fabs(value: Float) -> Float
 
-fn main():
+shift main():
     unsafe:
-        let magnitude = fabs(-3.5)
+        let magnitude: fabs(-3.5)
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
@@ -1425,42 +1425,15 @@ fn main():
 
     assert!(
         !has_errors(&sink),
-        "unexpected link attribute diagnostics: {:?}",
+        "unexpected FFI diagnostics: {:?}",
         sink.diagnostics()
     );
-    assert_eq!(module.native_link_libraries, vec!["m"]);
     assert!(
         module
             .functions
             .iter()
             .any(|function| function.name == "fabs" && function.is_extern),
         "the attributed foreign declaration should remain an extern function"
-    );
-}
-
-#[test]
-fn link_attribute_rejects_non_plain_library_names() {
-    let source = "#[link(name = \"../malicious\")]\nextern \"C\" fn foreign()\n";
-    let mut sink = DiagnosticSink::new();
-    let tokens = lexer::lex(source, &mut sink);
-    let _program = parse(&tokens, &mut sink);
-
-    assert!(
-        has_errors(&sink),
-        "link names must not allow paths or linker arguments"
-    );
-}
-
-#[test]
-fn link_attribute_requires_an_imported_extern_function() {
-    let source = "#[link(name = \"m\")]\nfn ordinary():\n    return\n";
-    let mut sink = DiagnosticSink::new();
-    let tokens = lexer::lex(source, &mut sink);
-    let _program = parse(&tokens, &mut sink);
-
-    assert!(
-        has_errors(&sink),
-        "link attributes must not decorate source-defined functions"
     );
 }
 
