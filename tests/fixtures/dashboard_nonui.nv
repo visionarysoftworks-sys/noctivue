@@ -1,54 +1,52 @@
 //! Non-UI subset of examples/dashboard.nv for Phase 1 / M0 integration testing.
 //!
-//! Contains only what the M0 interpreter supports:
-//! structs, functions, enums, match, Result/Option, ?, const.
+//! Contains only the non-UI language features supported by the M0 interpreter:
+//! archetypes, functions, states, routes, Result/Option, ?, and const.
 //!
 //! Excluded (deferred to later milestones):
 //! - async/await (M1)
 //! - UI components / state / widget tree (UI-M1)
 //! - import (no stdlib yet)
 
-// ---- Data model (concise struct style) ----------------------------------
+// ---- Data model ---------------------------------------------------------
 
-RevenuePoint():
+archetype RevenuePoint:
     date: String
     amount: Float
 
-User():
+archetype User:
     id: Int
     name: String
     plan: String
 
 // ---- Theme (constants) --------------------------------------------------
 
-const THEME_BG: String = "#0b0c10"
-const THEME_ACCENT: String = "#66fcf1"
+const THEME_BG: String <- "#0b0c10"
+const THEME_ACCENT: String <- "#66fcf1"
 
 // ---- Helper function ----------------------------------------------------
 
-fn change_icon(change: String) -> String:
+derive change_icon(change: String) -> String:
     // NOTE: `String.starts_with` is not M0 surface (no spec, no interp/VM
-    // support); equality keeps this fixture's purpose — a string-taking fn
+    // support); equality keeps this fixture's purpose — a string-taking function
     // with an if/else over string literals — intact.
     if change == "+": "trending-up" else: "trending-down"
 
 // ---- Result/Option usage ------------------------------------------------
 
-fn find_user(id: Int) -> Option<User>:
+derive find_user(id: Int) -> Option[User]:
     if id == 1:
-        Some(User { id: 1, name: "Alice", plan: "pro" })
+        Option.Some(value: User(id: 1, name: "Alice", plan: "pro"))
     else:
-        None
+        Option.None
 
-fn format_user(id: Int) -> String:
-    match find_user(id):
-        Some(u): "Hello, {u.name}!"
-        None():    "Unknown user"
+derive format_user(id: Int) -> String:
+    route find_user(id):
+        Option.Some(value: u): "Hello, {u.name}!"
+        Option.None: "Unknown user"
 
 // ---- Entry point --------------------------------------------------------
 
-main():
-    let icon = change_icon("+5%")
-    let msg = format_user(1)
-    let _ = icon
-    let _ = msg
+shift main():
+    let icon: change_icon("+5%")
+    let msg: format_user(1)

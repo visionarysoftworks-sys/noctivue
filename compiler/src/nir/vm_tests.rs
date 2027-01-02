@@ -66,13 +66,13 @@ mod tests {
     #[test]
     fn differential_nested_short_circuit_evaluates_rhs_entry() {
         let source = r#"
-fn and_or(a: Bool, b: Bool, c: Bool) -> Bool:
+derive and_or(a: Bool, b: Bool, c: Bool) -> Bool:
     a && (b || c)
 
-fn or_and(a: Bool, b: Bool, c: Bool) -> Bool:
+derive or_and(a: Bool, b: Bool, c: Bool) -> Bool:
     a || (b && c)
 
-main():
+shift main():
     and_or(true, false, true)
         && !and_or(false, false, true)
         && or_and(false, true, true)
@@ -89,7 +89,7 @@ main():
     #[test]
     fn pointer_arithmetic_uses_pointee_element_offsets() {
         let result = run_vm(
-            "fn main() -> Int:\n    let base: *const Int = null\n    let next = base + 3\n    next - base\n",
+            "shift main() -> Int:\n    let base: *const Int <- null\n    let next: base + 3\n    next - base\n",
         );
         assert_eq!(
             result.result.as_deref(),
@@ -101,7 +101,7 @@ main():
     #[test]
     fn raw_byte_storage_builtin_allocates_resizes_and_frees() {
         let result = run_vm(
-            "fn main() -> Int:\n    let data = alloc_bytes_builtin(4)\n    unsafe:\n        *data = 65\n        let resized = realloc_bytes_builtin(data, 8)\n        let value = *resized\n        free_bytes_builtin(resized)\n        return value\n",
+            "shift main() -> Int:\n    let data: alloc_bytes_builtin(4)\n    unsafe:\n        *data: 65\n        let resized: realloc_bytes_builtin(data, 8)\n        let value: *resized\n        free_bytes_builtin(resized)\n        return value\n",
         );
         assert_eq!(
             result.result.as_deref(),
@@ -113,14 +113,14 @@ main():
     #[test]
     fn byte_buffer_growth_indexed_patch_snapshot_and_release() {
         let result = run_vm(
-            r#"fn main() -> Int:
-    let buffer = byte_buffer_new_builtin(1)
+            r#"shift main() -> Int:
+    let buffer: byte_buffer_new_builtin(1)
     byte_buffer_append_builtin(buffer, 65)
     byte_buffer_append_builtin(buffer, 66)
     if byte_buffer_capacity_builtin(buffer) < 2:
         panic("buffer did not grow")
-    let snapshot = byte_buffer_snapshot_builtin(buffer)
-    let previous = byte_buffer_set_builtin(buffer, 1, 67)
+    let snapshot: byte_buffer_snapshot_builtin(buffer)
+    let previous: byte_buffer_set_builtin(buffer, 1, 67)
     if snapshot[1] != 66:
         panic("snapshot changed after patch")
     if byte_buffer_get_builtin(buffer, 1) != 67:
@@ -142,13 +142,12 @@ main():
     #[test]
     fn differential_simple_arithmetic() {
         let source = r#"
-fn add(a: Int, b: Int) -> Int:
+derive add(a: Int, b: Int) -> Int:
     a + b
 
-main():
-    let x = add(1, 2)
-    let y = add(x, 3)
-    let _ = y
+shift main():
+    let x: add(1, 2)
+    let y: add(x, 3)
 "#;
         // This should work since it has no branching expressions
         let result = run_vm(source);
@@ -161,10 +160,10 @@ main():
 
     #[test]
     fn fixed_width_integer_and_float_arithmetic_preserve_narrow_semantics() {
-        let integer = run_vm("main() -> Int8:\n    100 + 100\n");
+        let integer = run_vm("derive main() -> Int8:\n    100 + 100\n");
         assert_eq!(integer.result.as_deref(), Ok("-56"));
 
-        let float = run_vm("main() -> Float32:\n    16777216.0 + 1.0\n");
+        let float = run_vm("derive main() -> Float32:\n    16777216.0 + 1.0\n");
         assert_eq!(float.result.as_deref(), Ok("16777216"));
     }
 
@@ -172,8 +171,8 @@ main():
     #[test]
     fn differential_repro_a_coalesce() {
         let source = r#"
-main():
-    let x: Option<Int> = None
+derive main():
+    let x: Option[Int] <- Option.None
     x ?? 5
 "#;
         let result = run_vm(source);
@@ -185,8 +184,8 @@ main():
     #[test]
     fn differential_coalesce_some_yields_payload() {
         let source = r#"
-main():
-    let x: Option<Int> = Some(3)
+derive main():
+    let x: Option[Int] <- Option.Some(value: 3)
     x ?? 5
 "#;
         let result = run_vm(source);
@@ -197,17 +196,17 @@ main():
     #[test]
     fn differential_repro_b_try_propagate() {
         let source = r#"
-find_user(id: Int) -> Option<Int>:
+derive find_user(id: Int) -> Option[Int]:
     if id == 1:
-        Some(id)
+        Option.Some(value: id)
     else:
-        None
+        Option.None
 
-get(id: Int) -> Option<Int>:
-    let x = find_user(id)?
-    Some(x + 1)
+derive get(id: Int) -> Option[Int]:
+    let x: find_user(id)?
+    Option.Some(value: x + 1)
 
-main():
+derive main():
     get(99)
 "#;
         let result = run_vm(source);
@@ -218,17 +217,17 @@ main():
     #[test]
     fn differential_try_some_continues() {
         let source = r#"
-find_user(id: Int) -> Option<Int>:
+derive find_user(id: Int) -> Option[Int]:
     if id == 1:
-        Some(id)
+        Option.Some(value: id)
     else:
-        None
+        Option.None
 
-get(id: Int) -> Option<Int>:
-    let x = find_user(id)?
-    Some(x + 1)
+derive get(id: Int) -> Option[Int]:
+    let x: find_user(id)?
+    Option.Some(value: x + 1)
 
-main():
+derive main():
     get(1)
 "#;
         let result = run_vm(source);
@@ -243,14 +242,14 @@ main():
     #[test]
     fn differential_try_err_forwards_payload() {
         let source = r#"
-fail() -> Result<Int, String>:
-    Err("boom")
+derive fail() -> Result[Int, String]:
+    Result.Err(error: "boom")
 
-get2() -> Result<Int, String>:
-    let x = fail()?
-    Ok(x + 1)
+derive get2() -> Result[Int, String]:
+    let x: fail()?
+    Result.Ok(value: x + 1)
 
-main():
+derive main():
     get2()
 "#;
         let result = run_vm(source);
@@ -261,8 +260,9 @@ main():
         );
     }
 
-    /// Test that m0_demo.nv runs through VM without crashing
+    /// Deferred until Phase 4 migrates the example to the redesigned syntax.
     #[test]
+    #[ignore = "examples/m0_demo.nv is intentionally migrated in Phase 4"]
     fn differential_m0_demo() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let workspace = manifest.parent().expect("workspace root");
@@ -322,17 +322,17 @@ main():
         }
 
         let source = r#"
-Point:
+archetype Point:
     x: Int
     y: Int
 
-fn dist_squared(p: Point) -> Int:
-    let dx = p.x
-    let total = dx + p.y
+derive dist_squared(p: Point) -> Int:
+    let dx: p.x
+    let total: dx + p.y
     total
 
-main():
-    let p = Point { x: 3, y: 4 }
+shift main():
+    let p: Point(x: 3, y: 4)
     print("{dist_squared(p)}")
 "#;
         let (hir_module, sink) = source_to_hir(source);
