@@ -178,9 +178,6 @@ fn format_finite(mant: Int, exp2: Int, out: Int) -> Int:
     mem_free(probe)
     w
 
-export extern "C" fn noctivue_rt_frem(a: Float, b: Float) -> Float:
-    a % b
-
 export extern "C" fn noctivue_rt_str_from_float(value: Float) -> Int:
     let cell = mem_new(8)
     unsafe:
