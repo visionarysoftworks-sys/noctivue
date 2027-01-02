@@ -23,6 +23,17 @@ fn parse_with_errors(src: &str) -> (Program, DiagnosticSink) {
     (prog, sink)
 }
 
+fn assert_legacy_source_rejected(src: &str) {
+    let (_, sink) = parse_with_errors(src);
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_deref() == Some("E0103")),
+        "expected migration diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
 fn visibility_inner(item: &Item) -> &Item {
     match item {
         Item::Public(inner) | Item::Private(inner) => visibility_inner(inner),
@@ -557,16 +568,16 @@ derive classify_number(value: Int) -> String:
 fn inline_control_flow_headers_do_not_consume_body_colon_as_call_sugar() {
     let prog = parse_clean(
         r#"
-fn f(n: Int, limit: Int, items: [Int]) -> Int:
+shift f(n: Int, limit: Int, items: [Int]) -> Int:
     if n < limit: return n
-    while n < limit: n += 1
+    while n < limit: n: n + 1
     for item in items: print(item)
-    match items:
-        _: print("done")
+    route items:
+        otherwise: print("done")
     n
 "#,
     );
-    let f = match &prog.items[0] {
+    let f = match visibility_inner(&prog.items[0]) {
         Item::Function(f) => f,
         other => panic!("expected Function, got {other:?}"),
     };
@@ -586,20 +597,20 @@ fn f(n: Int, limit: Int, items: [Int]) -> Int:
 }
 
 #[test]
-fn compound_bitwise_and_shift_assignment_operators_parse() {
+fn colon_led_updates_parse_bitwise_and_shift_expressions() {
     let prog = parse_clean(
         r#"
-fn f() -> Int:
-    var x = 1
-    x &= 3
-    x |= 4
-    x ^= 5
-    x <<= 1
-    x >>= 2
+shift f() -> Int:
+    var x: Int <- 1
+    x: x & 3
+    x: x | 4
+    x: x ^ 5
+    x: x << 1
+    x: x >> 2
     x
 "#,
     );
-    let f = match &prog.items[0] {
+    let f = match visibility_inner(&prog.items[0]) {
         Item::Function(f) => f,
         other => panic!("expected Function, got {other:?}"),
     };
@@ -618,11 +629,11 @@ fn f() -> Int:
     assert_eq!(
         ops,
         vec![
-            AssignOp::AmpEq,
-            AssignOp::PipeEq,
-            AssignOp::CaretEq,
-            AssignOp::ShlEq,
-            AssignOp::ShrEq,
+            AssignOp::Eq,
+            AssignOp::Eq,
+            AssignOp::Eq,
+            AssignOp::Eq,
+            AssignOp::Eq
         ]
     );
 }
@@ -631,13 +642,13 @@ fn f() -> Int:
 fn zero_arg_and_typed_closures_parse() {
     let prog = parse_clean(
         r#"
-fn f() -> Int:
-    let zero = || 42
-    let typed = |x: Int, y: String| x
+derive f() -> Int:
+    let zero: \[]() => 42
+    let typed: \[](x: Int, y: String) => x
     0
 "#,
     );
-    let f = match &prog.items[0] {
+    let f = match visibility_inner(&prog.items[0]) {
         Item::Function(f) => f,
         other => panic!("expected Function, got {other:?}"),
     };
@@ -653,7 +664,7 @@ fn f() -> Int:
         Expr::Closure(c) => {
             assert!(c.params.is_empty());
             assert!(c.param_types.is_empty());
-            assert!(c.legacy_implicit_captures);
+            assert!(!c.legacy_implicit_captures);
         }
         other => panic!("expected Closure, got {other:?}"),
     }
@@ -675,13 +686,13 @@ fn f() -> Int:
 fn redesigned_closures_preserve_explicit_capture_modes() {
     let prog = parse_clean(
         r#"
-fn f(base: Int, shared: Int) -> Int:
-    var mutable = 0
-    let callback = \[base, &shared, &mut mutable](value: Int, var other: Int,) => value + other
+derive f(base: Int, shared: Int) -> Int:
+    var mutable: Int <- 0
+    let callback: \[base, &shared, &mut mutable](value: Int, var other: Int,) => value + other
     0
 "#,
     );
-    let f = match &prog.items[0] {
+    let f = match visibility_inner(&prog.items[0]) {
         Item::Function(f) => f,
         other => panic!("expected Function, got {other:?}"),
     };
@@ -718,37 +729,31 @@ fn f(base: Int, shared: Int) -> Int:
 }
 
 #[test]
-fn export_extern_c_both_orders_parse() {
+fn ffi_block_exports_derive_and_shift_functions() {
     let prog = parse_clean(
         r#"
-export extern "C" fn exported_first(value: Int) -> Int:
-    value + 1
-
-extern "C" export fn exported_second(value: Int) -> Int:
-    value + 1
-
-export extern "C" fn declaration_only(value: Int) -> Int
+ffi:
+    derive exported_first(value: Int) -> Int:
+        value + 1
+    shift exported_second(value: Int) -> Int:
+        value + 1
 "#,
     );
-    assert_eq!(prog.items.len(), 3);
-    for (index, expected) in ["exported_first", "exported_second", "declaration_only"]
-        .iter()
-        .enumerate()
-    {
-        match &prog.items[index] {
-            Item::Function(f) => {
-                assert_eq!(f.name, *expected);
-                assert!(f.is_c_abi_export);
-                assert!(f.extern_abi.is_none());
-            }
-            other => panic!("expected Function, got {other:?}"),
-        }
-    }
+    let ffi = match visibility_inner(&prog.items[0]) {
+        Item::BareDecl(declaration) => &declaration.body.stmts,
+        other => panic!("expected FFI declaration block, got {other:?}"),
+    };
+    assert!(
+        matches!(ffi[0], Stmt::Function(ref function) if function.name == "exported_first" && function.is_c_abi_export)
+    );
+    assert!(
+        matches!(ffi[1], Stmt::Function(ref function) if function.name == "exported_second" && function.is_c_abi_export)
+    );
 }
 
 #[test]
 fn missing_closing_delimiter_suggests_a_single_insertion() {
-    let (_, sink) = parse_with_errors("fn main():\n    let value = (1 + 2\n");
+    let (_, sink) = parse_with_errors("derive main():\n    let value: (1 + 2\n");
     let errors: Vec<_> = sink
         .diagnostics()
         .iter()
@@ -770,115 +775,69 @@ fn item_count(prog: &Program) -> usize {
     prog.items.len()
 }
 
-fn is_bare_decl(item: &Item) -> bool {
-    matches!(item, Item::BareDecl(_))
-}
-
-fn bare_decl(item: &Item) -> &BareDecl {
-    match item {
-        Item::BareDecl(b) => b,
-        other => panic!("expected BareDecl, got {:?}", other),
+#[test]
+fn legacy_bare_declarations_are_rejected() {
+    for source in [
+        "User:\n    id: Int\n",
+        "calculate(x: Int) -> Int:\n    x * 2\n",
+        "Splash:\n    loading_screen()\n",
+        "Empty:\n",
+        "double(x: Int) -> Int: x * 2\n",
+    ] {
+        let (_, sink) = parse_with_errors(source);
+        assert!(
+            sink.diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code.as_deref() == Some("E0103")),
+            "expected migration diagnostic for {source:?}: {:?}",
+            sink.diagnostics()
+        );
     }
 }
 
-// ─── 1. Bare declarations (Rule 3 — the core Phase 0/1 feature) ─────────────
-
 #[test]
-fn bare_decl_struct_shaped() {
-    // A bare colon-block with only field declarations → BareDecl (not classified yet).
-    let prog = parse_clean("User:\n    id: Int\n    name: String\n");
+fn explicit_derive_declaration_parses() {
+    let prog = parse_clean("derive add(a: Int, b: Int) -> Int:\n    a + b\n");
     assert_eq!(item_count(&prog), 1);
-    assert!(is_bare_decl(&prog.items[0]), "expected BareDecl");
-    let bd = bare_decl(&prog.items[0]);
-    assert_eq!(bd.name, "User");
-    assert!(bd.params.is_none());
-    assert!(bd.return_ty.is_none());
-    assert_eq!(bd.body.stmts.len(), 2, "expected 2 field stmts");
-}
-
-#[test]
-fn bare_decl_function_shaped_with_return_type() {
-    // Return type present → still BareDecl at parse time (resolver classifies).
-    let prog = parse_clean("calculate(x: Int) -> Int:\n    x * 2\n");
-    assert_eq!(item_count(&prog), 1);
-    assert!(is_bare_decl(&prog.items[0]));
-    let bd = bare_decl(&prog.items[0]);
-    assert_eq!(bd.name, "calculate");
-    assert!(bd.params.is_some());
-    assert!(bd.return_ty.is_some());
-}
-
-#[test]
-fn bare_decl_zero_params_no_return() {
-    // No params, no return type — still BareDecl.
-    let prog = parse_clean("Splash:\n    loading_screen()\n");
-    assert_eq!(item_count(&prog), 1);
-    assert!(is_bare_decl(&prog.items[0]));
-    let bd = bare_decl(&prog.items[0]);
-    assert_eq!(bd.name, "Splash");
-    assert!(bd.params.is_none());
-}
-
-#[test]
-fn bare_decl_empty_body() {
-    // Empty body — valid; will classify as struct in resolver.
-    let prog = parse_clean("Empty:\n    // nothing\n");
-    assert_eq!(item_count(&prog), 1);
-    assert!(is_bare_decl(&prog.items[0]));
-}
-
-#[test]
-fn bare_decl_compact_form() {
-    // Compact single-line body: `double(x: Int) -> Int: x * 2`
-    let prog = parse_clean("double(x: Int) -> Int: x * 2\n");
-    assert_eq!(item_count(&prog), 1);
-    assert!(is_bare_decl(&prog.items[0]));
-    let bd = bare_decl(&prog.items[0]);
-    assert_eq!(bd.name, "double");
-}
-
-// ─── 2. Explicit declarations (Rule 2) ──────────────────────────────────────
-
-#[test]
-fn explicit_fn_keyword() {
-    let prog = parse_clean("fn add(a: Int, b: Int) -> Int:\n    a + b\n");
-    assert_eq!(item_count(&prog), 1);
-    assert!(matches!(prog.items[0], Item::Function(_)));
-    if let Item::Function(f) = &prog.items[0] {
+    assert!(matches!(
+        visibility_inner(&prog.items[0]),
+        Item::Function(_)
+    ));
+    if let Item::Function(f) = visibility_inner(&prog.items[0]) {
         assert_eq!(f.name, "add");
         assert_eq!(f.params.len(), 2);
     }
 }
 
 #[test]
-fn explicit_struct_keyword() {
-    let prog = parse_clean("struct Point:\n    x: Float\n    y: Float\n");
+fn explicit_archetype_keyword() {
+    let prog = parse_clean("archetype Point:\n    x: Float\n    y: Float\n");
     assert_eq!(item_count(&prog), 1);
-    assert!(matches!(prog.items[0], Item::Struct(_)));
-    if let Item::Struct(s) = &prog.items[0] {
+    assert!(matches!(visibility_inner(&prog.items[0]), Item::Struct(_)));
+    if let Item::Struct(s) = visibility_inner(&prog.items[0]) {
         assert_eq!(s.name, "Point");
         assert_eq!(s.fields.len(), 2);
     }
 }
 
 #[test]
-fn explicit_enum_keyword() {
-    let prog = parse_clean("enum Direction:\n    North\n    South\n    East\n    West\n");
+fn explicit_state_keyword() {
+    let prog = parse_clean("state Direction:\n    North\n    South\n    East\n    West\n");
     assert_eq!(item_count(&prog), 1);
-    assert!(matches!(prog.items[0], Item::Enum(_)));
-    if let Item::Enum(e) = &prog.items[0] {
+    assert!(matches!(visibility_inner(&prog.items[0]), Item::Enum(_)));
+    if let Item::Enum(e) = visibility_inner(&prog.items[0]) {
         assert_eq!(e.name, "Direction");
         assert_eq!(e.variants.len(), 4);
     }
 }
 
 #[test]
-fn enum_with_payload() {
+fn state_with_payload() {
     let prog = parse_clean(
-        "enum Shape:\n    Circle(radius: Float)\n    Rectangle(width: Float, height: Float)\n",
+        "state Shape:\n    Circle(radius: Float)\n    Rectangle(width: Float, height: Float)\n",
     );
-    assert!(matches!(prog.items[0], Item::Enum(_)));
-    if let Item::Enum(e) = &prog.items[0] {
+    assert!(matches!(visibility_inner(&prog.items[0]), Item::Enum(_)));
+    if let Item::Enum(e) = visibility_inner(&prog.items[0]) {
         assert_eq!(e.variants.len(), 2);
         assert_eq!(e.variants[0].name, "Circle");
         assert_eq!(e.variants[0].fields.len(), 1);
@@ -889,7 +848,7 @@ fn enum_with_payload() {
 
 #[test]
 fn const_decl() {
-    let prog = parse_clean("const THEME_BG: String = \"#0b0c10\"\n");
+    let prog = parse_clean("const THEME_BG: String <- \"#0b0c10\"\n");
     assert_eq!(item_count(&prog), 1);
     assert!(matches!(visibility_inner(&prog.items[0]), Item::Const(_)));
     if let Item::Const(c) = visibility_inner(&prog.items[0]) {
@@ -944,7 +903,7 @@ fn import_builtin_package_module() {
 #[test]
 fn let_stmt_in_function() {
     let prog =
-        parse_clean("fn greet(name: String) -> String:\n    let msg = \"Hello!\"\n    msg\n");
+        parse_clean("derive greet(name: String) -> String:\n    let msg: \"Hello!\"\n    msg\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
             assert!(matches!(&b.stmts[0], Stmt::Let(_)));
@@ -954,7 +913,7 @@ fn let_stmt_in_function() {
 
 #[test]
 fn var_stmt() {
-    let prog = parse_clean("fn count():\n    var n = 0\n    n\n");
+    let prog = parse_clean("derive count() -> Int:\n    var n: Int <- 0\n    n\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
             assert!(matches!(&b.stmts[0], Stmt::Var(_)));
@@ -964,7 +923,7 @@ fn var_stmt() {
 
 #[test]
 fn return_stmt() {
-    let prog = parse_clean("fn zero() -> Int:\n    return 0\n");
+    let prog = parse_clean("derive zero() -> Int:\n    return 0\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
             assert!(matches!(&b.stmts[0], Stmt::Return(_)));
@@ -975,7 +934,7 @@ fn return_stmt() {
 #[test]
 fn if_else_stmt() {
     let prog = parse_clean(
-        "fn abs(x: Int) -> Int:\n    if x < 0:\n        return 0 - x\n    else:\n        return x\n",
+        "derive abs(x: Int) -> Int:\n    if x < 0:\n        return 0 - x\n    else:\n        return x\n",
     );
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
@@ -986,7 +945,8 @@ fn if_else_stmt() {
 
 #[test]
 fn for_stmt() {
-    let prog = parse_clean("fn sum(items: [Int]):\n    for item in items:\n        item\n");
+    let prog =
+        parse_clean("derive sum(items: [Int]) -> Unit:\n    for item in items:\n        item\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
             assert!(matches!(&b.stmts[0], Stmt::For(_)));
@@ -995,13 +955,14 @@ fn for_stmt() {
 }
 
 #[test]
-fn match_stmt() {
-    let prog = parse_clean("fn f(x: Int) -> Int:\n    match x:\n        0: 1\n        _: x\n");
+fn route_expression_parses_in_statement_position() {
+    let prog =
+        parse_clean("derive f(x: Int) -> Int:\n    route x:\n        0: 1\n        otherwise: x\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
-            assert!(matches!(&b.stmts[0], Stmt::Match(_)));
-            if let Stmt::Match(m) = &b.stmts[0] {
-                assert_eq!(m.arms.len(), 2);
+            assert!(matches!(&b.stmts[0], Stmt::Expr(Expr::Route(_))));
+            if let Stmt::Expr(Expr::Route(route)) = &b.stmts[0] {
+                assert_eq!(route.arms.len(), 2);
             }
         }
     }
@@ -1011,7 +972,7 @@ fn match_stmt() {
 
 #[test]
 fn binary_arithmetic() {
-    let prog = parse_clean("fn f() -> Int: 1 + 2 * 3\n");
+    let prog = parse_clean("derive f() -> Int: 1 + 2 * 3\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Expr(e) = &f.body {
             assert!(matches!(e, Expr::BinOp(_)));
@@ -1021,7 +982,7 @@ fn binary_arithmetic() {
 
 #[test]
 fn try_operator() {
-    let prog = parse_clean("fn f() -> Result<Int, String>:\n    let x = parse(s)?\n    x\n");
+    let prog = parse_clean("shift f() -> Result[Int, String]:\n    let x: parse(s)?\n    x\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
             if let Stmt::Let(l) = &b.stmts[0] {
@@ -1033,7 +994,7 @@ fn try_operator() {
 
 #[test]
 fn member_access() {
-    let prog = parse_clean("fn f() -> String: user.name\n");
+    let prog = parse_clean("derive f() -> String: user.name\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Expr(e) = &f.body {
             assert!(matches!(e, Expr::Member(_)));
@@ -1044,9 +1005,9 @@ fn member_access() {
 #[test]
 fn call_result_member_access_inside_call_arguments() {
     let prog = parse_clean(
-        "fn f(): assert(navigate(route).current == \"home\", \"navigation should restore route\")\n",
+        "derive f(): assert(navigate(route).current == \"home\", \"navigation should restore route\")\n",
     );
-    let Item::Function(function) = &prog.items[0] else {
+    let Item::Function(function) = visibility_inner(&prog.items[0]) else {
         panic!("expected function");
     };
     let FunctionBody::Expr(Expr::Call(assertion)) = &function.body else {
@@ -1064,7 +1025,7 @@ fn call_result_member_access_inside_call_arguments() {
 
 #[test]
 fn call_with_named_arg() {
-    let prog = parse_clean("fn f(): greet(name: \"Alice\")\n");
+    let prog = parse_clean("derive f(): greet(name: \"Alice\")\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Expr(e) = &f.body {
             if let Expr::Call(c) = e {
@@ -1079,85 +1040,49 @@ fn call_with_named_arg() {
 #[test]
 fn parse_structs_fixture() {
     let src = include_str!("../../../tests/fixtures/structs/basic.nv");
-    let prog = parse_clean(src);
-    // All top-level items in this file are bare-decl structs or explicit structs.
-    assert!(!prog.items.is_empty(), "expected items");
+    assert_legacy_source_rejected(src);
 }
 
 #[test]
 fn parse_functions_fixture() {
     let src = include_str!("../../../tests/fixtures/functions/basic.nv");
-    let prog = parse_clean(src);
-    assert!(!prog.items.is_empty(), "expected items");
+    assert_legacy_source_rejected(src);
 }
 
 #[test]
 fn parse_enums_fixture() {
     let src = include_str!("../../../tests/fixtures/enums_match/basic.nv");
-    let prog = parse_clean(src);
-    assert!(!prog.items.is_empty(), "expected items");
+    assert_legacy_source_rejected(src);
 }
 
 #[test]
 fn parse_result_option_fixture() {
     let src = include_str!("../../../tests/fixtures/result_option/basic.nv");
-    let prog = parse_clean(src);
-    assert!(!prog.items.is_empty(), "expected items");
+    assert_legacy_source_rejected(src);
 }
 
-// ─── 7. Ambiguous_decls fixtures — BareDecl emitted correctly ───────────────
+// ─── 7. Legacy ambiguous-declaration fixtures are rejected ──────────────────
 
 #[test]
-fn ambiguous_struct_minimal_is_bare_decl() {
+fn ambiguous_struct_minimal_is_rejected() {
     let src = include_str!("../../../tests/fixtures/ambiguous_decls/struct_minimal.nv");
-    let prog = parse_clean(src);
-    let bare: Vec<_> = prog.items.iter().filter(|i| is_bare_decl(i)).collect();
-    assert!(!bare.is_empty(), "expected at least one BareDecl");
-    // The BareDecl for Item should have no params and no return type.
-    let bd = bare_decl(bare[0]);
-    assert_eq!(bd.name, "Item");
-    assert!(bd.params.is_none());
-    assert!(bd.return_ty.is_none());
+    assert_legacy_source_rejected(src);
 }
 
 #[test]
-fn ambiguous_function_minimal_is_bare_decl() {
+fn ambiguous_function_minimal_is_rejected() {
     let src = include_str!("../../../tests/fixtures/ambiguous_decls/function_minimal.nv");
-    let prog = parse_clean(src);
-    let bare: Vec<_> = prog.items.iter().filter(|i| is_bare_decl(i)).collect();
-    assert!(!bare.is_empty(), "expected BareDecl");
-    // `identity` has a return type — still BareDecl at parse time.
-    let bd = bare_decl(bare[0]);
-    assert_eq!(bd.name, "identity");
-    assert!(bd.return_ty.is_some(), "expected return type in BareDecl");
+    assert_legacy_source_rejected(src);
 }
 
 #[test]
-fn ambiguous_cycle_fixtures_parse_without_errors() {
-    // The classification cycle is a resolver-level error, not a parse-level error.
-    // All three cycle fixtures must parse cleanly (producing BareDecls).
-    for (name, src) in [
-        (
-            "cycle_self",
-            include_str!("../../../tests/fixtures/ambiguous_decls/cycle_self.nv"),
-        ),
-        (
-            "cycle_direct",
-            include_str!("../../../tests/fixtures/ambiguous_decls/cycle_direct.nv"),
-        ),
-        (
-            "cycle_indirect",
-            include_str!("../../../tests/fixtures/ambiguous_decls/cycle_indirect.nv"),
-        ),
+fn ambiguous_cycle_fixtures_are_rejected_as_legacy_syntax() {
+    for src in [
+        include_str!("../../../tests/fixtures/ambiguous_decls/cycle_self.nv"),
+        include_str!("../../../tests/fixtures/ambiguous_decls/cycle_direct.nv"),
+        include_str!("../../../tests/fixtures/ambiguous_decls/cycle_indirect.nv"),
     ] {
-        let (prog, sink) = parse_with_errors(src);
-        assert!(
-            !sink.has_errors(),
-            "fixture `{name}` should parse without errors (cycles are resolver errors): {:?}",
-            sink.diagnostics()
-        );
-        let bare: Vec<_> = prog.items.iter().filter(|i| is_bare_decl(i)).collect();
-        assert!(!bare.is_empty(), "fixture `{name}` expected BareDecl items");
+        assert_legacy_source_rejected(src);
     }
 }
 
@@ -1165,7 +1090,8 @@ fn ambiguous_cycle_fixtures_parse_without_errors() {
 
 #[test]
 fn inline_if_else_single_line() {
-    let src = "fn f(x: String) -> String:\n    if x.starts_with(\"+\"): \"up\" else: \"down\"\n";
+    let src =
+        "derive f(x: String) -> String:\n    if x.starts_with(\"+\"): \"up\" else: \"down\"\n";
     let prog = parse_clean(src);
     assert_eq!(item_count(&prog), 1);
 }
@@ -1173,7 +1099,7 @@ fn inline_if_else_single_line() {
 #[test]
 fn minimal_if_else() {
     // Bare if-else in a function body, indented
-    let src = "fn f() -> Int:\n    if true: 1 else: 2\n";
+    let src = "derive f() -> Int:\n    if true: 1 else: 2\n";
     let (prog, sink) = parse_with_errors(src);
     assert!(!sink.has_errors(), "errors: {:?}", sink.diagnostics());
     let _ = prog;
@@ -1181,7 +1107,8 @@ fn minimal_if_else() {
 
 #[test]
 fn if_else_call_condition() {
-    let src = "fn f(s: String) -> String:\n    if s.starts_with(\"+\"): \"up\" else: \"down\"\n";
+    let src =
+        "derive f(s: String) -> String:\n    if s.starts_with(\"+\"): \"up\" else: \"down\"\n";
     let (prog, sink) = parse_with_errors(src);
     assert!(!sink.has_errors(), "errors: {:?}", sink.diagnostics());
     let _ = prog;
@@ -1190,47 +1117,42 @@ fn if_else_call_condition() {
 #[test]
 fn parse_dashboard_nonui_fixture() {
     let src = include_str!("../../../tests/fixtures/dashboard_nonui.nv");
-    let prog = parse_clean(src);
-    assert!(!prog.items.is_empty(), "expected items");
+    assert_legacy_source_rejected(src);
 }
 
 #[test]
-fn task_decl_top_level() {
-    // Explicit `task` form parses to Item::Task (never BareDecl).
-    let prog = parse_clean("task fetch(url: String):\n    sleep_builtin(50)\n");
+fn async_shift_declaration_parses() {
+    let prog = parse_clean("async shift fetch(url: String):\n    sleep_builtin(50)\n");
     assert_eq!(item_count(&prog), 1);
     match &prog.items[0] {
-        Item::Task(t) => {
-            assert_eq!(t.name, "fetch");
-            assert_eq!(t.params.len(), 1);
-            assert_eq!(t.params[0].name, "url");
-            assert_eq!(t.body.stmts.len(), 1);
-        }
-        other => panic!("expected Task, got {:?}", other),
+        Item::Public(function) => match function.as_ref() {
+            Item::Function(function) => {
+                assert_eq!(function.name, "fetch");
+                assert_eq!(function.params.len(), 1);
+                assert_eq!(function.params[0].name, "url");
+                assert!(function.is_async);
+            }
+            other => panic!("expected async shift function, got {other:?}"),
+        },
+        other => panic!("expected public function, got {other:?}"),
     }
 }
 
 #[test]
-fn task_decl_no_parens_and_local() {
-    // Parens are optional; `task` also parses at statement level.
-    let prog = parse_clean("task w:\n    1\n");
-    match &prog.items[0] {
-        Item::Task(t) => assert!(t.params.is_empty()),
-        other => panic!("expected Task, got {:?}", other),
-    }
-    let prog = parse_clean("fn main():\n    task inner():\n        1\n    inner()\n");
-    assert_eq!(item_count(&prog), 1);
+fn legacy_local_task_declarations_are_rejected() {
+    assert_legacy_source_rejected("derive main():\n    task inner():\n        1\n");
 }
 
 #[test]
 fn nested_list_field_vs_list_value() {
-    // `headers: [[String]]` is a struct field (known type behind the
-    // inner `[`); `matrix: [[1, 2]]` is a Decl with a list value.
-    let prog = parse_clean("S:\n    headers: [[String]]\n");
+    let prog = parse_clean("archetype S:\n    headers: [[String]]\n");
     match &prog.items[0] {
-        Item::BareDecl(b) => assert_eq!(b.body.stmts.len(), 1),
-        other => panic!("expected BareDecl, got {:?}", other),
+        Item::Public(inner) => match inner.as_ref() {
+            Item::Struct(declaration) => assert_eq!(declaration.fields.len(), 1),
+            other => panic!("expected archetype, got {other:?}"),
+        },
+        other => panic!("expected public archetype, got {other:?}"),
     }
-    let prog = parse_clean("fn main():\n    matrix: [[1, 2]]\n");
+    let prog = parse_clean("derive main():\n    let matrix: [[1, 2]]\n");
     assert_eq!(item_count(&prog), 1);
 }
