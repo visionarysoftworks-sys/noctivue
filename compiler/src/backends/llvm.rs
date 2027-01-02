@@ -838,6 +838,12 @@ impl<'a> FunctionEmitter<'a> {
                 args,
                 ret_ty,
             } => {
+                if matches!(
+                    self.types.get(closure),
+                    Some(Ty::Named(name, args)) if name == "CFunction" && args.len() == 1
+                ) {
+                    return self.emit_indirect_call(*dst, *closure, args, &ret_ty.inner);
+                }
                 let (_, handle) = self.load(*closure)?;
                 let handle_ptr = self.temp();
                 self.line(format!("  {handle_ptr} = inttoptr i64 {handle} to ptr"));
@@ -1137,7 +1143,7 @@ impl<'a> FunctionEmitter<'a> {
                             "ordered collection comparator function {func_id} is unresolved"
                         ))
                     })?;
-                    format!("ptrtoint (ptr {} to i64)", llvm_name(target))
+                    format!("ptrtoint (ptr {target} to i64)")
                 } else {
                     zero.clone()
                 };

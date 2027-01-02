@@ -341,6 +341,7 @@ fn lowers_explicit_c_callbacks_to_function_pointers_and_indirect_calls() {
     let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit callback LLVM IR");
     assert!(ir.contains("store ptr @increment"));
     assert!(ir.contains("call i64 %t"));
+    assert!(!ir.contains("inttoptr i64"));
     if clang_available() {
         let artifact = backends::compile(BackendKind::Llvm, &module, &BackendOptions::default())
             .expect("emit callback LLVM object");
@@ -469,6 +470,8 @@ main() -> Int:
     assert!(ir.contains("declare i64 @noctivue_rt_ordered_map_op"));
     assert!(ir.contains("call i64 @noctivue_rt_ordered_map_op"));
     assert!(ir.contains("ptrtoint (ptr @"));
+    assert!(ir.contains("define internal i64 @__noct_trait_method_0_compare"));
+    assert!(ir.contains("ptrtoint (ptr @__noct_trait_method_0_compare to i64)"));
 
     if clang_available() {
         let artifact = backends::compile(BackendKind::Llvm, &module, &BackendOptions::default())
