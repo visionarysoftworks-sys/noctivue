@@ -150,7 +150,8 @@ shift main():
         println(i)
     loop:
         break
-    engine("go", speed: 3); text("done")
+    engine("go", speed: 3)
+    text("done")
     return
 "#;
 
