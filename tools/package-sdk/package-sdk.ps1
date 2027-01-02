@@ -82,7 +82,7 @@ if (-not (Test-Path $stdlibPath -PathType Container)) {
 $stageName = "noctivue-$Version-$Target"
 $stage = Join-Path $outPath $stageName
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-foreach ($dir in @('bin', 'lib\noctivue\stdlib', 'lib\noctivue\runtime-native', 'share\noctivue\docs', 'share\noctivue\templates')) {
+foreach ($dir in @('bin', 'lib\noctivue\stdlib', 'lib\noctivue\runtime-native', 'lib\noctivue\runtime-native-nv', 'share\noctivue\docs', 'share\noctivue\templates')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $stage $dir) | Out-Null
 }
 
@@ -93,6 +93,23 @@ Copy-Item (Join-Path $stdlibPath '*') (Join-Path $stage 'lib\noctivue\stdlib') -
 # `noct build` compiles the runtime as a path dependency; the SDK ships its
 # source so native builds work outside a development checkout.
 Copy-Item (Join-Path $root 'runtime-native') (Join-Path $stage 'lib\noctivue\runtime-native') -Recurse -Force
+$nativeNvBuild = Join-Path $stage 'lib\noctivue\runtime-native-nv'
+python (Join-Path $root 'runtime-native-nv\build.py') --noct $noct --output-dir $nativeNvBuild
+if ($LASTEXITCODE -ne 0) {
+    throw "failed to build Noctivue native runtime objects"
+}
+foreach ($runtimeObject in @('runtime.obj', 'glue.obj', 'kernel32.lib')) {
+    if (-not (Test-Path (Join-Path $stage "lib\noctivue\runtime-native-nv\$runtimeObject") -PathType Leaf)) {
+        throw "missing staged Noctivue runtime object: $runtimeObject"
+    }
+}
+$lldLink = Get-Command lld-link -ErrorAction SilentlyContinue
+if ($lldLink) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $stage 'tools') | Out-Null
+    Copy-Item $lldLink.Source (Join-Path $stage 'tools\lld-link.exe') -Force
+} else {
+    throw "lld-link not found; install LLVM and add it to PATH"
+}
 Copy-Item (Join-Path $root 'LICENSE') $stage
 Copy-Item (Join-Path $root 'README.md') $stage
 
@@ -117,6 +134,7 @@ $manifest = [ordered]@{
         bin       = 'bin'
         stdlib    = 'lib/noctivue/stdlib'
         runtime   = 'lib/noctivue/runtime-native'
+        runtimeNv = 'lib/noctivue/runtime-native-nv'
         templates = 'share/noctivue/templates'
         docs      = 'share/noctivue/docs'
     }
@@ -124,6 +142,8 @@ $manifest = [ordered]@{
         noct         = $Version
         noctivueLsp  = $Version
         stdlib       = $Version
+        runtimeNv    = $Version
+        lldLink      = $Version
     }
     libraries  = 'registry'
 }

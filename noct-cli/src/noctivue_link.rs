@@ -16,6 +16,8 @@ fn runtime_dir() -> Result<PathBuf, String> {
                 }
             }
         }
+        candidates
+            .push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime-native-nv/prebuilt"));
         candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime-native-nv/build"));
         candidates
     };
@@ -88,5 +90,19 @@ pub fn link(object: &[u8], output: &Path) -> Result<(), String> {
             "cannot remove temporary object {} after linker result {status:?}: {error}",
             temporary.display()
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noctivue_link_resolves_prebuilt_runtime_objects() {
+        let prebuilt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime-native-nv/prebuilt");
+        assert!(
+            OBJECTS.iter().all(|name| prebuilt.join(name).is_file()),
+            "prebuilt runtime objects must exist: {prebuilt:?}"
+        );
     }
 }
