@@ -34,3 +34,6 @@ jobs:
 
       - name: Test legacy syntax diagnostics
         run: cargo test -p compiler --test legacy_syntax_cutover --quiet
+
+      - name: Test compiler unit suite
+        run: cargo test -p compiler --lib --quiet
