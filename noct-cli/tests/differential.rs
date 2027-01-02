@@ -178,7 +178,7 @@ fn list_append_builtin_matches_interpreter_and_nir_vm() {
 fn binary_file_io_matches_interpreter_and_nir_vm() {
     let path = write_case(
         "binary_file_io",
-        "main():\n    match fs_write_bytes(\"__BINARY_PATH__\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"__BINARY_PATH__\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[1]}:{bytes[2]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n",
+        "main(world: World):\n    match fs_write_bytes(world, \"__BINARY_PATH__\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(world, \"__BINARY_PATH__\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[1]}:{bytes[2]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n",
     );
     let data_path = path.with_extension("bin");
     let data_file = path.with_extension("bin");
@@ -202,7 +202,7 @@ fn binary_file_io_matches_interpreter_and_nir_vm() {
 fn process_arguments_are_forwarded_without_the_executable_path() {
     let path = write_case(
         "process_arguments",
-        "main():\n    let args = args_builtin()\n    print(\"{args.length}:{args[0]}:{args[1]}\")\n",
+        "main(world: World):\n    let args = args_builtin(world)\n    print(\"{args.length}:{args[0]}:{args[1]}\")\n",
     );
     let path_arg = path.to_string_lossy().to_string();
     let run = run_cli(&["run", &path_arg, "--", "alpha", "beta"]);
@@ -244,7 +244,7 @@ fn main_int_exit_code_range_is_checked_identically() {
 fn explicit_exit_flushes_and_terminates_interpreter_and_vm() {
     let path = write_case(
         "explicit_exit",
-        "main():\n    print(\"before\")\n    exit_builtin(23)\n    print(\"after\")\n",
+        "main(world: World):\n    print(\"before\")\n    exit_builtin(world, 23)\n    print(\"after\")\n",
     );
     let path_arg = path.to_string_lossy().to_string();
     let run = run_cli(&["run", &path_arg]);
@@ -268,7 +268,7 @@ fn explicit_exit_flushes_and_terminates_interpreter_and_vm() {
 fn explicit_exit_rejects_out_of_range_codes_and_flushes() {
     let path = write_case(
         "explicit_exit_out_of_range",
-        "main():\n    print(\"before\")\n    exit_builtin(256)\n",
+        "main(world: World):\n    print(\"before\")\n    exit_builtin(world, 256)\n",
     );
     let path_arg = path.to_string_lossy().to_string();
     let run = run_cli(&["run", &path_arg]);
@@ -792,6 +792,65 @@ main():
         "a failing managed op must not let the program continue.\nstdout:\n{}",
         String::from_utf8_lossy(&run.stdout),
     );
+}
+
+#[test]
+fn dangling_unowned_reference_traps_in_parity() {
+    let path = write_case(
+        "managed_dangling_unowned",
+        r#"managed fn bad() -> String:
+    let a = heap_alloc_builtin(5)
+    let u = unowned_create_builtin(a)
+    arc_release_builtin(a)
+    unowned_load_builtin(u)
+    "should-not-reach"
+
+main():
+    println(bad())
+"#,
+    );
+    let native = run_cli(&["run", &path.to_string_lossy()]);
+    let vm = run_cli(&["run-vm", &path.to_string_lossy()]);
+    assert_eq!(native.status.code(), vm.status.code());
+    assert_ne!(native.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&native.stdout).contains("should-not-reach"));
+}
+
+#[test]
+fn weak_and_unowned_operations_refuse_wrong_shapes_loudly() {
+    let weak_path = write_case(
+        "managed_wrong_weak_shape",
+        r#"managed fn bad() -> String:
+    let a = heap_alloc_builtin(5)
+    weak_load_builtin(a)
+    "should-not-reach"
+
+main():
+    println(bad())
+"#,
+    );
+    let weak_native = run_cli(&["run", &weak_path.to_string_lossy()]);
+    let weak_vm = run_cli(&["run-vm", &weak_path.to_string_lossy()]);
+    assert_eq!(weak_native.status.code(), weak_vm.status.code());
+    assert_ne!(weak_native.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&weak_native.stdout).contains("should-not-reach"));
+
+    let unowned_path = write_case(
+        "managed_wrong_unowned_shape",
+        r#"managed fn bad() -> String:
+    let a = heap_alloc_builtin(5)
+    unowned_load_builtin(a)
+    "should-not-reach"
+
+main():
+    println(bad())
+"#,
+    );
+    let unowned_native = run_cli(&["run", &unowned_path.to_string_lossy()]);
+    let unowned_vm = run_cli(&["run-vm", &unowned_path.to_string_lossy()]);
+    assert_eq!(unowned_native.status.code(), unowned_vm.status.code());
+    assert_ne!(unowned_native.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&unowned_native.stdout).contains("should-not-reach"));
 }
 
 #[test]

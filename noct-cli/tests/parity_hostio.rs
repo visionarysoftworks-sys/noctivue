@@ -126,7 +126,7 @@ fn free_port() -> u16 {
 fn parity_sleep_ok() {
     let (run, _) = check_parity(
         "sleep_ok",
-        "fn main():\n    sleep_builtin(0)\n    sleep_builtin(5)\n    print(\"slept\")\n",
+        "fn main(world: World):\n    sleep_builtin(world, 0)\n    sleep_builtin(world, 5)\n    print(\"slept\")\n",
     );
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "slept");
@@ -136,7 +136,7 @@ fn parity_sleep_ok() {
 fn parity_sleep_negative_traps_identically() {
     let (run, run_vm) = check_parity(
         "sleep_neg",
-        "fn main():\n    sleep_builtin(0 - 1)\n    print(\"unreached\")\n",
+        "fn main(world: World):\n    sleep_builtin(world, 0 - 1)\n    print(\"unreached\")\n",
     );
     assert_eq!(run.status.code(), Some(1));
     assert!(run.stdout.is_empty() && run_vm.stdout.is_empty());
@@ -160,7 +160,7 @@ fn parity_fs_write_read_roundtrip() {
     let file = dir.join("roundtrip.txt");
     let path_lit = file.to_string_lossy().replace('\\', "\\\\");
     let source = format!(
-        "fn main():\n    match fs_write_text(\"{path_lit}\", \"hello-hostio\"):\n        Ok(_):\n            match fs_read_text(\"{path_lit}\"):\n                Ok(body): print(\"{{body}}\")\n                Err(e): print(\"read-err\")\n        Err(e): print(\"write-err\")\n"
+        "fn main(world: World):\n    match fs_write_text(world, \"{path_lit}\", \"hello-hostio\"):\n        Ok(_):\n            match fs_read_text(world, \"{path_lit}\"):\n                Ok(body): print(\"{{body}}\")\n                Err(e): print(\"read-err\")\n        Err(e): print(\"write-err\")\n"
     );
     let (run, _) = check_parity("fs_rw", &source);
     assert_eq!(run.status.code(), Some(0));
@@ -176,7 +176,7 @@ fn parity_fs_write_read_roundtrip() {
 fn parity_fs_read_missing_is_err() {
     let (run, _) = check_parity(
         "fs_missing",
-        "fn main():\n    match fs_read_text(\"definitely-not-here-hostio\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n",
+        "fn main(world: World):\n    match fs_read_text(world, \"definitely-not-here-hostio\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n",
     );
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "is-err");
@@ -189,7 +189,7 @@ fn parity_fs_exists_both() {
     std::fs::write(&file, b"x").expect("seed file");
     let lit = file.to_string_lossy().replace('\\', "\\\\");
     let source = format!(
-        "fn main():\n    let here = fs_exists(\"{lit}\")\n    let gone = fs_exists(\"{lit}-absent\")\n    print(\"{{here}}-{{gone}}\")\n"
+        "fn main(world: World):\n    let here = fs_exists(world, \"{lit}\")\n    let gone = fs_exists(world, \"{lit}-absent\")\n    print(\"{{here}}-{{gone}}\")\n"
     );
     let (run, _) = check_parity("fs_exists", &source);
     assert_eq!(run.status.code(), Some(0));
@@ -210,7 +210,7 @@ fn parity_fs_list_dir_names() {
     // extraction is pinned interpreter-side in `interp_fs_list_dir_*` and
     // VM-side for the instruction shape in `vm_hostio_tests`.
     let source = format!(
-        "fn main():\n    match fs_list_dir_builtin(\"{lit}\"):\n        Ok(entries):\n            if entries.length != 3:\n                print(\"wrong-count\")\n            else:\n                print(\"directory-ok\")\n        Err(_):\n            print(\"listing-failed\")\n"
+        "fn main(world: World):\n    match fs_list_dir_builtin(world, \"{lit}\"):\n        Ok(entries):\n            if entries.length != 3:\n                print(\"wrong-count\")\n            else:\n                print(\"directory-ok\")\n        Err(_):\n            print(\"listing-failed\")\n"
     );
     let (run, _) = check_parity("fs_list_dir", &source);
     assert_eq!(run.status.code(), Some(0));
@@ -225,7 +225,7 @@ fn parity_fs_modified_millis() {
     std::fs::write(&file, b"x").expect("seed file");
     let lit = file.to_string_lossy().replace('\\', "\\\\");
     let source = format!(
-        "fn main():\n    match fs_modified_millis_builtin(\"{lit}\"):\n        Ok(ms): print(\"ok\")\n        Err(e): print(\"err\")\n    match fs_modified_millis_builtin(\"{lit}-absent\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n"
+        "fn main(world: World):\n    match fs_modified_millis_builtin(world, \"{lit}\"):\n        Ok(ms): print(\"ok\")\n        Err(e): print(\"err\")\n    match fs_modified_millis_builtin(world, \"{lit}-absent\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n"
     );
     let (run, _) = check_parity("fs_mtime", &source);
     assert_eq!(run.status.code(), Some(0));
@@ -237,7 +237,7 @@ fn parity_fs_modified_millis() {
 fn parity_io_writes() {
     let (run, _) = check_parity(
         "io_writes",
-        "fn main():\n    io_write(\"ab\")\n    io_writeln(\"cd\")\n    io_writeln(\"ef\")\n",
+        "fn main(world: World):\n    io_write(world, \"ab\")\n    io_writeln(world, \"cd\")\n    io_writeln(world, \"ef\")\n",
     );
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "abcd\nef\n");
@@ -250,7 +250,7 @@ fn parity_env_set_get_roundtrip() {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let var = format!("NOCTIVUE_PARITY_{}_{}", std::process::id(), id);
     let source = format!(
-        "fn main():\n    env_set_builtin(\"{var}\", \"v42\")\n    match env_get_builtin(\"{var}\"):\n        Some(v): print(\"{{v}}\")\n        None: print(\"missing\")\n    match env_get_builtin(\"{var}_absent\"):\n        Some(_): print(\"unexpected\")\n        None: print(\"is-none\")\n"
+        "fn main(world: World):\n    env_set_builtin(world, \"{var}\", \"v42\")\n    match env_get_builtin(world, \"{var}\"):\n        Some(v): print(\"{{v}}\")\n        None: print(\"missing\")\n    match env_get_builtin(world, \"{var}_absent\"):\n        Some(_): print(\"unexpected\")\n        None: print(\"is-none\")\n"
     );
     let (run, _) = check_parity("env_roundtrip", &source);
     assert_eq!(run.status.code(), Some(0));
@@ -264,7 +264,7 @@ fn parity_config_get() {
     std::fs::write(&file, "# comment\n\nhost = example.com\nport=8080\n").expect("seed config");
     let lit = file.to_string_lossy().replace('\\', "\\\\");
     let source = format!(
-        "fn main():\n    match config_get_builtin(\"{lit}\", \"port\"):\n        Ok(v): print(\"{{v}}\")\n        Err(e): print(\"err\")\n    match config_get_builtin(\"{lit}\", \"nope\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(e): print(\"{{e}}\")\n    match config_get_builtin(\"{lit}-absent\", \"k\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n"
+        "fn main(world: World):\n    match config_get_builtin(world, \"{lit}\", \"port\"):\n        Ok(v): print(\"{{v}}\")\n        Err(e): print(\"err\")\n    match config_get_builtin(world, \"{lit}\", \"nope\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(e): print(\"{{e}}\")\n    match config_get_builtin(world, \"{lit}-absent\", \"k\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n"
     );
     let (run, _) = check_parity("config", &source);
     assert_eq!(run.status.code(), Some(0));
@@ -289,14 +289,14 @@ fn parity_dotenv_load() {
     .expect("seed dotenv");
     let lit = file.to_string_lossy().replace('\\', "\\\\");
     let source = format!(
-        "fn main():\n    match dotenv_load_builtin(\"{lit}\"):\n        Ok(n): print(\"{{n}}-\")\n        Err(e): print(\"err\")\n    match env_get_builtin(\"{var_a}\"):\n        Some(v): print(\"{{v}}-\")\n        None: print(\"missing-\")\n    match env_get_builtin(\"{var_b}\"):\n        Some(v): print(\"{{v}}\")\n        None: print(\"missing\")\n"
+        "fn main(world: World):\n    match dotenv_load_builtin(world, \"{lit}\"):\n        Ok(n): print(\"{{n}}-\")\n        Err(e): print(\"err\")\n    match env_get_builtin(world, \"{var_a}\"):\n        Some(v): print(\"{{v}}-\")\n        None: print(\"missing-\")\n    match env_get_builtin(world, \"{var_b}\"):\n        Some(v): print(\"{{v}}\")\n        None: print(\"missing\")\n"
     );
     let (run, _) = check_parity("dotenv", &source);
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "2-hello-world");
     let (run2, _) = check_parity(
         "dotenv_missing",
-        "fn main():\n    match dotenv_load_builtin(\"definitely-not-here-hostio.env\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n",
+        "fn main(world: World):\n    match dotenv_load_builtin(world, \"definitely-not-here-hostio.env\"):\n        Ok(_): print(\"unexpected-ok\")\n        Err(_): print(\"is-err\")\n",
     );
     assert_eq!(run2.status.code(), Some(0));
     assert_eq!(stdout(&run2), "is-err");
@@ -309,7 +309,7 @@ fn parity_dotenv_load() {
 fn parity_log_emit() {
     let (run, run_vm) = check_parity(
         "log_emit",
-        "fn main():\n    log_emit_builtin(\"info\", \"hello-log\")\n    log_emit_builtin(\"warn\", \"careful\")\n    print(\"logged\")\n",
+        "fn main(world: World):\n    log_emit_builtin(world, \"info\", \"hello-log\")\n    log_emit_builtin(world, \"warn\", \"careful\")\n    print(\"logged\")\n",
     );
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "logged");
@@ -324,7 +324,7 @@ fn parity_log_emit() {
 
 #[test]
 fn parity_db_full_crud() {
-    let source = "fn main():\n    match db_open_builtin(\":memory:\"):\n        Ok(id):\n            match db_exec_builtin(id, \"CREATE TABLE t (name TEXT, age INT)\", \"[]\"):\n                Ok(_): print(\"created-\")\n                Err(e): print(\"create-err-\")\n            match db_exec_builtin(id, \"INSERT INTO t VALUES (?, ?)\", \"[\\\"Alice\\\", 30]\"):\n                Ok(n): print(\"{n}-\")\n                Err(e): print(\"insert-err-\")\n            match db_query_builtin(id, \"SELECT name, age FROM t WHERE age > ?\", \"[18]\"):\n                Ok(rows):\n                    for r in rows:\n                        print(\"{r}-\")\n                Err(e): print(\"query-err-\")\n            match db_close_builtin(id):\n                Ok(_): print(\"closed\")\n                Err(e): print(\"close-err\")\n        Err(e): print(\"open-err\")\n";
+    let source = "fn main(world: World):\n    match db_open_builtin(world, \":memory:\"):\n        Ok(id):\n            match db_exec_builtin(world, id, \"CREATE TABLE t (name TEXT, age INT)\", \"[]\"):\n                Ok(_): print(\"created-\")\n                Err(e): print(\"create-err-\")\n            match db_exec_builtin(world, id, \"INSERT INTO t VALUES (?, ?)\", \"[\\\"Alice\\\", 30]\"):\n                Ok(n): print(\"{n}-\")\n                Err(e): print(\"insert-err-\")\n            match db_query_builtin(world, id, \"SELECT name, age FROM t WHERE age > ?\", \"[18]\"):\n                Ok(rows):\n                    for r in rows:\n                        print(\"{r}-\")\n                Err(e): print(\"query-err-\")\n            match db_close_builtin(world, id):\n                Ok(_): print(\"closed\")\n                Err(e): print(\"close-err\")\n        Err(e): print(\"open-err\")\n";
     let (run, _) = check_parity("db_crud", source);
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "created-1-[\"Alice\", 30]-closed");
@@ -333,7 +333,7 @@ fn parity_db_full_crud() {
 #[test]
 fn parity_db_errors() {
     // Every misuse shape answers `Err` (exit 0, tag printed) — never a trap.
-    let source = "fn main():\n    match db_open_builtin(\":memory:\"):\n        Ok(id):\n            match db_exec_builtin(id, \"NOT SQL\", \"[]\"):\n                Ok(_): print(\"A-unexpected-\")\n                Err(_): print(\"A-err-\")\n            match db_exec_builtin(999, \"SELECT 1\", \"[]\"):\n                Ok(_): print(\"B-unexpected-\")\n                Err(e): print(\"{e}-\")\n            match db_query_builtin(999, \"SELECT 1\", \"[]\"):\n                Ok(_): print(\"C-unexpected-\")\n                Err(e): print(\"{e}-\")\n            match db_exec_builtin(id, \"SELECT 1\", \"not-json\"):\n                Ok(_): print(\"D-unexpected-\")\n                Err(e): print(\"{e}-\")\n            match db_close_builtin(id):\n                Ok(_):\n                    match db_close_builtin(id):\n                        Ok(_): print(\"E-unexpected\")\n                        Err(e): print(\"{e}\")\n                Err(e): print(\"first-close-failed\")\n        Err(e): print(\"open-err\")\n";
+    let source = "fn main(world: World):\n    match db_open_builtin(world, \":memory:\"):\n        Ok(id):\n            match db_exec_builtin(world, id, \"NOT SQL\", \"[]\"):\n                Ok(_): print(\"A-unexpected-\")\n                Err(_): print(\"A-err-\")\n            match db_exec_builtin(world, 999, \"SELECT 1\", \"[]\"):\n                Ok(_): print(\"B-unexpected-\")\n                Err(e): print(\"{e}-\")\n            match db_query_builtin(world, 999, \"SELECT 1\", \"[]\"):\n                Ok(_): print(\"C-unexpected-\")\n                Err(e): print(\"{e}-\")\n            match db_exec_builtin(world, id, \"SELECT 1\", \"not-json\"):\n                Ok(_): print(\"D-unexpected-\")\n                Err(e): print(\"{e}-\")\n            match db_close_builtin(world, id):\n                Ok(_):\n                    match db_close_builtin(world, id):\n                        Ok(_): print(\"E-unexpected\")\n                        Err(e): print(\"{e}\")\n                Err(e): print(\"first-close-failed\")\n        Err(e): print(\"open-err\")\n";
     let (run, _) = check_parity("db_errors", source);
     assert_eq!(run.status.code(), Some(0));
     // Handles start at 1 in a fresh process, so the double-closed id
@@ -397,7 +397,7 @@ fn parity_http_client_against_harness() {
     // then run-vm — sequential, so ordering is deterministic).
     let (port, served) = serve_harness(6);
     let source = format!(
-        "fn main():\n    match http_send_builtin(\"GET\", \"http://127.0.0.1:{port}/hi\", [], \"\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"get-err-\")\n    match http_send_builtin(\"POST\", \"http://127.0.0.1:{port}/echo\", [], \"ping\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"post-err-\")\n    match http_send_builtin(\"GET\", \"http://127.0.0.1:{port}/missing\", [], \"\"):\n        Ok(b): print(\"{{b}}\")\n        Err(e): print(\"404-err\")\n"
+        "fn main(world: World):\n    match http_send_builtin(world, \"GET\", \"http://127.0.0.1:{port}/hi\", [], \"\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"get-err-\")\n    match http_send_builtin(world, \"POST\", \"http://127.0.0.1:{port}/echo\", [], \"ping\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"post-err-\")\n    match http_send_builtin(world, \"GET\", \"http://127.0.0.1:{port}/missing\", [], \"\"):\n        Ok(b): print(\"{{b}}\")\n        Err(e): print(\"404-err\")\n"
     );
     let (run, _) = check_parity("http_client", &source);
     served.join().ok();
@@ -409,7 +409,7 @@ fn parity_http_client_against_harness() {
 fn parity_http_refusals() {
     let port = free_port();
     let source = format!(
-        "fn main():\n    match http_send_builtin(\"GET\", \"https://127.0.0.1:{port}/\", [], \"\"):\n        Ok(_): print(\"A-unexpected-\")\n        Err(e): print(\"{{e}}-\")\n    match http_send_builtin(\"GET\", \"http://127.0.0.1:{port}/\", [], \"\"):\n        Ok(_): print(\"B-unexpected-\")\n        Err(e): print(\"{{e}}\")\n"
+        "fn main(world: World):\n    match http_send_builtin(world, \"GET\", \"https://127.0.0.1:{port}/\", [], \"\"):\n        Ok(_): print(\"A-unexpected-\")\n        Err(e): print(\"{{e}}-\")\n    match http_send_builtin(world, \"GET\", \"http://127.0.0.1:{port}/\", [], \"\"):\n        Ok(_): print(\"B-unexpected-\")\n        Err(e): print(\"{{e}}\")\n"
     );
     let (run, _) = check_parity("http_refusals", &source);
     assert_eq!(run.status.code(), Some(0));
@@ -433,7 +433,7 @@ fn parity_http_server_lifecycle() {
     // handle → immediate Unit): no tasks, no blocking, both paths.
     let (run, _) = check_parity(
         "http_lifecycle",
-        "fn main():\n    match http_server_listen(0):\n        Ok(srv):\n            http_server_register_route(srv, \"GET\", \"/hi\", \"h\")\n            http_server_shutdown(srv)\n            http_server_serve_loop(srv)\n            print(\"ok\")\n        Err(e): print(\"listen-err\")\n",
+        "fn main(world: World):\n    match http_server_listen(world, 0):\n        Ok(srv):\n            http_server_register_route(world, srv, \"GET\", \"/hi\", \"h\")\n            http_server_shutdown(world, srv)\n            http_server_serve_loop(world, srv)\n            print(\"ok\")\n        Err(e): print(\"listen-err\")\n",
     );
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "ok");
@@ -441,7 +441,7 @@ fn parity_http_server_lifecycle() {
 
 fn server_source(port: u16) -> String {
     format!(
-        "fn hello_handler(body: String) -> String:\n    \"hello\"\n\nfn echo_handler(body: String) -> String:\n    body\n\nfn main():\n    match http_server_listen({port}):\n        Ok(srv):\n            http_server_register_route(srv, \"GET\", \"/hi\", \"hello_handler\")\n            http_server_register_route(srv, \"POST\", \"/echo\", \"echo_handler\")\n            http_server_serve_loop(srv)\n        Err(e):\n            panic(\"listen failed\")\n"
+        "fn hello_handler(body: String) -> String:\n    \"hello\"\n\nfn echo_handler(body: String) -> String:\n    body\n\nfn main(world: World):\n    match http_server_listen(world, {port}):\n        Ok(srv):\n            http_server_register_route(world, srv, \"GET\", \"/hi\", \"hello_handler\")\n            http_server_register_route(world, srv, \"POST\", \"/echo\", \"echo_handler\")\n            http_server_serve_loop(world, srv)\n        Err(e):\n            panic(\"listen failed\")\n"
     )
 }
 
@@ -452,7 +452,7 @@ fn client_source(port: u16) -> String {
     // Bodies print raw and the harness pins the exact stdout instead —
     // byte-identical rigor without the unported builtin.
     format!(
-        "fn main():\n    match http_send_builtin(\"GET\", \"http://127.0.0.1:{port}/hi\", [], \"\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"get-err-\")\n    match http_send_builtin(\"POST\", \"http://127.0.0.1:{port}/echo\", [], \"ping\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"post-err-\")\n    match http_send_builtin(\"GET\", \"http://127.0.0.1:{port}/missing\", [], \"\"):\n        Ok(b): print(\"{{b}}\")\n        Err(e): print(\"404-err\")\n"
+        "fn main(world: World):\n    match http_send_builtin(world, \"GET\", \"http://127.0.0.1:{port}/hi\", [], \"\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"get-err-\")\n    match http_send_builtin(world, \"POST\", \"http://127.0.0.1:{port}/echo\", [], \"ping\"):\n        Ok(b): print(\"{{b}}-\")\n        Err(e): print(\"post-err-\")\n    match http_send_builtin(world, \"GET\", \"http://127.0.0.1:{port}/missing\", [], \"\"):\n        Ok(b): print(\"{{b}}\")\n        Err(e): print(\"404-err\")\n"
     )
 }
 
@@ -531,7 +531,7 @@ fn parity_task_refused_on_vm() {
     let path = write_source(
         &dir,
         "task_vm_refusal",
-        "task w():\n    print(\"\")\nfn main():\n    await w()\n",
+        "task w():\n    print(\"\")\nfn main(world: World):\n    await w()\n",
     );
     let path_str = path.to_string_lossy().to_string();
     let run = run_cli_in(&dir, &["run", &path_str]);
