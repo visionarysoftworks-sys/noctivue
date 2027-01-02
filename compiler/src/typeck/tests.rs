@@ -70,7 +70,7 @@ pulse doubled(counter: Counter) -> Int:
 surface CounterView(counter: Counter):
     button(label: "Add"):
         on tap [&mut counter](_event):
-            counter.value += 1
+            counter.value: counter.value + 1
 bind CounterView(Counter):
     window("Counter")
 "#;
@@ -608,7 +608,7 @@ model Form:
 surface View(form: Form):
     text_field(value: form.value, label: "Value"):
         on change [&mut form](change: TapEvent):
-            let later = await 1
+            let later: await 1
             form.value: change.value
 "#,
     );
@@ -632,7 +632,7 @@ surface View(form: Form):
 fn ui_event_handlers_record_unit_and_fallible_result_types() {
     let (module, sink) = typecheck_source_module(
         r#"import @ui
-enum UiError:
+state UiError:
     Failed
 surface View:
     button(label: "Unit"):
@@ -691,7 +691,7 @@ surface View:
     );
     let invalid_error = typecheck_source(
         r#"import @ui
-enum OtherError:
+state OtherError:
     Failed
 surface View:
     button(label: "Invalid"):
@@ -725,7 +725,7 @@ surface View:
 fn ui_event_handlers_reject_mixed_fallthrough_and_result_paths() {
     let sink = typecheck_source(
         r#"import @ui
-enum UiError:
+state UiError:
     Failed
 surface View:
     button(label: "Mixed"):
@@ -2235,23 +2235,16 @@ fn fixed_width_numeric_literals_are_contextually_typed_and_range_checked() {
 }
 
 #[test]
-fn typeck_task_registers_int_handle_and_checks() {
-    // Task calls yield `Int` handles; `await` degrades to `Unknown`;
-    // the body checks exactly like a Unit function (no errors here).
-    let src = "task w(x: Int):\n    x\nfn main():\n    let h = w(1)\n    await h\n";
-    let mut sink = DiagnosticSink::new();
-    let tokens = lexer::lex(src, &mut sink);
-    let program = parse(&tokens, &mut sink);
-    let program = resolve(program, &mut sink);
-    let module = typecheck(program, &mut sink);
-    assert!(!has_errors(&sink), "errors: {:?}", sink.diagnostics());
-    let task = module
-        .functions
-        .iter()
-        .find(|f| f.name == "w")
-        .expect("task `w` in module");
-    assert!(task.is_task, "task flag must be set");
-    assert_eq!(task.return_ty, Ty::Unit);
+fn legacy_task_declarations_are_rejected() {
+    let sink = typecheck_source("task work(x: Int):\n    x\n");
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0103")
+                && diagnostic.message.contains("legacy `task`")
+        }),
+        "the removed task declaration should be diagnosed: {:?}",
+        sink.diagnostics()
+    );
 }
 
 #[test]
@@ -2360,7 +2353,7 @@ fn typeck_rejects_assignment_to_immutable_constant() {
     assert!(
         sink.diagnostics().iter().any(|diagnostic| {
             diagnostic.code.as_deref() == Some("E0200")
-                && diagnostic.message.contains("immutable constant `LIMIT`")
+                && diagnostic.message.contains("immutable binding `LIMIT`")
         }),
         "assignment to immutable constant should be rejected: {:?}",
         sink.diagnostics()
