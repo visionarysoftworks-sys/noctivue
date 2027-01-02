@@ -1,0 +1,75 @@
+name: language-redesign-cutover-check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - language-redesign-implementation-cutover-20270102
+
+permissions:
+  contents: read
+
+jobs:
+  editor-and-docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.23.0
+          cache: npm
+          cache-dependency-path: |
+            editors/vscode/package-lock.json
+            website/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Noctivue CLI and language server
+        run: cargo build -p noct-cli -p noctivue-lsp
+
+      - name: Regenerate VS Code grammar and check for drift
+        run: |
+          cargo run -p compiler --bin gen_syntax_highlighting
+          git diff --exit-code -- editors/vscode/syntaxes/noctivue.tmLanguage.json
+
+      - name: Install VS Code extension dependencies
+        working-directory: editors/vscode
+        run: npm ci
+
+      - name: Check VS Code extension
+        working-directory: editors/vscode
+        run: npm run check
+
+      - name: Lint VS Code extension
+        working-directory: editors/vscode
+        run: npm run lint
+
+      - name: Audit VS Code theme scopes
+        working-directory: editors/vscode
+        run: npm run audit-theme
+
+      - name: Run VS Code extension tests
+        working-directory: editors/vscode
+        run: xvfb-run -a npm test
+
+      - name: Install documentation dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Typecheck documentation
+        working-directory: website
+        run: npm run typecheck
+
+      - name: Check executable documentation examples
+        working-directory: website
+        env:
+          NOCT_BIN: ../target/debug/noct
+        run: npm run check-examples
+
+      - name: Build documentation website
+        working-directory: website
+        run: npm run build

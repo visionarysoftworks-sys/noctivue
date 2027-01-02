@@ -106,6 +106,11 @@ suite('Noctivue extension', () => {
     }
     assert.ok(!('Noctivue trait' in snippets), 'obsolete trait snippet remains');
     assert.ok(!('Noctivue impl' in snippets), 'obsolete impl snippet remains');
+
+    const languageConfig = JSON.parse(
+      fs.readFileSync(path.join(extension.extensionPath, 'language-configuration.json'), 'utf8')
+    ) as { comments?: { lineComment?: string } };
+    assert.strictEqual(languageConfig.comments?.lineComment, '#');
   });
 
   test('language client reaches running state', async function () {
