@@ -491,7 +491,7 @@ mod utf16_tests {
 
     #[test]
     fn semantic_tokens_distinguish_namespaces_members_and_memory_keywords() {
-        let text = "import @ui\nfn foo(owned x: Int):\n    ui.canvas.draw(x)\n    let ok = true\n";
+        let text = "import @ui\nderive foo(owned x: Int):\n    ui.canvas.draw(x)\n    let ok: true\n";
         let absolute = absolute_tokens(text);
         let token_at = |line: usize, needle: &str| -> Option<u32> {
             let line_text = text.lines().nth(line).expect("line");
@@ -506,9 +506,9 @@ mod utf16_tests {
         assert_eq!(token_at(0, "import"), Some(4));
         assert_eq!(token_at(0, "ui"), Some(0), "@ui is a namespace");
         assert_eq!(
-            token_at(1, "fn"),
+            token_at(1, "derive"),
             None,
-            "declaration keywords keep the grammar's keyword.other scope"
+            "derive keeps the grammar's keyword.other scope"
         );
         assert_eq!(token_at(1, "foo"), Some(2), "function definition");
         assert_eq!(token_at(1, "owned"), Some(10), "memory keyword");

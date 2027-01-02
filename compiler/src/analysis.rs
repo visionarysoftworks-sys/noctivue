@@ -2159,6 +2159,12 @@ pub fn get_completions(resolved: &Program) -> Vec<CompletionItem> {
     for kw in crate::lexer::meta::keywords()
         .iter()
         .map(|keyword| keyword.text)
+        .filter(|keyword| {
+            !matches!(
+                *keyword,
+                "enum" | "fn" | "impl" | "match" | "struct" | "trait" | "type" | "use" | "where"
+            )
+        })
         .chain(
             crate::lexer::meta::contextual_forms()
                 .iter()
@@ -3347,6 +3353,14 @@ mod tests {
             "layout",
         ] {
             assert!(labels.contains(form), "missing completion for {form}");
+        }
+        for removed in [
+            "enum", "fn", "impl", "match", "struct", "trait", "type", "use", "where",
+        ] {
+            assert!(
+                !labels.contains(removed),
+                "completion should not suggest removed syntax {removed}"
+            );
         }
     }
 

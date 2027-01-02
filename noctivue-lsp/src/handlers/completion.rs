@@ -491,7 +491,14 @@ fn ast_member_items(program: &Program, type_name: &str) -> Vec<CompletionItem> {
                     let payload: Vec<String> = variant
                         .fields
                         .iter()
-                        .map(ast::type_expr_to_string)
+                        .enumerate()
+                        .map(|(index, field)| {
+                            let ty = ast::type_expr_to_string(field);
+                            match variant.field_names.get(index).and_then(Option::as_deref) {
+                                Some(name) => format!("{name}: {ty}"),
+                                None => ty,
+                            }
+                        })
                         .collect();
                     items.push(variant_item(&variant.name, &payload, VariantStyle::Member));
                 }
@@ -564,7 +571,17 @@ fn variant_item(name: &str, payload: &[String], style: VariantStyle) -> Completi
         (VariantStyle::Member, true) => format!("{name}()"),
         (VariantStyle::Member, false) => format!("{name}({})", payload.join(", ")),
         (VariantStyle::Pattern, true) => name.to_string(),
-        (VariantStyle::Pattern, false) => format!("{name}()"),
+        (VariantStyle::Pattern, false) => {
+            let fields = payload
+                .iter()
+                .map(|field| match field.split_once(':') {
+                    Some((field_name, _)) => format!("{}: _", field_name.trim()),
+                    None => "_".to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{name}({fields})")
+        }
     };
     CompletionItem {
         label,
@@ -624,7 +641,7 @@ fn index_member_item(symbol: &noct_index::Symbol) -> CompletionItem {
     }
 }
 
-/// `Circle(Int, String)` → `["Int", "String"]`.
+/// `Circle(radius: Int, label: String)` → `["radius: Int", "label: String"]`.
 fn variant_payload(name: &str, signature: &str) -> Vec<String> {
     let Some(rest) = signature.strip_prefix(name) else {
         return Vec::new();
@@ -1010,7 +1027,26 @@ fn arm_completions(
 fn pattern_label(member_label: &str) -> String {
     match member_label.split_once('(') {
         Some((name, rest)) if rest == ")" => name.to_string(),
-        Some((name, _)) => format!("{name}()"),
+        Some((name, rest)) => {
+            let fields = rest
+                .strip_suffix(')')
+                .map(|inner| {
+                    split_top_level(inner, ',')
+                        .into_iter()
+                        .map(|field| match field.trim().split_once(':') {
+                            Some((field_name, _)) => format!("{}: _", field_name.trim()),
+                            None => "_".to_string(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            if fields.is_empty() {
+                format!("{name}()")
+            } else {
+                format!("{name}({fields})")
+            }
+        }
         None => member_label.to_string(),
     }
 }
@@ -1311,13 +1347,13 @@ mod tests {
         assert_eq!(context.partial, "Re");
 
         // Not a member context.
-        assert!(member_context("let x = 1", 9).is_none());
+        assert!(member_context("let x: 1", 8).is_none());
         assert!(member_context("a + b", 5).is_none());
     }
 
     #[test]
     fn annotation_lookup_prefers_the_nearest_binding_before_the_cursor() {
-        let source = "fn paint(user: User):\n    let user: Admin = Admin {}\n    user.\n";
+        let source = "derive paint(user: User):\n    let user: Admin <- Admin {}\n    user.\n";
         let program = compiler::analysis::parse_resolved(source);
         let offset = source.find("user.").expect("member use");
         assert_eq!(
@@ -1325,7 +1361,7 @@ mod tests {
             Some("Admin")
         );
         // Before the second binding the parameter wins.
-        let offset = source.find("fn paint").expect("function line") + 3;
+        let offset = source.find("derive paint").expect("function line") + 6;
         assert_eq!(
             annotation_type(&program, "user", offset).as_deref(),
             Some("User")
@@ -1334,20 +1370,23 @@ mod tests {
 
     #[test]
     fn variant_payload_splits_top_level_types() {
-        assert_eq!(variant_payload("Some", "Some(Int)"), vec!["Int"]);
         assert_eq!(
-            variant_payload("Pair", "Pair(Int, Option<String>)"),
-            vec!["Int", "Option<String>"]
+            variant_payload("Some", "Some(value: Int)"),
+            vec!["value: Int"]
+        );
+        assert_eq!(
+            variant_payload("Pair", "Pair(first: Int, second: Option<String>)"),
+            vec!["first: Int", "second: Option<String>"]
         );
         assert!(variant_payload("None", "None").is_empty());
     }
 
     #[test]
-    fn ast_members_include_fields_variants_and_impl_methods() {
+    fn ast_members_include_fields_variants_and_extend_methods() {
         let source = concat!(
-            "struct Point:\n    x: Int\n    y: Int\n",
-            "enum Shape:\n    Circle(Int)\n    Empty\n",
-            "impl Point:\n    fn norm(self) -> Int:\n        1\n",
+            "archetype Point:\n    x: Int\n    y: Int\n",
+            "state Shape:\n    Circle(radius: Int)\n    Empty\n",
+            "extend Point:\n    norm() -> Int: 1\n",
         );
         let program = compiler::analysis::parse_resolved(source);
         let members = ast_member_items(&program, "Point");
@@ -1356,27 +1395,30 @@ mod tests {
         assert!(labels.contains(&"norm"), "impl methods: {labels:?}");
         let variants = ast_member_items(&program, "Shape");
         let labels: Vec<&str> = variants.iter().map(|item| item.label.as_str()).collect();
-        assert!(labels.contains(&"Circle(Int)"), "variants: {labels:?}");
+        assert!(
+            labels.contains(&"Circle(radius: Int)"),
+            "variants: {labels:?}"
+        );
         assert!(labels.contains(&"Empty()"), "variants: {labels:?}");
     }
 
     #[test]
-    fn pattern_labels_drop_empty_payloads_and_hide_payload_types() {
+    fn pattern_labels_keep_named_payload_fields_and_hide_types() {
         assert_eq!(pattern_label("Empty()"), "Empty");
-        assert_eq!(pattern_label("Circle(Int)"), "Circle()");
+        assert_eq!(pattern_label("Circle(radius: Int)"), "Circle(radius: _)");
         assert_eq!(pattern_label("Bare"), "Bare");
     }
 
     #[test]
     fn return_type_reads_the_signature_tail() {
         assert_eq!(
-            return_type_from_signature("fn make() -> User").as_deref(),
+            return_type_from_signature("derive make() -> User").as_deref(),
             Some("User")
         );
         assert_eq!(
-            return_type_from_signature("fn find() -> Option<User>").as_deref(),
+            return_type_from_signature("shift find() -> Option<User>").as_deref(),
             Some("Option")
         );
-        assert!(return_type_from_signature("fn nothing()").is_none());
+        assert!(return_type_from_signature("derive nothing()").is_none());
     }
 }

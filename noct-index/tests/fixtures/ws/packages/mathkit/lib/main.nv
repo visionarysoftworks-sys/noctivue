@@ -3,8 +3,8 @@
 import mathkit::shapes
 
 /// Double a value.
-export fn double(value: Int) -> Int:
+derive double(value: Int) -> Int:
     value * 2
 
-fn private_double(value: Int) -> Int:
+private derive private_double(value: Int) -> Int:
     double(value)

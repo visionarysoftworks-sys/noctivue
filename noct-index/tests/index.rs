@@ -62,6 +62,7 @@ fn extracts_symbols_per_file() {
 
     let point = find_kind(&symbols, "Point", SymbolKind::Struct);
     assert!(point.exported);
+    assert_eq!(point.signature, "archetype Point");
     assert_eq!(point.doc.as_deref(), Some("A point in two dimensions."));
     let x = find_kind(&symbols, "x", SymbolKind::Field);
     assert_eq!(x.container.as_deref(), Some("Point"));
@@ -69,12 +70,14 @@ fn extracts_symbols_per_file() {
     find_kind(&symbols, "Circle", SymbolKind::Variant);
     find_kind(&symbols, "Empty", SymbolKind::Variant);
     find_kind(&symbols, "length", SymbolKind::Method);
-    find_kind(&symbols, "impl Point", SymbolKind::Impl);
-    find_kind(&symbols, "helpers", SymbolKind::Mod);
-    find_kind(&symbols, "bump", SymbolKind::Function);
+    assert_eq!(
+        find_kind(&symbols, "extend Point", SymbolKind::Impl).signature,
+        "extend Point"
+    );
 
     let area = find_kind(&symbols, "area", SymbolKind::Function);
     assert!(area.exported);
+    assert_eq!(area.signature, "derive area(side: Int) -> Int");
     assert_eq!(area.doc.as_deref(), Some("Area of a square."));
     let hidden = find_kind(&symbols, "hidden", SymbolKind::Function);
     assert!(!hidden.exported);
@@ -151,7 +154,6 @@ fn members_lists_children() {
     };
     assert_eq!(names("Point"), vec!["x", "y", "length"]);
     assert_eq!(names("Shape"), vec!["Circle", "Square", "Empty"]);
-    assert_eq!(names("helpers"), vec!["bump"]);
 }
 
 #[test]
@@ -220,7 +222,7 @@ fn update_file_returns_changed_file_and_importers() {
     );
 
     let mut source = fs::read_to_string(&shapes).expect("read shapes");
-    source.push_str("\n/// Extra helper.\nexport fn extra() -> Int:\n    1\n");
+    source.push_str("\n/// Extra helper.\nderive extra() -> Int:\n    1\n");
     fs::write(&shapes, source).expect("write shapes");
 
     let changed = index.update_file(&shapes);
@@ -357,7 +359,7 @@ fn reconcile_reparses_only_changed_file_and_drops_deleted() {
     let app_main = canonical(&workspace.join("packages/app/lib/main.nv"));
 
     let mut source = fs::read_to_string(&shapes).expect("read shapes");
-    source.push_str("\n/// Extra helper.\nexport fn extra() -> Int:\n    1\n");
+    source.push_str("\n/// Extra helper.\nderive extra() -> Int:\n    1\n");
     fs::write(&shapes, source).expect("write shapes");
     fs::remove_file(&format).expect("delete format");
 

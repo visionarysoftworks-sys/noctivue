@@ -1,34 +1,27 @@
 //! Shape records and helpers.
 
 /// A point in two dimensions.
-export struct Point:
+archetype Point:
     /// Horizontal position.
     x: Int
     /// Vertical position.
     y: Int
 
 /// A closed shape.
-export enum Shape:
+state Shape:
     Circle(Int)
     Square(Int)
     Empty()
 
 /// Manhattan length of a point.
-impl Point:
+extend Point:
     /// Sum of the coordinates.
-    fn length() -> Int:
+    length() -> Int:
         self.x + self.y
 
 /// Area of a square.
-export fn area(side: Int) -> Int:
+derive area(side: Int) -> Int:
     side * side
 
-fn hidden() -> Int:
+private derive hidden() -> Int:
     0
-
-// The parser currently consumes two colons for a `mod` block: one in
-// `parse_mod_decl` and one in `parse_colon_block`. Writing both keeps this
-// fixture analyzer-clean while still exercising `ModDecl`.
-mod helpers: :
-    fn bump(value: Int) -> Int:
-        value + 1

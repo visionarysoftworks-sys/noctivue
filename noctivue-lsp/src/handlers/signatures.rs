@@ -327,8 +327,8 @@ fn parameter(label: String) -> ParameterInformation {
     }
 }
 
-/// Index symbol → signature, from its recorded one-line rendering
-/// (`fn double(value: Int) -> Int`).
+/// Index symbol → call signature, from its recorded one-line rendering
+/// (`derive double(value: Int) -> Int`).
 fn signature_from_index_symbol(symbol: &noct_index::Symbol) -> Option<ResolvedSignature> {
     if !matches!(
         symbol.kind,
@@ -339,12 +339,11 @@ fn signature_from_index_symbol(symbol: &noct_index::Symbol) -> Option<ResolvedSi
     ) {
         return None;
     }
-    let signature = symbol
-        .signature
-        .trim()
-        .strip_prefix("fn ")
-        .or_else(|| symbol.signature.trim().strip_prefix("task "))
-        .unwrap_or(symbol.signature.trim());
+    let signature = symbol.signature.trim();
+    let signature = ["derive ", "shift ", "pulse ", "surface ", "task ", "fn "]
+        .iter()
+        .find_map(|prefix| signature.strip_prefix(prefix))
+        .unwrap_or(signature);
     let open = signature.find('(')?;
     let close = matching_paren(signature, open)?;
     if close < open {
@@ -448,5 +447,22 @@ mod tests {
         assert_eq!(nearest_open_paren(text, text.len()), Some(5));
         let text = "outer(inner(1))";
         assert_eq!(nearest_open_paren(text, text.len()), None);
+    }
+
+    #[test]
+    fn indexed_redesigned_roles_are_hidden_from_call_signature_labels() {
+        let symbol = noct_index::Symbol {
+            name: "answer".to_string(),
+            kind: noct_index::SymbolKind::Function,
+            path: std::path::PathBuf::new(),
+            span: compiler::diagnostics::Span { start: 0, end: 0 },
+            container: None,
+            signature: "derive answer(value: Int) -> Int".to_string(),
+            exported: true,
+            doc: None,
+        };
+        let signature = signature_from_index_symbol(&symbol).expect("indexed signature");
+        assert_eq!(signature.label, "answer(value: Int) -> Int");
+        assert_eq!(signature.parameters.len(), 1);
     }
 }

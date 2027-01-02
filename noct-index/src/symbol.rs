@@ -2,7 +2,7 @@
 //!
 //! Extraction is a pure, pre-link walk: it never renames or merges anything,
 //! so a symbol's `path` always names the file that declares it. Nested items
-//! (struct fields, enum variants, trait members, impl methods, module
+//! (archetype fields, state variants, contract members, extension methods, module
 //! contents) become separate symbols linked by `container`.
 
 use std::cmp::Ordering;
@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 
 use compiler::analysis::doc_comment_for;
 use compiler::ast::{
-    self, BareDecl, ExportAll, ExportAllExcept, FunctionSig, ImplBlock, ImportDecl, Item, Param,
-    Program, StaticDecl, Stmt, StructDecl, TaskDecl, TraitDecl, TypeExpr,
+    self, BareDecl, ExportAll, ExportAllExcept, FunctionDecl, FunctionEffect, FunctionSig,
+    ImplBlock, ImportDecl, Item, Param, Program, StaticDecl, Stmt, StructDecl, TaskDecl, TraitDecl,
+    TypeExpr,
 };
 use compiler::diagnostics::Span;
 use serde::{Deserialize, Serialize};
@@ -23,25 +24,25 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SymbolKind {
-    /// A function (`fn`, or an unclassified bare declaration that looks like one).
+    /// A `derive`/`shift` function or an unclassified bare declaration.
     Function,
     /// A typed component surface.
     Component,
     /// A concurrent task (`task`).
     Task,
-    /// A struct type.
+    /// An archetype type.
     Struct,
     /// A struct field.
     Field,
-    /// An enum type.
+    /// A state type.
     Enum,
     /// An enum variant.
     Variant,
-    /// A trait.
+    /// A contract.
     Trait,
-    /// A method in an `impl` block or a trait member.
+    /// A method in an `extend` block or a contract member.
     Method,
-    /// An `impl` block (named `impl Type` or `impl Trait for Type`).
+    /// An `extend` block (named `extend Type` or `extend Type with Contract`).
     Impl,
     /// A constant.
     Const,
@@ -84,8 +85,8 @@ impl SymbolKind {
 /// One named declaration in one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Symbol {
-    /// Declared name. Impl blocks use their rendered header instead
-    /// (`impl Point`), because they have no identifier of their own.
+    /// Declared name. Extensions use their rendered header instead
+    /// (`extend Point`), because they have no identifier of their own.
     pub name: String,
     /// What kind of declaration this is.
     pub kind: SymbolKind,
@@ -93,13 +94,13 @@ pub struct Symbol {
     pub path: PathBuf,
     /// Byte span of the whole declaration in that file.
     pub span: Span,
-    /// Enclosing declaration name (struct for fields, enum for variants,
-    /// type for impl methods, module for nested items).
+    /// Enclosing declaration name (archetype for fields, state for variants,
+    /// type for extension methods, module for nested items).
     pub container: Option<String>,
-    /// Compact one-line rendering, e.g. `fn area(side: Int) -> Int`.
+    /// Compact one-line rendering, e.g. `derive area(side: Int) -> Int`.
     pub signature: String,
-    /// True when the declaration is under an `export` wrapper (or is itself a
-    /// re-export).
+    /// True when the declaration is visible to importers (the default unless
+    /// it is `private`).
     pub exported: bool,
     /// Consecutive `///` doc comment immediately above the declaration.
     pub doc: Option<String>,
@@ -138,13 +139,21 @@ fn walk_items(
 ) {
     for item in items {
         match item {
-            Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => walk_items(
+            Item::Export(inner) | Item::Public(inner) => walk_items(
                 out,
                 path,
                 source,
                 std::slice::from_ref(inner.as_ref()),
                 container,
                 true,
+            ),
+            Item::Private(inner) => walk_items(
+                out,
+                path,
+                source,
+                std::slice::from_ref(inner.as_ref()),
+                container,
+                false,
             ),
             Item::BareDecl(decl) => push(
                 out,
@@ -164,7 +173,7 @@ fn walk_items(
                 SymbolKind::Function,
                 decl.span.clone(),
                 container,
-                function_signature("fn", &decl.name, &decl.params, decl.return_ty.as_ref()),
+                function_decl_signature(decl),
                 exported,
                 source,
             ),
@@ -222,12 +231,23 @@ fn walk_items(
                     SymbolKind::Enum,
                     decl.span.clone(),
                     container,
-                    format!("enum {}", decl.name),
+                    format!("state {}", decl.name),
                     exported,
                     source,
                 );
                 for variant in &decl.variants {
-                    let payload: Vec<String> = variant.fields.iter().map(type_string).collect();
+                    let payload: Vec<String> = variant
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .map(|(index, field)| {
+                            let ty = type_string(field);
+                            match variant.field_names.get(index).and_then(Option::as_deref) {
+                                Some(name) => format!("{name}: {ty}"),
+                                None => ty,
+                            }
+                        })
+                        .collect();
                     push(
                         out,
                         path,
@@ -250,11 +270,7 @@ fn walk_items(
                 SymbolKind::Other,
                 alias.span.clone(),
                 container,
-                format!(
-                    "alias {}: {}",
-                    alias.name,
-                    type_string(&alias.target)
-                ),
+                format!("alias {}: {}", alias.name, type_string(&alias.target)),
                 exported,
                 source,
             ),
@@ -316,7 +332,7 @@ fn push_struct(
         SymbolKind::Struct,
         decl.span.clone(),
         container,
-        format!("struct {}", decl.name),
+        format!("archetype {}", decl.name),
         exported,
         source,
     );
@@ -350,7 +366,7 @@ fn push_trait(
         SymbolKind::Trait,
         decl.span.clone(),
         container,
-        format!("trait {}", decl.name),
+        format!("contract {}", decl.name),
         exported,
         source,
     );
@@ -379,8 +395,8 @@ fn push_impl(
 ) {
     let type_name = type_string(&block.ty);
     let header = match &block.for_trait {
-        Some(trait_ty) => format!("impl {} for {}", type_string(trait_ty), type_name),
-        None => format!("impl {}", type_name),
+        Some(trait_ty) => format!("extend {} with {}", type_name, type_string(trait_ty)),
+        None => format!("extend {}", type_name),
     };
     push(
         out,
@@ -401,12 +417,7 @@ fn push_impl(
             SymbolKind::Method,
             method.span.clone(),
             Some(type_name.as_str()),
-            function_signature(
-                "fn",
-                &method.name,
-                &method.params,
-                method.return_ty.as_ref(),
-            ),
+            function_signature("", &method.name, &method.params, method.return_ty.as_ref()),
             exported,
             source,
         );
@@ -421,12 +432,7 @@ fn push_static(
     container: Option<&str>,
     exported: bool,
 ) {
-    let header = format!(
-        "static {}{}: {}",
-        if decl.mutable { "mut " } else { "" },
-        decl.name,
-        type_string(&decl.ty)
-    );
+    let header = format!("static {}: {}", decl.name, type_string(&decl.ty));
     push(
         out,
         path,
@@ -524,7 +530,7 @@ fn walk_mod_stmts(
                 SymbolKind::Function,
                 decl.span.clone(),
                 Some(container),
-                function_signature("fn", &decl.name, &decl.params, decl.return_ty.as_ref()),
+                function_decl_signature(decl),
                 exported,
                 source,
             ),
@@ -583,7 +589,11 @@ fn function_signature(
     params: &[Param],
     return_ty: Option<&TypeExpr>,
 ) -> String {
-    let mut signature = format!("{keyword} {name}({})", params_string(params));
+    let mut signature = if keyword.is_empty() {
+        format!("{name}({})", params_string(params))
+    } else {
+        format!("{keyword} {name}({})", params_string(params))
+    };
     if let Some(ty) = return_ty {
         signature.push_str(" -> ");
         signature.push_str(&type_string(ty));
@@ -591,12 +601,21 @@ fn function_signature(
     signature
 }
 
+fn function_decl_signature(decl: &FunctionDecl) -> String {
+    let keyword = match decl.effect {
+        FunctionEffect::Pure => "derive",
+        FunctionEffect::Effectful => "shift",
+        FunctionEffect::Unspecified => "",
+    };
+    function_signature(keyword, &decl.name, &decl.params, decl.return_ty.as_ref())
+}
+
 fn task_signature(decl: &TaskDecl) -> String {
     format!("task {}({})", decl.name, params_string(&decl.params))
 }
 
 fn trait_member_signature(member: &FunctionSig) -> String {
-    let mut signature = format!("fn {}({})", member.name, params_string(&member.params));
+    let mut signature = format!("{}({})", member.name, params_string(&member.params));
     if let Some(ty) = &member.return_ty {
         signature.push_str(" -> ");
         signature.push_str(&type_string(ty));
@@ -627,6 +646,58 @@ fn bare_signature(decl: &BareDecl) -> String {
 
 fn type_string(ty: &TypeExpr) -> String {
     ast::type_expr_to_string(ty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbols_render_redesigned_declaration_forms() {
+        let source = concat!(
+            "archetype User:\n    name: String\n",
+            "state Color:\n    Red\n",
+            "contract Label:\n    label(value: Int) -> String\n",
+            "extend User with Label:\n",
+            "    label(value: Int) -> String: \"user\"\n",
+            "derive answer(value: Int) -> Int:\n    value\n",
+            "shift update():\n    print(\"ready\")\n",
+            "static counter: Int <- 0\n",
+        );
+        let program = compiler::analysis::parse_resolved(source);
+        let symbols = extract_symbols(Path::new("test.nv"), source, &program);
+        let signature_for = |name: &str, kind: SymbolKind| {
+            symbols
+                .iter()
+                .find(|symbol| symbol.name == name && symbol.kind == kind)
+                .map(|symbol| symbol.signature.as_str())
+                .unwrap_or_else(|| panic!("missing {kind:?} symbol {name:?}"))
+        };
+
+        assert_eq!(signature_for("User", SymbolKind::Struct), "archetype User");
+        assert_eq!(signature_for("Color", SymbolKind::Enum), "state Color");
+        assert_eq!(signature_for("Label", SymbolKind::Trait), "contract Label");
+        assert_eq!(
+            signature_for("extend User with Label", SymbolKind::Impl),
+            "extend User with Label"
+        );
+        assert_eq!(
+            signature_for("label", SymbolKind::Method),
+            "label(value: Int) -> String"
+        );
+        assert_eq!(
+            signature_for("answer", SymbolKind::Function),
+            "derive answer(value: Int) -> Int"
+        );
+        assert_eq!(
+            signature_for("update", SymbolKind::Function),
+            "shift update()"
+        );
+        assert_eq!(
+            signature_for("counter", SymbolKind::Static),
+            "static counter: Int"
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

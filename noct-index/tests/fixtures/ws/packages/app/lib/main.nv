@@ -3,6 +3,6 @@
 import mathkit
 import textkit::format
 
-fn main():
-    let total = double(2)
+shift main():
+    let total: double(2)
     print(greet("noct"))

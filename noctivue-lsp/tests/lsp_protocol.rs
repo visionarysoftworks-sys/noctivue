@@ -359,7 +359,7 @@ fn current_language_symbols_and_keyword_completions_are_exposed() {
     assert!(init.get("error").is_none(), "initialize failed: {init}");
 
     let uri = "file:///c%3A/tmp/current-language.nv";
-    let src = "struct User:\n    name: String\n\nstatic mut counter: Int = 0\n\ntask refresh():\n    print(\"ready\")\n\nmain():\n    \n";
+    let src = "archetype User:\n    name: String\n\nstatic counter: Int <- 0\n\nshift refresh():\n    print(\"ready\")\n\nshift main():\n    \n";
     conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
     conn.send(
         &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"noctivue","version":1,"text":src}}})
@@ -372,7 +372,7 @@ fn current_language_symbols_and_keyword_completions_are_exposed() {
     let symbols = conn.recv_response(2);
     let symbols = serde_json::to_string(symbols.get("result").unwrap_or(&serde_json::Value::Null))
         .expect("serialize symbols");
-    for needle in ["User", "name", "counter", "static mut Int", "refresh"] {
+    for needle in ["User", "name", "counter", "static Int", "refresh"] {
         assert!(
             symbols.contains(needle),
             "document symbols missing {needle:?}: {symbols}"
@@ -404,6 +404,14 @@ fn current_language_symbols_and_keyword_completions_are_exposed() {
         assert!(
             completion.contains(keyword),
             "completion missing {keyword:?}: {completion}"
+        );
+    }
+    for removed in [
+        "fn", "struct", "enum", "match", "trait", "impl", "type", "use", "where",
+    ] {
+        assert!(
+            !completion.contains(&format!("\"label\":\"{removed}\"")),
+            "completion still suggests removed syntax {removed:?}: {completion}"
         );
     }
     let _ = child.kill();
@@ -965,7 +973,7 @@ fn watched_file_delete_removes_symbols_from_index() {
 // ── Context-sensitive features over the index ──────────────────────────────
 
 /// Two-package workspace for the context-sensitive tests: `mathkit` declares
-/// a struct, an enum, a trait and functions; `app` imports it while its OWN
+/// an archetype, a state, a contract and functions; `app` imports it while its OWN
 /// manifest declares nothing, so only the workspace index can see across the
 /// package boundary (same shape as `indexed_workspace`).
 fn feature_workspace(label: &str, app_source: &str) -> PathBuf {
@@ -995,21 +1003,24 @@ fn feature_workspace(label: &str, app_source: &str) -> PathBuf {
             .join("lib")
             .join("main.nv"),
         concat!(
-            "export struct Point:\n",
+            "archetype Point:\n",
             "    x: Int\n",
             "    y: Int\n",
             "\n",
-            "export enum Shape:\n",
-            "    Circle(Int)\n",
-            "    Square(Int, Int)\n",
+            "state Shape:\n",
+            "    Circle(radius: Int)\n",
+            "    Square(width: Int, height: Int)\n",
             "\n",
-            "export trait Area:\n",
+            "contract Area:\n",
             "    area(self) -> Int\n",
             "\n",
-            "export fn combine(first: Int, second: Int) -> Int:\n",
+            "extend Point with Area:\n",
+            "    area(self) -> Int: self.x + self.y\n",
+            "\n",
+            "derive combine(first: Int, second: Int) -> Int:\n",
             "    first + second\n",
             "\n",
-            "export fn double(value: Int) -> Int:\n",
+            "derive double(value: Int) -> Int:\n",
             "    value * 2\n",
         ),
     )
@@ -1056,7 +1067,7 @@ fn request_result(
 
 #[test]
 fn completion_after_member_access_lists_struct_fields() {
-    let app = "import mathkit\n\nmain():\n    let p: Point = Point { x: 1, y: 2 }\n    p.\n";
+    let app = "import mathkit\n\nshift main():\n    let p: Point <- Point { x: 1, y: 2 }\n    p.\n";
     let base = feature_workspace("completion", app);
     let (mut child, mut conn) = spawn_server();
     initialize_workspace(&mut conn, &base);
@@ -1075,7 +1086,7 @@ fn completion_after_member_access_lists_struct_fields() {
         }),
     );
     let text = serde_json::to_string(&result).unwrap_or_default();
-    for field in ["\"label\":\"x\"", "\"label\":\"y\""] {
+    for field in ["\"label\":\"x\"", "\"label\":\"y\"", "\"label\":\"area\""] {
         assert!(
             text.contains(field),
             "member completion missing {field}: {text}"
@@ -1152,7 +1163,7 @@ fn route_arm_completion_uses_qualified_state_variants() {
 
 #[test]
 fn import_path_completion_lists_indexed_packages() {
-    let app = "import \n\nmain():\n    print(\"hi\")\n";
+    let app = "import \n\nshift main():\n    print(\"hi\")\n";
     let base = feature_workspace("imports", app);
     let (mut child, mut conn) = spawn_server();
     initialize_workspace(&mut conn, &base);

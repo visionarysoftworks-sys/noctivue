@@ -451,8 +451,8 @@ impl Workspace {
 
     /// Members reachable through `type_name`, or `None` while the index is
     /// not ready: the type's own members (struct fields, enum variants,
-    /// impl methods, trait members) plus the members of every trait it
-    /// implements (`impl Trait for Type`).
+    /// extension methods, contract members) plus the members of every contract
+    /// it implements (`extend Type with Contract`).
     pub(crate) fn index_members_for_type(
         &self,
         type_name: &str,
@@ -461,17 +461,21 @@ impl Workspace {
         let index = guard.index.as_ref()?;
         let mut members: Vec<noct_index::Symbol> =
             index.members(type_name).into_iter().cloned().collect();
-        for symbol in index.symbols("impl ") {
-            let Some(rest) = symbol.name.strip_prefix("impl ") else {
+        for symbol in index.symbols("extend ") {
+            let Some(rest) = symbol.name.strip_prefix("extend ") else {
                 continue;
             };
-            let Some((trait_name, target)) = rest.split_once(" for ") else {
-                continue;
-            };
+            let (target, contract) = rest
+                .split_once(" with ")
+                .map_or((rest, None), |(target, contract)| {
+                    (target, Some(contract.trim()))
+                });
             if target.trim() != type_name {
                 continue;
             }
-            members.extend(index.members(trait_name).into_iter().cloned());
+            if let Some(contract) = contract {
+                members.extend(index.members(contract).into_iter().cloned());
+            }
         }
         members.sort_by(|a, b| {
             a.name
