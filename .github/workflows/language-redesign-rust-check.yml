@@ -1,0 +1,36 @@
+name: language-redesign-rust-check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - language-redesign-implementation-cutover-20270102
+
+permissions:
+  contents: read
+
+jobs:
+  rust-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test formatter
+        run: cargo test -p noct-fmt --quiet
+
+      - name: Test workspace index
+        run: cargo test -p noct-index --quiet
+
+      - name: Test language server
+        run: cargo test -p noctivue-lsp --quiet
+
+      - name: Test CLI formatter
+        run: cargo test -p noct-cli --test fmt_v2 --quiet
+
+      - name: Test legacy syntax diagnostics
+        run: cargo test -p compiler --test legacy_syntax_cutover --quiet
