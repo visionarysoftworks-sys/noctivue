@@ -168,7 +168,7 @@ fn async_shift_and_await_fail_closed_until_task_groups_are_lowered() {
     );
 
     let async_closure = typecheck_source(
-        "async shift launch():\n    let callback = \\[]() => await 1\n    1\n",
+        "async shift launch():\n    let callback: \\[]() => await 1\n    1\n",
     );
     assert!(
         async_closure
@@ -197,7 +197,12 @@ fn task_group_and_spawn_require_async_task_scope() {
     );
 
     let (module, valid_scope_but_unlowered) = typecheck_source_module(
-        "async shift work() -> Result<Int, String>: Ok(1)\nasync shift run():\n    task_group:\n        let child: spawn work()\n        await child?\n",
+        r#"async shift work() -> Result<Int, String>: Ok(1)
+async shift run():
+    task_group:
+        let child: spawn work()
+        await child?
+"#,
     );
     assert!(
         valid_scope_but_unlowered
@@ -263,11 +268,12 @@ fn async_calls_must_be_the_spawn_target() {
     );
 
     let nested = typecheck_source(
-        "async shift value() -> Int: 1\n\
-         async shift work(input: Int) -> Int: input\n\
-         async shift run():\n\
-             task_group:\n\
-                 let child: spawn work(value())\n",
+        r#"async shift value() -> Int: 1
+async shift work(input: Int) -> Int: input
+async shift run():
+    task_group:
+        let child: spawn work(value())
+"#,
     );
     assert!(
         nested
@@ -1962,8 +1968,7 @@ shift main():
 
 #[test]
 fn native_move_check_rejects_use_after_move() {
-    let src =
-        "fn main():\n    let values = [42]\n    let moved = values\n    let first = values[0]\n";
+    let src = "shift main():\n    let values: [42]\n    let moved: values\n    let first: values[0]\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -1980,7 +1985,7 @@ fn native_move_check_rejects_use_after_move() {
 
 #[test]
 fn move_check_forks_if_arms_and_merges_moved_state() {
-    let src = "fn choose(flag: Bool):\n    let value = [42]\n    if flag:\n        let moved = value\n    else:\n        let moved = value\n";
+    let src = "derive choose(flag: Bool):\n    let value: [42]\n    if flag:\n        let moved: value\n    else:\n        let moved: value\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -1995,7 +2000,7 @@ fn move_check_forks_if_arms_and_merges_moved_state() {
         sink.diagnostics()
     );
 
-    let src = "fn choose(flag: Bool):\n    let value = [42]\n    if flag:\n        let moved = value\n    let first = value[0]\n";
+    let src = "derive choose(flag: Bool):\n    let value: [42]\n    if flag:\n        let moved: value\n    let first: value[0]\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2012,7 +2017,7 @@ fn move_check_forks_if_arms_and_merges_moved_state() {
 
 #[test]
 fn move_check_allows_reinitialization() {
-    let src = "fn main():\n    var value = [1]\n    let moved = value\n    value = [2]\n    let first = value[0]\n";
+    let src = "shift main():\n    var value: [1]\n    let moved: value\n    value: [2]\n    let first: value[0]\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2030,7 +2035,17 @@ fn move_check_allows_reinitialization() {
 
 #[test]
 fn move_check_copies_structs_with_only_copy_fields() {
-    let src = "struct Handle:\n    id: Int\n\nfn consume(value: Handle):\n    let id = value.id\n\nfn main():\n    let handle = Handle { id: 7 }\n    consume(handle)\n    let id = handle.id\n";
+    let src = r#"archetype Handle:
+    id: Int
+
+derive consume(value: Handle):
+    let id: value.id
+
+shift main():
+    let handle: Handle(id: 7)
+    consume(handle)
+    let id: handle.id
+"#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2048,8 +2063,7 @@ fn move_check_copies_structs_with_only_copy_fields() {
 
 #[test]
 fn foreign_calls_require_unsafe_blocks() {
-    let src =
-        "extern \"C\" fn foreign(value: Int) -> Int\nfn main():\n    let value = foreign(1)\n";
+    let src = "ffi:\n    foreign(value: Int) -> Int\n\nshift main():\n    let value: foreign(1)\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2063,7 +2077,7 @@ fn foreign_calls_require_unsafe_blocks() {
         sink.diagnostics()
     );
 
-    let src = "extern \"C\" fn foreign(value: Int) -> Int\nfn main():\n    unsafe:\n        let value = foreign(1)\n";
+    let src = "ffi:\n    foreign(value: Int) -> Int\n\nshift main():\n    unsafe:\n        let value: foreign(1)\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2080,8 +2094,12 @@ fn foreign_calls_require_unsafe_blocks() {
 }
 
 #[test]
-fn foreign_signatures_reject_aggregate_types() {
-    let src = "#[repr(C)]\nstruct CPair:\n    x: Int32\nextern \"C\" fn foreign(value: [Int]) -> Int\nextern \"C\" fn take_pair(value: CPair) -> Int\nextern \"C\" export fn return_pair() -> CPair:\n    CPair { x: 1 }\nfn main():\n    unsafe:\n        let value = foreign([1])\n";
+fn foreign_signatures_reject_managed_types() {
+    let src = r#"ffi:
+    foreign(value: [Int]) -> Int
+    derive return_managed() -> String:
+        "not allowed"
+"#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2091,21 +2109,21 @@ fn foreign_signatures_reject_aggregate_types() {
         sink.diagnostics()
             .iter()
             .any(|d| d.code.as_deref() == Some("E0207")),
-        "Noctivue aggregates must not cross the C ABI by value: {:?}",
+        "managed values must not cross the C ABI by value: {:?}",
         sink.diagnostics()
     );
     assert!(
         sink.diagnostics()
             .iter()
-            .any(|d| d.message.contains("aggregate values must") && d.message.contains("Ptr<T>")),
-        "C structs must be explicitly passed by pointer: {:?}",
+            .any(|d| d.message.contains("String") || d.message.contains("[Int]")),
+        "managed values must not cross the C ABI: {:?}",
         sink.diagnostics()
     );
 }
 
 #[test]
-fn repr_c_structs_reject_fields_without_a_supported_c_layout() {
-    let src = "#[repr(C)]\nstruct InvalidC:\n    text: String\nfn main():\n    return\n";
+fn c_layout_archetypes_reject_fields_without_a_supported_c_layout() {
+    let src = "archetype InvalidC:\n    layout: C\n    text: String\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2118,31 +2136,48 @@ fn repr_c_structs_reject_fields_without_a_supported_c_layout() {
                     .message
                     .contains("unsupported C layout type `String`")
         }),
-        "repr(C) must reject fields with non-C representations: {:?}",
+        "layout: C must reject fields with non-C representations: {:?}",
         sink.diagnostics()
     );
 }
 
 #[test]
-fn foreign_signatures_reject_unimplemented_abis() {
-    let src = "extern \"system\" fn foreign(value: Int) -> Int\nfn main():\n    unsafe:\n        let value = foreign(1)\n";
-    let mut sink = DiagnosticSink::new();
-    let tokens = lexer::lex(src, &mut sink);
-    let program = parse(&tokens, &mut sink);
-    let program = resolve(program, &mut sink);
-    let _module = typecheck(program, &mut sink);
+fn legacy_extern_abi_syntax_is_rejected() {
+    let sink = typecheck_source("extern \"system\" fn foreign(value: Int) -> Int\n");
     assert!(
         sink.diagnostics()
             .iter()
-            .any(|d| d.code.as_deref() == Some("E0101")),
-        "non-C foreign ABIs must be rejected: {:?}",
+            .any(|diagnostic| {
+                diagnostic.code.as_deref() == Some("E0103")
+                    && diagnostic.message.contains("legacy `extern`")
+            }),
+        "the removed extern ABI syntax must be rejected: {:?}",
         sink.diagnostics()
     );
 }
 
 #[test]
 fn exported_functions_are_preserved_and_reject_noctivue_strings() {
-    let src = "export fn module_api() -> String:\n    \"available to Noctivue modules\"\nextern \"C\" export fn add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn bad(value: String) -> String:\n    value\nextern \"C\" export fn signed8(value: Int8) -> Int8:\n    value\nextern \"C\" export fn unsigned16(value: UInt16) -> UInt16:\n    value\nextern \"C\" export fn signed32(value: Int32) -> Int32:\n    value\nextern \"C\" export fn float32(value: Float32) -> Float32:\n    value\nfn main():\n    let answer = add(20, 22)\n";
+    let src = r#"derive module_api() -> String:
+    "available to Noctivue modules"
+
+ffi:
+    derive add(a: Int, b: Int) -> Int:
+        a + b
+    derive bad(value: String) -> String:
+        value
+    derive signed8(value: Int8) -> Int8:
+        value
+    derive unsigned16(value: UInt16) -> UInt16:
+        value
+    derive signed32(value: Int32) -> Int32:
+        value
+    derive float32(value: Float32) -> Float32:
+        value
+
+shift main():
+    let answer: add(20, 22)
+"#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2194,7 +2229,7 @@ fn exported_functions_are_preserved_and_reject_noctivue_strings() {
 
 #[test]
 fn fixed_width_numeric_literals_are_contextually_typed_and_range_checked() {
-    let src = "fn narrow(value: Int8) -> Int8:\n    value\nfn main():\n    let lower: Int8 = -128\n    let sum: Int8 = 100 + 100\n    let fraction: Float32 = 1.5\n    let called = narrow(12)\n    let invalid: Int8 = 128\n";
+    let src = "derive narrow(value: Int8) -> Int8:\n    value\nshift main():\n    let lower: Int8 <- -128\n    let sum: Int8 <- 100 + 100\n    let fraction: Float32 <- 1.5\n    let called: narrow(12)\n    let invalid: Int8 <- 128\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2414,13 +2449,13 @@ shift main():
 
 #[test]
 fn typeck_capture_closure_and_generic_call_inference() {
-    let src = r#"fn identity<T>(x: T) -> T:
+    let src = r#"derive identity[T](x: T) -> T:
     x
 
-fn main():
-    let base = 40
-    let f = |x| base + x
-    let v = identity(2)
+shift main():
+    let base: 40
+    let f: \[base](x) => base + x
+    let v: identity(2)
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
@@ -2438,10 +2473,10 @@ fn main():
 
 #[test]
 fn redesigned_closures_require_explicit_outer_captures() {
-    let accepted = r#"fn main():
-    let base = 40
-    let unrelated = 7
-    let callback = \[base](value: Int, var step: Int) => base + value + step
+    let accepted = r#"shift main():
+    let base: 40
+    let unrelated: 7
+    let callback: \[base](value: Int, var step: Int) => base + value + step
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(accepted, &mut sink);
@@ -2468,9 +2503,9 @@ fn redesigned_closures_require_explicit_outer_captures() {
             crate::nir::instr::Instr::ClosureNew { captured, .. } if captured.len() == 1
         )));
 
-    let rejected = r#"fn main():
-    let base = 40
-    let callback = \value => base + value
+    let rejected = r#"shift main():
+    let base: 40
+    let callback: \value => base + value
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(rejected, &mut sink);
@@ -2489,13 +2524,13 @@ fn redesigned_closures_require_explicit_outer_captures() {
 #[test]
 fn safe_borrows_enforce_aliasing_moves_and_escape_rules() {
     let shared_borrows = typecheck_source(
-        r#"fn main():
-    var value = 1
-    let first = &value
-    let second = &value
-    let first_read = *first
-    let second_read = *second
-    value = 2
+        r#"shift main():
+    var value: 1
+    let first: &value
+    let second: &value
+    let first_read: *first
+    let second_read: *second
+    value: 2
 "#,
     );
     assert!(
@@ -2505,12 +2540,12 @@ fn safe_borrows_enforce_aliasing_moves_and_escape_rules() {
     );
 
     let forwarded_mutable_borrow = typecheck_source(
-        r#"fn increment(value: &mut Int):
-    *value = *value + 1
+        r#"shift increment(value: &mut Int):
+    *value: *value + 1
 
-fn main():
-    var value = 1
-    let reference = &mut value
+shift main():
+    var value: 1
+    let reference: &mut value
     increment(reference)
 "#,
     );
@@ -2521,11 +2556,11 @@ fn main():
     );
 
     let alias_conflict = typecheck_source(
-        r#"fn main():
-    var value = 1
-    let shared = &value
-    let exclusive = &mut value
-    let read = *shared
+        r#"shift main():
+    var value: 1
+    let shared: &value
+    let exclusive: &mut value
+    let read: *shared
 "#,
     );
     assert!(
@@ -2535,11 +2570,11 @@ fn main():
     );
 
     let conflict = typecheck_source(
-        r#"fn main():
-    var value = 1
-    let reference = &value
-    value = 2
-    let read = *reference
+        r#"shift main():
+    var value: 1
+    let reference: &value
+    value: 2
+    let read: *reference
 "#,
     );
     assert!(
@@ -2549,11 +2584,11 @@ fn main():
     );
 
     let move_conflict = typecheck_source(
-        r#"fn main():
-    let values = [1, 2]
-    let reference = &values
-    let moved = values
-    let read = *reference
+        r#"shift main():
+    let values: [1, 2]
+    let reference: &values
+    let moved: values
+    let read: *reference
 "#,
     );
     assert!(
@@ -2563,8 +2598,8 @@ fn main():
     );
 
     let local_escape = typecheck_source(
-        r#"fn escape() -> &Int:
-    var value = 1
+        r#"derive escape() -> &Int:
+    let value: 1
     &value
 "#,
     );
@@ -2575,7 +2610,7 @@ fn main():
     );
 
     let closure_escape = typecheck_source(
-        r#"fn make_reader(value: &Int) -> (() -> Int):
+        r#"derive make_reader(value: &Int) -> (() -> Int):
     \[&value]() => *value
 "#,
     );
@@ -2589,9 +2624,9 @@ fn main():
 #[test]
 fn raw_pointer_creation_is_explicit_and_unsafe() {
     let rejected = typecheck_source(
-        r#"fn main():
-    var value = 1
-    let pointer = &raw mut value
+        r#"shift main():
+    var value: 1
+    let pointer: &raw mut value
 "#,
     );
     assert!(
@@ -2601,10 +2636,10 @@ fn raw_pointer_creation_is_explicit_and_unsafe() {
     );
 
     let accepted = typecheck_source(
-        r#"fn main():
-    var value = 1
+        r#"shift main():
+    var value: 1
     unsafe:
-        let pointer = &raw mut value
+        let pointer: &raw mut value
 "#,
     );
     assert!(
@@ -2655,13 +2690,14 @@ derive invalid() -> Int:
 #[test]
 fn redesign_derive_rejects_mutable_static_access() {
     let src = r#"
-static mut hits: Int = 0
+static hits: Int <- 0
 
 derive read_hits() -> Int:
     hits
 
 shift update_hits():
-    hits = hits + 1
+    unsafe:
+        hits: hits + 1
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
