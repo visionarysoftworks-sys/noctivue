@@ -216,7 +216,7 @@ fn line_of(source: &str, offset: usize) -> usize {
 
 fn check_program(
     program: &Program,
-    variants: &HashSet<String>,
+    variants: &HashMap<String, Vec<String>>,
     source: &str,
     out: &mut Vec<Warning>,
 ) {
@@ -407,8 +407,10 @@ fn check_expr(
         Expr::StructLit(lit) => {
             for field in &lit.fields {
                 match field {
-                    compiler::ast::StructField::Named(_, value)
-                    | compiler::ast::StructField::Spread(value) => {
+                    compiler::ast::StructField::Named(_, value) => {
+                        check_expr(value, variants, source, out)
+                    }
+                    compiler::ast::StructField::Spread(value) => {
                         check_expr(value, variants, source, out)
                     }
                 }
