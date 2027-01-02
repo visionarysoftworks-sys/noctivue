@@ -1161,6 +1161,7 @@ fn collect_value_types(
     // Unknowns to resolve while rejecting concrete disagreements.
     let mut pending_phis: Vec<(ValueId, Vec<ValueId>)> = Vec::new();
     let mut pending_moves: Vec<(ValueId, ValueId)> = Vec::new();
+    let mut pending_field_sets: Vec<(ValueId, ValueId)> = Vec::new();
 
     for block in &nir_func.blocks {
         for (val_id, ty) in &block.params {
@@ -1262,6 +1263,8 @@ fn collect_value_types(
                 Instr::FieldSet { dst, obj, .. } => {
                     if let Some(ty) = types.get(obj).cloned() {
                         types.insert(*dst, ty);
+                    } else {
+                        pending_field_sets.push((*dst, *obj));
                     }
                 }
                 Instr::EnumTag { dst, .. } => {
@@ -1381,11 +1384,18 @@ fn collect_value_types(
     // reference never-defined values — genuinely malformed NIR (the
     // pre-check already filtered out-of-scope programs, so anything left
     // here is broken input, not a backend gap).
-    while !pending_phis.is_empty() || !pending_moves.is_empty() {
-        let before = pending_phis.len() + pending_moves.len();
+    while !pending_phis.is_empty() || !pending_moves.is_empty() || !pending_field_sets.is_empty() {
+        let before = pending_phis.len() + pending_moves.len() + pending_field_sets.len();
         pending_moves.retain(|(dst, src)| match types.get(src).cloned() {
             Some(src_ty) => {
                 types.insert(*dst, src_ty);
+                false
+            }
+            None => true,
+        });
+        pending_field_sets.retain(|(dst, obj)| match types.get(obj).cloned() {
+            Some(obj_ty) => {
+                types.insert(*dst, obj_ty);
                 false
             }
             None => true,
@@ -1423,13 +1433,19 @@ fn collect_value_types(
                  a merge must join same-typed values)"
             )));
         }
-        if pending_phis.len() + pending_moves.len() == before {
+        if pending_phis.len() + pending_moves.len() + pending_field_sets.len() == before {
             // No progress: genuinely unresolvable references (at least one
             // list is non-empty — that is the loop condition). Fail loudly
             // naming the first, never default.
             if let Some((dst, src)) = pending_moves.first() {
                 return Err(malformed(format!(
                     "Move to {dst} reads {src}, which is never defined \
+                     (malformed NIR — use before definition)"
+                )));
+            }
+            if let Some((dst, obj)) = pending_field_sets.first() {
+                return Err(malformed(format!(
+                    "FieldSet to {dst} reads object {obj}, whose type is never defined \
                      (malformed NIR — use before definition)"
                 )));
             }

@@ -214,6 +214,10 @@ impl ScrollState {
         } else {
             self.offset += self.velocity * seconds;
             self.velocity *= (-self.profile.friction * seconds).exp();
+            self.offset = self.offset.clamp(0.0, max_offset);
+            if self.offset <= 0.0 || self.offset >= max_offset || self.velocity.abs() < 0.5 {
+                self.velocity = 0.0;
+            }
         }
     }
 }
@@ -708,6 +712,26 @@ mod tests {
         state.offset = 700.0;
         state.set_metrics(400.0, 200.0);
         assert_eq!(state.offset, 200.0);
+    }
+
+    #[test]
+    fn momentum_stops_at_scroll_bounds_and_keeps_content_visible() {
+        let mut state = ScrollState::new(0, 1000.0, 100.0);
+        state.offset = 899.0;
+        state.velocity = 500.0;
+        for _ in 0..600 {
+            state.tick(0.016);
+        }
+        assert_eq!(state.offset, 900.0);
+        assert_eq!(state.velocity, 0.0);
+
+        state.offset = 1.0;
+        state.velocity = -500.0;
+        for _ in 0..600 {
+            state.tick(0.016);
+        }
+        assert_eq!(state.offset, 0.0);
+        assert_eq!(state.velocity, 0.0);
     }
 
     #[test]

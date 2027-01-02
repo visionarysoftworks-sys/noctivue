@@ -4,6 +4,30 @@ pub enum Selection {
     New,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeAdapter {
+    Win32,
+    Unsupported,
+}
+
+pub fn native_adapter_status() -> NativeAdapter {
+    if cfg!(windows) {
+        NativeAdapter::Win32
+    } else {
+        NativeAdapter::Unsupported
+    }
+}
+
+pub fn selection_adapter(selection: Selection) -> Option<NativeAdapter> {
+    match selection {
+        Selection::Legacy => None,
+        Selection::New => match native_adapter_status() {
+            NativeAdapter::Win32 => Some(NativeAdapter::Win32),
+            NativeAdapter::Unsupported => None,
+        },
+    }
+}
+
 pub fn parse_selector(args: &[String], command: &str) -> Result<(Selection, Vec<String>), String> {
     let mut selection = None;
     let mut remaining = Vec::with_capacity(args.len());
@@ -71,23 +95,34 @@ mod tests {
 
     #[test]
     fn rejects_missing_unknown_and_duplicate_selectors() {
-        assert!(
-            parse_selector(&strings(&["--ui-engine"]), "run")
-                .unwrap_err()
-                .contains("needs a value")
-        );
-        assert!(
-            parse_selector(&strings(&["--ui-engine", "future"]), "run")
-                .unwrap_err()
-                .contains("unknown UI engine")
-        );
-        assert!(
-            parse_selector(
-                &strings(&["--ui-engine", "legacy", "--ui-engine=new"]),
-                "run"
-            )
+        assert!(parse_selector(&strings(&["--ui-engine"]), "run")
             .unwrap_err()
-            .contains("only once")
-        );
+            .contains("needs a value"));
+        assert!(parse_selector(&strings(&["--ui-engine", "future"]), "run")
+            .unwrap_err()
+            .contains("unknown UI engine"));
+        assert!(parse_selector(
+            &strings(&["--ui-engine", "legacy", "--ui-engine=new"]),
+            "run"
+        )
+        .unwrap_err()
+        .contains("only once"));
+    }
+
+    #[test]
+    fn new_selection_has_no_adapter_on_non_windows_hosts() {
+        if cfg!(windows) {
+            assert_eq!(
+                selection_adapter(Selection::New),
+                Some(NativeAdapter::Win32)
+            );
+        } else {
+            assert_eq!(
+                selection_adapter(Selection::New),
+                None,
+                "the new engine must not silently fall back on unsupported hosts"
+            );
+        }
+        assert_eq!(selection_adapter(Selection::Legacy), None);
     }
 }

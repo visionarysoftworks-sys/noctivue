@@ -58,9 +58,9 @@ mod cmd_run_vm;
 mod cmd_test;
 mod cmd_vendor;
 mod cxx_shim;
-mod noctivue_link;
 mod foreign_runtime;
 mod manifest;
+mod noctivue_link;
 mod package_shims;
 mod registry;
 mod registry_catalog;
@@ -120,11 +120,18 @@ fn main() {
             .iter()
             .any(|arg| arg == "-h" || arg == "--help");
         if selection == ui_engine::Selection::New && !is_help {
-            eprintln!(
-                "noct {command}: the new UI engine is not available yet; \
-                 omit `--ui-engine new` to use the current engine"
-            );
-            process::exit(1);
+            match ui_engine::selection_adapter(selection) {
+                Some(ui_engine::NativeAdapter::Win32) => {
+                    std::env::set_var("NOCT_UI_ENGINE", "win32-new");
+                }
+                Some(ui_engine::NativeAdapter::Unsupported) | None => {
+                    eprintln!(
+                        "noct {command}: the new UI engine has no native adapter for this host; \
+                         omit `--ui-engine new` to use the current engine"
+                    );
+                    process::exit(1);
+                }
+            }
         }
         args.truncate(2);
         args.extend(command_args);

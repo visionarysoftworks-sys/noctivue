@@ -24,7 +24,26 @@ fn temp_dir() -> PathBuf {
 }
 
 #[test]
-fn new_engine_selection_fails_explicitly_without_legacy_fallback() {
+fn new_engine_selection_is_platform_gated_without_legacy_fallback() {
+    if cfg!(windows) {
+        let dir = temp_dir();
+        fs::write(dir.join("main.nv"), "main():\n    print(\"new-route\")\n").unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["run", "--ui-engine", "new", "main.nv"])
+            .current_dir(&dir)
+            .output()
+            .expect("run Windows new-engine route");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "Windows new-engine route should dispatch: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"new-route");
+        fs::remove_dir_all(dir).unwrap();
+        return;
+    }
+
     for args in [
         &["run", "--ui-engine", "new"][..],
         &["run", "--web", "--ui-engine=new"][..],
@@ -34,7 +53,7 @@ fn new_engine_selection_fails_explicitly_without_legacy_fallback() {
         assert_eq!(output.status.code(), Some(1));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("new UI engine is not available yet"),
+            stderr.contains("new UI engine has no native adapter"),
             "unexpected error for {args:?}: {stderr}"
         );
     }

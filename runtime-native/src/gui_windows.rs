@@ -2380,6 +2380,13 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
 
 pub unsafe fn open_window_for_id(window_id: i64, title: &str, width: i64, height: i64) -> i32 {
     let mut selection = WindowSelectionGuard::select(window_id);
+    if let Ok(guard) = window_state().lock() {
+        if guard.as_ref().is_some_and(|state| state.open) {
+            return 0;
+        }
+    } else {
+        return ERROR_INVALID_STATE;
+    }
     let Ok(width) = i32::try_from(width) else {
         return ERROR_INVALID_PARAMETER;
     };

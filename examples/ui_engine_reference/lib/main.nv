@@ -5,6 +5,7 @@ import gui::lazy_column as lazy_column
 import gui::material3 as material3
 import gui::responsive as responsive
 import gui::widget_interaction as widget_interaction
+import gui::windows as windows_api
 
 fn make_panel(bounds: Rect, name: String, theme: material3::Material3Theme) -> Widget:
     let base = ui.widget.panel(bounds)
@@ -248,12 +249,17 @@ fn launch_app(theme: material3::Material3Theme, widgets: [Widget], fonts: materi
 main():
     let theme = material3.light_theme()
     let widgets = build_widgets(412)
-    match material3.create_font_set(theme):
-        Err(error):
-            println("UI engine visual reference failed: {error}")
-        Ok(fonts):
-            match launch_app(theme, widgets, fonts):
-                Ok(_):
-                    println("UI engine visual reference closed")
-                Err(error):
-                    println("UI engine visual reference failed: {error}")
+    let open_status = windows_api.open("Android UI Engine Visual Reference Testbench", 412, 915)
+    if open_status != 0:
+        println("UI engine visual reference failed: window open status {open_status}")
+    else:
+        match material3.create_font_set(theme):
+            Err(error):
+                windows_api.close()
+                println("UI engine visual reference failed: {error}")
+            Ok(fonts):
+                match launch_app(theme, widgets, fonts):
+                    Ok(_):
+                        println("UI engine visual reference closed")
+                    Err(error):
+                        println("UI engine visual reference failed: {error}")
