@@ -553,3 +553,99 @@ fn noctivue_profile_accepts_raw_byte_memory() {
         assert!(names.contains(name), "missing raw-memory import {name}");
     }
 }
+
+#[test]
+fn noctivue_profile_accepts_byte_buffers() {
+    let nir = lower_test_source(
+        "noctivue-byte-buffer",
+        "fn main() -> Int:\n    let buffer = byte_buffer_new_builtin(1)\n    byte_buffer_append_builtin(buffer, 65)\n    byte_buffer_append_builtin(buffer, 66)\n    let snapshot = byte_buffer_snapshot_builtin(buffer)\n    let previous = byte_buffer_set_builtin(buffer, 1, 67)\n    byte_buffer_release_builtin(buffer)\n    previous\n",
+    );
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
+        ..BackendOptions::default()
+    };
+    let bytes =
+        compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+            .expect("ByteBuffer operations should compile in the Noctivue-native profile");
+    let file = object::File::parse(bytes.as_slice()).expect("parse emitted COFF object");
+    let names = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        names.contains("noctivue_rt_byte_buffer_op"),
+        "missing ByteBuffer runtime import"
+    );
+}
+
+#[test]
+fn noctivue_profile_rejects_unimplemented_byte_buffer_operations() {
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
+        ..BackendOptions::default()
+    };
+    let cases = [
+        (
+            "slice",
+            r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(0)
+    let sliced = byte_buffer_slice_builtin(buffer, 0, 0)
+    match sliced:
+        Ok(view): byte_buffer_view_release_builtin(view)
+        Err(_): 0
+    byte_buffer_release_builtin(buffer)
+    0
+"#,
+            "Slice",
+        ),
+        (
+            "align",
+            r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(0)
+    let result = byte_buffer_align_builtin(buffer, 4)
+    byte_buffer_release_builtin(buffer)
+    0
+"#,
+            "Align",
+        ),
+        (
+            "write",
+            r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(0)
+    let result = byte_buffer_write_u16_be_builtin(buffer, 258)
+    byte_buffer_release_builtin(buffer)
+    0
+"#,
+            "Write {",
+        ),
+        (
+            "patch",
+            r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(2)
+    byte_buffer_append_builtin(buffer, 0)
+    byte_buffer_append_builtin(buffer, 0)
+    let result = byte_buffer_patch_u16_be_builtin(buffer, 0, 258)
+    byte_buffer_release_builtin(buffer)
+    0
+"#,
+            "Patch {",
+        ),
+    ];
+
+    for (case, source, operation) in cases {
+        let nir = lower_test_source(case, source);
+        let error =
+            compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+                .expect_err("unsupported ByteBuffer operation must be rejected");
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("ByteBuffer operation {operation}")),
+            "[{case}] unexpected diagnostic: {message}"
+        );
+        assert!(
+            message.contains("not implemented by the Noctivue-native runtime"),
+            "[{case}] expected a clear unsupported-feature diagnostic: {message}"
+        );
+    }
+}

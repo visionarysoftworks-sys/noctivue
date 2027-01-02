@@ -55,6 +55,229 @@ export extern "C" fn noctivue_rt_free_bytes(ptr: Int):
     unsafe:
         let ignored = HeapFree(GetProcessHeap(), 0 as UInt32, block)
 
+// ByteBuffer registry. Records and views live in process heap memory.
+// Record: [capacity, length, data, next, active_views].
+// View: [owner, start, length, next].
+fn bb_head() -> Int:
+    globals() + 256
+
+fn bb_find(handle: Int) -> Int:
+    var record = rd(bb_head())
+    while record != 0:
+        if record == handle:
+            return record
+        record = rd(record + 24)
+    0
+
+fn bb_view_head() -> Int:
+    globals() + 264
+
+fn bb_view_find(handle: Int) -> Int:
+    var view = rd(bb_view_head())
+    while view != 0:
+        if view == handle:
+            return view
+        view = rd(view + 24)
+    0
+
+fn bb_view_release(view_handle: Int):
+    let view = bb_view_find(view_handle)
+    if view == 0:
+        trap("byte_buffer_view_release_builtin: invalid view handle")
+    let owner = rd(view)
+    let record = bb_find(owner)
+    if record == 0:
+        trap("byte_buffer_view_release_builtin: view owner count is invalid")
+    let active = rd(record + 32)
+    if active <= 0:
+        trap("byte_buffer_view_release_builtin: view owner count is invalid")
+    var previous = bb_view_head()
+    var current = rd(previous)
+    while current != 0:
+        if current == view:
+            wr(previous, rd(current + 24))
+            wr(record + 32, active - 1)
+            mem_free(current)
+            return
+        previous = current
+        current = rd(current + 24)
+
+export extern "C" fn noctivue_rt_byte_buffer_op(op: Int, handle: Int, index: Int, value: Int) -> Int:
+    if op == 0:
+        if index < 0:
+            trap("byte_buffer_new_builtin: capacity is out of range")
+        var data = 0
+        if index > 0:
+            data = mem_new(index)
+        let record = mem_new(40)
+        wr(record, index)
+        wr(record + 8, 0)
+        wr(record + 16, data)
+        wr(record + 24, rd(bb_head()))
+        wr(record + 32, 0)
+        wr(bb_head(), record)
+        return record
+
+    if op == 1:
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte buffer handle is released or invalid")
+        return rd(record + 8)
+
+    if op == 2:
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte buffer handle is released or invalid")
+        return rd(record)
+
+    if op == 3:
+        if value < 0 || value > 255:
+            trap("byte_buffer_append_builtin: byte must be between 0 and 255")
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte buffer handle is released or invalid")
+        if rd(record + 32) > 0:
+            trap("byte_buffer_append_builtin: cannot mutate ByteBuffer while a borrowed view is live")
+        var capacity = rd(record)
+        var length = rd(record + 8)
+        if length >= capacity:
+            var bigger = 16
+            if capacity > 0:
+                bigger = capacity * 2
+            let data = mem_new(bigger)
+            if rd(record + 16) != 0:
+                mem_copy(data, rd(record + 16), length)
+                mem_free(rd(record + 16))
+            wr(record, bigger)
+            wr(record + 16, data)
+        let data = rd(record + 16)
+        wr8(data + length, value)
+        wr(record + 8, length + 1)
+        return length + 1
+
+    if op == 4:
+        if index < 0:
+            trap("byte buffer index is out of range")
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte buffer handle is released or invalid")
+        let length = rd(record + 8)
+        if index >= length:
+            trap("byte buffer index is out of bounds")
+        return rd8(rd(record + 16) + index)
+
+    if op == 5:
+        if index < 0:
+            trap("byte buffer index is out of bounds")
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte buffer handle is released or invalid")
+        if rd(record + 32) > 0:
+            trap("byte_buffer_set_builtin: cannot mutate ByteBuffer while a borrowed view is live")
+        let length = rd(record + 8)
+        if index >= length:
+            trap("byte_buffer index is out of bounds")
+        if value < 0 || value > 255:
+            trap("byte_buffer_set_builtin: byte must be between 0 and 255")
+        let data = rd(record + 16)
+        let previous = rd8(data + index)
+        wr8(data + index, value)
+        return previous
+
+    if op == 6:
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte_buffer_snapshot_builtin: invalid buffer handle")
+        let length = rd(record + 8)
+        let data = rd(record + 16)
+        let out = mem_new((length + 1) * 8)
+        wr(out, length)
+        var i = 0
+        while i < length:
+            wr(out + 8 + i * 8, rd8(data + i))
+            i += 1
+        return out
+
+    if op == 7:
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte buffer handle is released or invalid")
+        if rd(record + 32) > 0:
+            trap("byte_buffer_release_builtin: cannot release ByteBuffer while a borrowed view is live")
+        var previous = bb_head()
+        var current = rd(previous)
+        while current != 0:
+            if current == record:
+                wr(previous, rd(current + 24))
+                if rd(record + 16) != 0:
+                    mem_free(rd(record + 16))
+                mem_free(record)
+                return 0
+            previous = current
+            current = rd(current + 24)
+        trap("byte buffer handle is released or invalid")
+
+    if op == 26:
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte_buffer_clone_builtin: buffer handle is released or invalid")
+        let capacity = rd(record)
+        let length = rd(record + 8)
+        var data = 0
+        if capacity > 0:
+            data = mem_new(capacity)
+            if length > 0:
+                mem_copy(data, rd(record + 16), length)
+        let cloned = mem_new(40)
+        wr(cloned, capacity)
+        wr(cloned + 8, length)
+        wr(cloned + 16, data)
+        wr(cloned + 24, rd(bb_head()))
+        wr(cloned + 32, 0)
+        wr(bb_head(), cloned)
+        return cloned
+
+    if op == 27:
+        let record = bb_find(handle)
+        if record == 0:
+            trap("byte_buffer_slice_builtin: buffer handle is invalid")
+        if index < 0 || value < 0 || index + value > rd(record + 8):
+            trap("byte_buffer_slice_builtin: range is out of bounds")
+        let view = mem_new(32)
+        wr(view, handle)
+        wr(view + 8, index)
+        wr(view + 16, value)
+        wr(view + 24, rd(bb_view_head()))
+        wr(bb_view_head(), view)
+        wr(record + 32, rd(record + 32) + 1)
+        return view
+
+    if op == 28:
+        let view = bb_view_find(handle)
+        if view == 0:
+            trap("byte_buffer_view_len_builtin: invalid view handle")
+        return rd(view + 16)
+
+    if op == 29:
+        let view = bb_view_find(handle)
+        if view == 0:
+            trap("byte_buffer_view_get_builtin: invalid view handle")
+        let start = rd(view + 8)
+        let length = rd(view + 16)
+        if index < 0 || index >= length:
+            trap("byte_buffer_view_get_builtin: index is out of bounds")
+        let record = bb_find(rd(view))
+        if record == 0:
+            trap("byte_buffer_view_get_builtin: owner is released or invalid")
+        return rd8(rd(record + 16) + start + index)
+
+    if op == 46:
+        bb_view_release(handle)
+        return 0
+
+    trap("invalid ByteBuffer operation")
+    0
+
 // List: [len, element...], one 64-bit slot each.
 export extern "C" fn noctivue_rt_list_get(list: Int, index: Int) -> Int:
     if index < 0 || index >= rd(list):

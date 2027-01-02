@@ -50,7 +50,7 @@ use crate::backends::{
 };
 use crate::diagnostics::Span;
 use crate::hir::types::Ty;
-use crate::nir::instr::{ConstValue, Instr};
+use crate::nir::instr::{ByteBufferOp, ConstValue, Instr};
 use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId as NirBlockId, FuncId as NirFuncId, ValueId};
 
@@ -443,8 +443,24 @@ fn validate_noctivue_module(module: &NirModule) -> Result<(), CompileError> {
 
         for block in &function.blocks {
             for instruction in &block.instrs {
+                if let Instr::ByteBuffer { op, .. } = instruction {
+                    if matches!(
+                        op,
+                        ByteBufferOp::Slice
+                            | ByteBufferOp::Align
+                            | ByteBufferOp::Write { .. }
+                            | ByteBufferOp::Patch { .. }
+                    ) {
+                        return Err(CompileError::UnsupportedInstr {
+                            function: function.name.clone(),
+                            instr: format!(
+                                "ByteBuffer operation {op:?} is not implemented by the Noctivue-native runtime"
+                            ),
+                            span: function.span_for_instr(instruction).cloned(),
+                        });
+                    }
+                }
                 let unavailable = match instruction {
-                    Instr::ByteBuffer { .. } => Some(NOCTIVUE_RT_BYTE_BUFFER_OP),
                     Instr::OrderedCollection { .. } => Some(NOCTIVUE_RT_ORDERED_MAP_OP),
                     Instr::ClosureNew { .. }
                     | Instr::ClosureCall { .. }

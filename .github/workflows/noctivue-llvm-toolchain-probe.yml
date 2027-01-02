@@ -116,7 +116,7 @@ jobs:
 
             [System.IO.File]::WriteAllText(
               (Join-Path $work "app.nv"),
-              "main():`n    let data = alloc_bytes_builtin(4)`n    let resized = realloc_bytes_builtin(data, 8)`n    free_bytes_builtin(resized)`n    print(`"ok`")`n",
+              "main():`n    let data = alloc_bytes_builtin(4)`n    let resized = realloc_bytes_builtin(data, 8)`n    free_bytes_builtin(resized)`n    let buffer = byte_buffer_new_builtin(1)`n    byte_buffer_append_builtin(buffer, 65)`n    byte_buffer_append_builtin(buffer, 66)`n    let snapshot = byte_buffer_snapshot_builtin(buffer)`n    if snapshot.length != 2 || snapshot[0] != 65 || snapshot[1] != 66:`n        panic(`"byte buffer snapshot mismatch`")`n    let previous = byte_buffer_set_builtin(buffer, 1, 67)`n    if byte_buffer_get_builtin(buffer, 1) != 67:`n        panic(`"byte buffer mismatch`")`n    byte_buffer_release_builtin(buffer)`n    print(`"ok`")`n",
               [System.Text.UTF8Encoding]::new($false)
             )
             & $noct build app.nv --runtime=noctivue --emit-object=app.obj --target x86_64-pc-windows-msvc
