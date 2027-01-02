@@ -60,6 +60,7 @@ use compiler::hir::items::{
     Enum, Function, Struct, TypedArm, TypedExprKind, TypedInterpPart, TypedPattern, TypedStmtKind,
 };
 use compiler::http_wire::{self, WireError};
+use compiler::nir::instr::{ByteBufferEndian, ByteBufferOp};
 
 // ── Phase 5: net.http server state (interpreter) ──────────────────────────────
 
@@ -151,6 +152,28 @@ struct RngRegistry {
 struct ByteBufferRegistry {
     next: u64,
     buffers: HashMap<u64, Vec<u8>>,
+    views: HashMap<u64, InterpreterByteBufferView>,
+    active_views: HashMap<u64, usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct InterpreterByteBufferView {
+    owner: u64,
+    start: usize,
+    len: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct OrderedCollectionRegistry {
+    next: u64,
+    collections: HashMap<u64, OrderedCollection>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct OrderedCollection {
+    entries: Vec<(Value, Value)>,
+    version: u64,
+    key_type: Option<String>,
 }
 
 /// Live per-connection server threads right now.
@@ -203,11 +226,18 @@ fn serve_one_connection(worker: Interpreter, mut conn: std::net::TcpStream, rout
                 None => http_wire::response(404, "Not Found"),
                 Some(handler_name) => {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        worker.eval_function(
-                            &handler_name,
-                            &[Value::String(req.body)],
-                            &mut worker_sink,
-                        )
+                        let takes_world = worker
+                            .functions
+                            .get(&handler_name)
+                            .and_then(|function| function.params.first())
+                            .map(|(_, ty)| compiler::hir::types::is_world_capability(ty))
+                            .unwrap_or(false);
+                        let mut handler_args = Vec::with_capacity(2);
+                        if takes_world {
+                            handler_args.push(Value::World);
+                        }
+                        handler_args.push(Value::String(req.body));
+                        worker.eval_function(&handler_name, &handler_args, &mut worker_sink)
                     }));
                     match outcome {
                         Ok(Ok(Value::String(s))) => http_wire::response(200, &s),
@@ -330,6 +360,7 @@ fn decode_http_response(
 #[derive(Debug, Clone)]
 pub enum Value {
     Int(i128),
+    World,
     Float(f64),
     Bool(bool),
     Char(char),
@@ -692,6 +723,7 @@ impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Value::Int(n) => write!(f, "{n}"),
+            Value::World => write!(f, "<World capability>"),
             Value::Float(n) => write!(f, "{n}"),
             Value::Bool(b) => write!(f, "{b}"),
             Value::Char(c) => write!(f, "{c}"),
@@ -923,6 +955,9 @@ pub struct Interpreter {
     rng: RefCell<RngRegistry>,
     /// Mutable byte buffers by opaque handle id; cleared on every run.
     byte_buffers: RefCell<ByteBufferRegistry>,
+    /// Ordered Map/Set handles and their generic Ord implementations.
+    ordered_collections: RefCell<OrderedCollectionRegistry>,
+    ordered_compare_functions: HashMap<String, String>,
     /// Outstanding spawned tasks by handle id (Phase 5/M4). Behind a
     /// `Mutex` because worker threads are joined through `&self`
     /// methods; cleared (after draining) on every `run`.
@@ -1496,6 +1531,8 @@ impl Interpreter {
             json_docs: RefCell::new(JsonRegistry::default()),
             rng: RefCell::new(RngRegistry::default()),
             byte_buffers: RefCell::new(ByteBufferRegistry::default()),
+            ordered_collections: RefCell::new(OrderedCollectionRegistry::default()),
+            ordered_compare_functions: HashMap::new(),
             tasks: Mutex::new(TaskRegistry::default()),
             task_groups: RefCell::new(Vec::new()),
             arguments: std::env::args().skip(1).collect(),
@@ -1540,6 +1577,20 @@ impl Interpreter {
             let mut buffers = self.byte_buffers.borrow_mut();
             buffers.buffers.clear();
             buffers.next = 0;
+        }
+        {
+            let mut collections = self.ordered_collections.borrow_mut();
+            collections.collections.clear();
+            collections.next = 0;
+        }
+        self.ordered_compare_functions.clear();
+        for implementation in &module.trait_impl_methods {
+            if implementation.trait_name == "Ord" && implementation.method_name == "compare" {
+                if let hir::Ty::Named(name, _) = &implementation.receiver_ty {
+                    self.ordered_compare_functions
+                        .insert(name.clone(), implementation.function_name.clone());
+                }
+            }
         }
         {
             let mut reg = lock_tasks(&self.tasks);
@@ -2045,6 +2096,8 @@ impl Interpreter {
             json_docs: RefCell::new(JsonRegistry::default()),
             rng: RefCell::new(RngRegistry::default()),
             byte_buffers: RefCell::new(ByteBufferRegistry::default()),
+            ordered_collections: RefCell::new(OrderedCollectionRegistry::default()),
+            ordered_compare_functions: self.ordered_compare_functions.clone(),
             tasks: Mutex::new(TaskRegistry::default()),
             task_groups: RefCell::new(Vec::new()),
             arguments: self.arguments.clone(),
@@ -2071,14 +2124,21 @@ impl Interpreter {
         }
 
         // ── 3. Call main ──────────────────────────────────────────────────
+        let main_arguments = self
+            .functions
+            .get("main")
+            .and_then(|function| function.params.first())
+            .filter(|(_, ty)| compiler::hir::types::is_world_capability(ty))
+            .map(|_| vec![Value::World])
+            .unwrap_or_default();
         let main_result = if self
             .functions
             .get("main")
             .is_some_and(|function| function.is_async)
         {
-            self.eval_async_entry("main", &[], sink)
+            self.eval_async_entry("main", &main_arguments, sink)
         } else {
-            self.eval_function("main", &[], sink)
+            self.eval_function("main", &main_arguments, sink)
         };
         let code = match main_result {
             Ok(value) => main_exit_code(value, sink),
@@ -2764,6 +2824,9 @@ impl Interpreter {
 
     /// Check if a name is a built-in function.
     fn is_builtin(&self, name: &str) -> bool {
+        if ByteBufferOp::from_builtin_name(name).is_some() {
+            return true;
+        }
         matches!(
             name,
             "print"
@@ -2783,13 +2846,36 @@ impl Interpreter {
                 | "rng_seed_builtin"
                 | "rng_next_builtin"
                 | "byte_buffer_new_builtin"
+                | "byte_buffer_clone_builtin"
                 | "byte_buffer_len_builtin"
                 | "byte_buffer_capacity_builtin"
                 | "byte_buffer_append_builtin"
                 | "byte_buffer_get_builtin"
                 | "byte_buffer_set_builtin"
+                | "byte_buffer_patch_u8_builtin"
+                | "byte_buffer_align_builtin"
+                | "byte_buffer_slice_builtin"
+                | "byte_buffer_view_len_builtin"
+                | "byte_buffer_view_get_builtin"
+                | "byte_buffer_view_release_builtin"
                 | "byte_buffer_snapshot_builtin"
                 | "byte_buffer_release_builtin"
+                | "ordered_map_new_builtin"
+                | "ordered_map_len_builtin"
+                | "ordered_map_insert_builtin"
+                | "ordered_map_contains_builtin"
+                | "ordered_map_get_or_builtin"
+                | "ordered_map_remove_builtin"
+                | "ordered_map_key_at_builtin"
+                | "ordered_map_value_at_builtin"
+                | "ordered_map_release_builtin"
+                | "ordered_set_new_builtin"
+                | "ordered_set_len_builtin"
+                | "ordered_set_insert_builtin"
+                | "ordered_set_contains_builtin"
+                | "ordered_set_remove_builtin"
+                | "ordered_set_at_builtin"
+                | "ordered_set_release_builtin"
                 // Phase 6.5 / UI-S0 (managed mode, ARC). These have
                 // `eval_builtin` arms but were missing here, which made
                 // every one of them unreachable from `.nv` — a program
@@ -2956,12 +3042,414 @@ impl Interpreter {
             .ok_or_else(|| Box::new(Value::String(format!("field `{key}` is not {expected}"))))
     }
 
+    fn ordered_value_type(&self, value: &Value) -> String {
+        match value {
+            Value::Int(_) => "Int".to_string(),
+            Value::Float(_) => "Float".to_string(),
+            Value::Bool(_) => "Bool".to_string(),
+            Value::Char(_) => "Char".to_string(),
+            Value::String(_) => "String".to_string(),
+            Value::Unit => "Unit".to_string(),
+            Value::Struct { name, .. } => name.clone(),
+            Value::Enum { variant, .. } => self
+                .enums
+                .iter()
+                .find(|(_, definition)| {
+                    definition
+                        .variants
+                        .iter()
+                        .any(|(candidate, _)| candidate == variant)
+                })
+                .map(|(name, _)| name.clone())
+                .unwrap_or_else(|| format!("Enum::{variant}")),
+            _ => Self::ordered_value_kind(value).to_string(),
+        }
+    }
+
+    fn ordered_value_kind(value: &Value) -> &'static str {
+        match value {
+            Value::Int(_) => "Int",
+            Value::World => "World",
+            Value::Float(_) => "Float",
+            Value::Bool(_) => "Bool",
+            Value::Char(_) => "Char",
+            Value::String(_) => "String",
+            Value::Unit => "Unit",
+            Value::Struct { .. } => "Struct",
+            Value::Enum { .. } => "Enum",
+            Value::List(_) => "List",
+            Value::Option(_) => "Option",
+            Value::Result(_) => "Result",
+            Value::Fn(_) => "Function",
+            Value::Closure { .. } => "Closure",
+            Value::Arc(_) => "Arc",
+            Value::Weak(_) => "Weak",
+            Value::Unowned(_) => "Unowned",
+            Value::Pointer(_) => "Pointer",
+        }
+    }
+
+    fn compare_ordered_keys(
+        &self,
+        left: &Value,
+        right: &Value,
+        sink: &mut DiagnosticSink,
+    ) -> Result<std::cmp::Ordering, RuntimeError> {
+        if self.ordered_value_type(left) != self.ordered_value_type(right) {
+            return Err(RuntimeError::Panic(
+                "ordered collection key types do not match".to_string(),
+            ));
+        }
+        match (left, right) {
+            (Value::Int(left), Value::Int(right)) => Ok(left.cmp(right)),
+            (Value::Bool(left), Value::Bool(right)) => Ok(left.cmp(right)),
+            (Value::Char(left), Value::Char(right)) => Ok(left.cmp(right)),
+            (Value::String(left), Value::String(right)) => Ok(left.cmp(right)),
+            (Value::Unit, Value::Unit) => Ok(std::cmp::Ordering::Equal),
+            (Value::Struct { name, .. }, _) => {
+                let function = self.ordered_compare_functions.get(name).ok_or_else(|| {
+                    RuntimeError::Panic(format!(
+                        "ordered collection key type `{name}` has no Ord comparator"
+                    ))
+                })?;
+                match self.eval_function(function, &[left.clone(), right.clone()], sink)? {
+                    Value::Int(ordering) => Ok(ordering.cmp(&0)),
+                    other => Err(RuntimeError::Panic(format!(
+                        "Ord comparator must return Int, got {}",
+                        Self::ordered_value_kind(&other)
+                    ))),
+                }
+            }
+            (Value::Enum { .. }, _) => {
+                let name = self.ordered_value_type(left);
+                let function = self.ordered_compare_functions.get(&name).ok_or_else(|| {
+                    RuntimeError::Panic(format!(
+                        "ordered collection key type `{name}` has no Ord comparator"
+                    ))
+                })?;
+                match self.eval_function(function, &[left.clone(), right.clone()], sink)? {
+                    Value::Int(ordering) => Ok(ordering.cmp(&0)),
+                    other => Err(RuntimeError::Panic(format!(
+                        "Ord comparator must return Int, got {}",
+                        Self::ordered_value_kind(&other)
+                    ))),
+                }
+            }
+            _ => Err(RuntimeError::Panic(format!(
+                "ordered collection key type `{}` does not support Ord",
+                self.ordered_value_type(left)
+            ))),
+        }
+    }
+
+    fn ordered_find_index(
+        &self,
+        collection: &OrderedCollection,
+        key: &Value,
+        sink: &mut DiagnosticSink,
+    ) -> Result<Option<usize>, RuntimeError> {
+        let key_type = self.ordered_value_type(key);
+        if collection
+            .key_type
+            .as_ref()
+            .is_some_and(|expected| expected != &key_type)
+        {
+            return Err(RuntimeError::Panic(
+                "ordered collection key types do not match".to_string(),
+            ));
+        }
+        for (index, (candidate, _)) in collection.entries.iter().enumerate() {
+            if self.compare_ordered_keys(candidate, key, sink)? == std::cmp::Ordering::Equal {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+
+    fn eval_ordered_collection_builtin(
+        &self,
+        name: &str,
+        args: &[Value],
+        sink: &mut DiagnosticSink,
+    ) -> Result<Value, RuntimeError> {
+        let is_set = name.starts_with("ordered_set_");
+        let is_new = name.ends_with("_new_builtin");
+        if is_new {
+            let mut registry = self.ordered_collections.borrow_mut();
+            registry.next = registry.next.checked_add(1).ok_or_else(|| {
+                RuntimeError::Panic("ordered collection handle space exhausted".to_string())
+            })?;
+            let handle = registry.next;
+            registry
+                .collections
+                .insert(handle, OrderedCollection::default());
+            return Ok(Value::Int(i128::from(handle)));
+        }
+        let handle = match args.first() {
+            Some(Value::Int(handle)) => u64::try_from(*handle).map_err(|_| {
+                RuntimeError::Panic("ordered collection handle is invalid".to_string())
+            })?,
+            _ => {
+                return Err(RuntimeError::Panic(
+                    "ordered collection operation expects a handle".to_string(),
+                ))
+            }
+        };
+        if name.ends_with("_len_builtin") {
+            let registry = self.ordered_collections.borrow();
+            let collection = registry.collections.get(&handle).ok_or_else(|| {
+                RuntimeError::Panic("ordered collection handle is released or invalid".to_string())
+            })?;
+            return Ok(Value::Int(collection.entries.len() as i128));
+        }
+        if name.ends_with("_release_builtin") {
+            self.ordered_collections
+                .borrow_mut()
+                .collections
+                .remove(&handle)
+                .ok_or_else(|| {
+                    RuntimeError::Panic(
+                        "ordered collection handle is released or invalid".to_string(),
+                    )
+                })?;
+            return Ok(Value::Int(0));
+        }
+        if name.ends_with("_key_at_builtin")
+            || name.ends_with("_value_at_builtin")
+            || name.ends_with("_at_builtin")
+        {
+            let index = match args.get(1) {
+                Some(Value::Int(index)) => usize::try_from(*index).map_err(|_| {
+                    RuntimeError::Panic("ordered collection index is out of bounds".to_string())
+                })?,
+                _ => {
+                    return Err(RuntimeError::Panic(
+                        "ordered collection index must be Int".to_string(),
+                    ))
+                }
+            };
+            let registry = self.ordered_collections.borrow();
+            let collection = registry.collections.get(&handle).ok_or_else(|| {
+                RuntimeError::Panic("ordered collection handle is released or invalid".to_string())
+            })?;
+            let entry = collection.entries.get(index).ok_or_else(|| {
+                RuntimeError::Panic("ordered collection index is out of bounds".to_string())
+            })?;
+            return Ok(if name.ends_with("_value_at_builtin") {
+                entry.1.clone()
+            } else {
+                entry.0.clone()
+            });
+        }
+        let key = args.get(1).ok_or_else(|| {
+            RuntimeError::Panic("ordered collection operation expects a key".to_string())
+        })?;
+        if name.ends_with("_insert_builtin") {
+            let value = if is_set {
+                Value::Unit
+            } else {
+                args.get(2).cloned().ok_or_else(|| {
+                    RuntimeError::Panic("ordered Map insertion expects a value".to_string())
+                })?
+            };
+            loop {
+                let snapshot = self
+                    .ordered_collections
+                    .borrow()
+                    .collections
+                    .get(&handle)
+                    .cloned()
+                    .ok_or_else(|| {
+                        RuntimeError::Panic(
+                            "ordered collection handle is released or invalid".to_string(),
+                        )
+                    })?;
+                let found = self.ordered_find_index(&snapshot, key, sink)?;
+                let key_type = self.ordered_value_type(key);
+                let mut registry = self.ordered_collections.borrow_mut();
+                let collection = registry.collections.get_mut(&handle).ok_or_else(|| {
+                    RuntimeError::Panic(
+                        "ordered collection handle is released or invalid".to_string(),
+                    )
+                })?;
+                if collection.version != snapshot.version {
+                    continue;
+                }
+                let next_version = collection.version.checked_add(1).ok_or_else(|| {
+                    RuntimeError::Panic("ordered collection mutation counter exhausted".to_string())
+                })?;
+                let inserted = if let Some(position) = found {
+                    if !is_set {
+                        collection.entries[position].1 = value;
+                    }
+                    false
+                } else {
+                    collection.entries.try_reserve(1).map_err(|error| {
+                        RuntimeError::Panic(format!(
+                            "ordered collection allocation failed: {error}"
+                        ))
+                    })?;
+                    collection.entries.push((key.clone(), value));
+                    collection.key_type = Some(key_type);
+                    true
+                };
+                collection.version = next_version;
+                return Ok(Value::Bool(inserted));
+            }
+        }
+        if name.ends_with("_contains_builtin")
+            || name.ends_with("_get_or_builtin")
+            || name.ends_with("_remove_builtin")
+        {
+            loop {
+                let snapshot = self
+                    .ordered_collections
+                    .borrow()
+                    .collections
+                    .get(&handle)
+                    .cloned()
+                    .ok_or_else(|| {
+                        RuntimeError::Panic(
+                            "ordered collection handle is released or invalid".to_string(),
+                        )
+                    })?;
+                let found = self.ordered_find_index(&snapshot, key, sink)?;
+                if name.ends_with("_remove_builtin") {
+                    let mut registry = self.ordered_collections.borrow_mut();
+                    let collection = registry.collections.get_mut(&handle).ok_or_else(|| {
+                        RuntimeError::Panic(
+                            "ordered collection handle is released or invalid".to_string(),
+                        )
+                    })?;
+                    if collection.version != snapshot.version {
+                        continue;
+                    }
+                    if let Some(position) = found {
+                        collection.entries.remove(position);
+                        collection.version =
+                            collection.version.checked_add(1).ok_or_else(|| {
+                                RuntimeError::Panic(
+                                    "ordered collection mutation counter exhausted".to_string(),
+                                )
+                            })?;
+                        return Ok(Value::Bool(true));
+                    }
+                    return Ok(Value::Bool(false));
+                }
+                return Ok(match (name.ends_with("_get_or_builtin"), found) {
+                    (true, Some(position)) => snapshot.entries[position].1.clone(),
+                    (true, None) => args.get(2).cloned().ok_or_else(|| {
+                        RuntimeError::Panic("ordered Map get expects a default value".to_string())
+                    })?,
+                    (false, Some(_)) => Value::Bool(true),
+                    (false, None) => Value::Bool(false),
+                });
+            }
+        }
+        Err(RuntimeError::Panic(format!(
+            "unknown ordered collection builtin `{name}`"
+        )))
+    }
+
+    fn eval_byte_buffer_typed(&self, name: &str, op: ByteBufferOp, args: &[Value]) -> Value {
+        let error = |message: String| Value::Result(Err(Box::new(Value::String(message))));
+        match op {
+            ByteBufferOp::Write { scalar, endian } => {
+                let (Some(Value::Int(handle)), Some(Value::Int(value))) =
+                    (args.first(), args.get(1))
+                else {
+                    return error(format!("{name}: expected ByteBuffer and typed value"));
+                };
+                let Ok(handle) = u64::try_from(*handle) else {
+                    return error(format!("{name}: buffer handle is invalid"));
+                };
+                let mut registry = self.byte_buffers.borrow_mut();
+                if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                    return error(format!(
+                        "{name}: cannot mutate ByteBuffer while a borrowed view is live"
+                    ));
+                }
+                let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                    return error(format!("{name}: buffer handle is invalid"));
+                };
+                let width = scalar.width();
+                let encoded = scalar.encode(*value, endian);
+                let start = if endian == ByteBufferEndian::Little {
+                    0
+                } else {
+                    8 - width
+                };
+                if buffer.try_reserve(width).is_err() {
+                    return error(format!("{name}: allocation failed"));
+                }
+                buffer.extend_from_slice(&encoded[start..start + width]);
+                Value::Result(Ok(Box::new(Value::Int(buffer.len() as i128))))
+            }
+            ByteBufferOp::Patch { scalar, endian } => {
+                let (Some(Value::Int(handle)), Some(Value::Int(index)), Some(Value::Int(value))) =
+                    (args.first(), args.get(1), args.get(2))
+                else {
+                    return error(format!(
+                        "{name}: expected ByteBuffer, offset, and typed value"
+                    ));
+                };
+                let Ok(handle) = u64::try_from(*handle) else {
+                    return error(format!("{name}: buffer handle is invalid"));
+                };
+                let Ok(index) = usize::try_from(*index) else {
+                    return error(format!("{name}: offset is out of range"));
+                };
+                let width = scalar.width();
+                let Some(end) = index.checked_add(width) else {
+                    return error(format!("{name}: offset is out of bounds"));
+                };
+                let mut registry = self.byte_buffers.borrow_mut();
+                if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                    return error(format!(
+                        "{name}: cannot mutate ByteBuffer while a borrowed view is live"
+                    ));
+                }
+                let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                    return error(format!("{name}: buffer handle is invalid"));
+                };
+                if end > buffer.len() {
+                    return error(format!("{name}: offset is out of bounds"));
+                }
+                let previous = scalar.decode(&buffer[index..end], endian);
+                let encoded = scalar.encode(*value, endian);
+                let start = if endian == ByteBufferEndian::Little {
+                    0
+                } else {
+                    8 - width
+                };
+                buffer[index..end].copy_from_slice(&encoded[start..start + width]);
+                Value::Result(Ok(Box::new(Value::Int(previous))))
+            }
+            _ => error(format!("{name}: invalid typed ByteBuffer operation")),
+        }
+    }
+
     fn eval_builtin(
         &self,
         name: &str,
         args: &[Value],
-        _sink: &mut DiagnosticSink,
+        sink: &mut DiagnosticSink,
     ) -> Option<std::result::Result<Value, RuntimeError>> {
+        let args = if compiler::hir::types::builtin_requires_world(name) {
+            match args.first() {
+                Some(Value::World) => &args[1..],
+                _ => {
+                    return Some(Err(RuntimeError::Panic(format!(
+                        "{name}: missing World capability"
+                    ))))
+                }
+            }
+        } else {
+            args
+        };
+        if let Some((op, _)) = ByteBufferOp::from_builtin_name(name) {
+            return Some(Ok(self.eval_byte_buffer_typed(name, op, args)));
+        }
         match name {
             "args_builtin" => Some(Ok(Value::List(
                 self.arguments.iter().cloned().map(Value::String).collect(),
@@ -4082,6 +4570,41 @@ impl Interpreter {
                     "byte_buffer_new_builtin: expected capacity Int".to_string(),
                 ))),
             },
+            "byte_buffer_clone_builtin" => match args.first() {
+                Some(Value::Int(handle)) => {
+                    let Ok(handle) = u64::try_from(*handle) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_clone_builtin: buffer handle is released or invalid"
+                                .to_string(),
+                        )));
+                    };
+                    let mut registry = self.byte_buffers.borrow_mut();
+                    let Some(source) = registry.buffers.get(&handle) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_clone_builtin: buffer handle is released or invalid"
+                                .to_string(),
+                        )));
+                    };
+                    let mut cloned = Vec::new();
+                    if let Err(error) = cloned.try_reserve_exact(source.len()) {
+                        return Some(Err(RuntimeError::Panic(format!(
+                            "byte_buffer_clone_builtin: allocation failed: {error}"
+                        ))));
+                    }
+                    cloned.extend_from_slice(source);
+                    let Some(id) = registry.next.checked_add(1) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_clone_builtin: handle space exhausted".to_string(),
+                        )));
+                    };
+                    registry.next = id;
+                    registry.buffers.insert(id, cloned);
+                    Some(Ok(Value::Int(id as i128)))
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte_buffer_clone_builtin: expected ByteBuffer handle".to_string(),
+                ))),
+            },
             "byte_buffer_len_builtin" | "byte_buffer_capacity_builtin" => match args.first() {
                 Some(Value::Int(handle)) => {
                     let Ok(handle) = u64::try_from(*handle) else {
@@ -4114,6 +4637,12 @@ impl Interpreter {
                         )));
                     };
                     let mut registry = self.byte_buffers.borrow_mut();
+                    if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_append_builtin: cannot mutate ByteBuffer while a borrowed view is live"
+                                .to_string(),
+                        )));
+                    }
                     let Some(buffer) = registry.buffers.get_mut(&handle) else {
                         return Some(Err(RuntimeError::Panic(
                             "byte buffer handle is released or invalid".to_string(),
@@ -4142,6 +4671,14 @@ impl Interpreter {
                             )));
                         };
                         let mut registry = self.byte_buffers.borrow_mut();
+                        if name == "byte_buffer_set_builtin"
+                            && registry.active_views.get(&handle).copied().unwrap_or(0) > 0
+                        {
+                            return Some(Err(RuntimeError::Panic(
+                                "byte_buffer_set_builtin: cannot mutate ByteBuffer while a borrowed view is live"
+                                    .to_string(),
+                            )));
+                        }
                         let Some(buffer) = registry.buffers.get_mut(&handle) else {
                             return Some(Err(RuntimeError::Panic(
                                 "byte buffer handle is released or invalid".to_string(),
@@ -4188,6 +4725,227 @@ impl Interpreter {
                     ))),
                 }
             }
+            "byte_buffer_patch_u8_builtin" => {
+                let error = |message: &str| {
+                    Some(Ok(Value::Result(Err(Box::new(Value::String(
+                        message.to_string(),
+                    ))))))
+                };
+                let (Some(Value::Int(handle)), Some(Value::Int(index)), Some(Value::Int(byte))) =
+                    (args.first(), args.get(1), args.get(2))
+                else {
+                    return error(
+                        "byte_buffer_patch_u8_builtin: expected ByteBuffer, offset, and byte Int",
+                    );
+                };
+                let Ok(handle) = u64::try_from(*handle) else {
+                    return error("byte_buffer_patch_u8_builtin: buffer handle is invalid");
+                };
+                let Ok(index) = usize::try_from(*index) else {
+                    return error("byte_buffer_patch_u8_builtin: offset is out of range");
+                };
+                let Ok(byte) = u8::try_from(*byte) else {
+                    return error("byte_buffer_patch_u8_builtin: byte must be between 0 and 255");
+                };
+                let mut registry = self.byte_buffers.borrow_mut();
+                let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                    return error("byte_buffer_patch_u8_builtin: buffer handle is invalid");
+                };
+                let Some(previous) = buffer.get_mut(index) else {
+                    return error("byte_buffer_patch_u8_builtin: offset is out of bounds");
+                };
+                let previous_byte = *previous;
+                *previous = byte;
+                Some(Ok(Value::Result(Ok(Box::new(Value::Int(i128::from(
+                    previous_byte,
+                )))))))
+            }
+            "byte_buffer_align_builtin" => {
+                let error = |message: &str| {
+                    Some(Ok(Value::Result(Err(Box::new(Value::String(
+                        message.to_string(),
+                    ))))))
+                };
+                let (Some(Value::Int(handle)), Some(Value::Int(alignment))) =
+                    (args.first(), args.get(1))
+                else {
+                    return error(
+                        "byte_buffer_align_builtin: expected ByteBuffer and alignment Int",
+                    );
+                };
+                let Ok(handle) = u64::try_from(*handle) else {
+                    return error("byte_buffer_align_builtin: buffer handle is invalid");
+                };
+                let Ok(alignment) = usize::try_from(*alignment) else {
+                    return error("byte_buffer_align_builtin: alignment must be positive");
+                };
+                if alignment == 0 {
+                    return error("byte_buffer_align_builtin: alignment must be positive");
+                }
+                let mut registry = self.byte_buffers.borrow_mut();
+                if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                    return error(
+                        "byte_buffer_align_builtin: cannot mutate ByteBuffer while a borrowed view is live",
+                    );
+                }
+                let Some(buffer) = registry.buffers.get_mut(&handle) else {
+                    return error("byte_buffer_align_builtin: buffer handle is invalid");
+                };
+                let padding = (alignment - buffer.len() % alignment) % alignment;
+                if let Err(failure) = buffer.try_reserve(padding) {
+                    return error(&format!(
+                        "byte_buffer_align_builtin: allocation failed: {failure}"
+                    ));
+                }
+                buffer.resize(buffer.len() + padding, 0);
+                Some(Ok(Value::Result(Ok(Box::new(Value::Int(padding as i128))))))
+            }
+            "byte_buffer_slice_builtin" => {
+                let error = |message: &str| {
+                    Some(Ok(Value::Result(Err(Box::new(Value::String(
+                        message.to_string(),
+                    ))))))
+                };
+                let (Some(Value::Int(handle)), Some(Value::Int(offset)), Some(Value::Int(length))) =
+                    (args.first(), args.get(1), args.get(2))
+                else {
+                    return error(
+                        "byte_buffer_slice_builtin: expected ByteBuffer, offset, and length",
+                    );
+                };
+                let Ok(handle) = u64::try_from(*handle) else {
+                    return error("byte_buffer_slice_builtin: buffer handle is invalid");
+                };
+                let (Ok(start), Ok(length)) = (usize::try_from(*offset), usize::try_from(*length))
+                else {
+                    return error("byte_buffer_slice_builtin: range is out of bounds");
+                };
+                let mut registry = self.byte_buffers.borrow_mut();
+                let Some(buffer) = registry.buffers.get(&handle) else {
+                    return error("byte_buffer_slice_builtin: buffer handle is invalid");
+                };
+                let Some(end) = start.checked_add(length) else {
+                    return error("byte_buffer_slice_builtin: range is out of bounds");
+                };
+                if end > buffer.len() {
+                    return error("byte_buffer_slice_builtin: range is out of bounds");
+                }
+                let Some(id) = registry.next.checked_add(1) else {
+                    return error("byte_buffer_slice_builtin: view handle space exhausted");
+                };
+                let Some(active) = registry
+                    .active_views
+                    .get(&handle)
+                    .copied()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                else {
+                    return error("byte_buffer_slice_builtin: active view count exhausted");
+                };
+                registry.next = id;
+                registry.views.insert(
+                    id,
+                    InterpreterByteBufferView {
+                        owner: handle,
+                        start,
+                        len: length,
+                    },
+                );
+                registry.active_views.insert(handle, active);
+                Some(Ok(Value::Result(Ok(Box::new(Value::Int(id as i128))))))
+            }
+            "byte_buffer_view_len_builtin" => match args.first() {
+                Some(Value::Int(view)) => {
+                    let Ok(view) = u64::try_from(*view) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_view_len_builtin: invalid view handle".to_string(),
+                        )));
+                    };
+                    self.byte_buffers
+                        .borrow()
+                        .views
+                        .get(&view)
+                        .map(|view| Ok(Value::Int(view.len as i128)))
+                        .or_else(|| {
+                            Some(Err(RuntimeError::Panic(
+                                "byte_buffer_view_len_builtin: invalid view handle".to_string(),
+                            )))
+                        })
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte_buffer_view_len_builtin: expected ByteBufferView".to_string(),
+                ))),
+            },
+            "byte_buffer_view_get_builtin" => {
+                let (Some(Value::Int(view)), Some(Value::Int(index))) = (args.first(), args.get(1))
+                else {
+                    return Some(Err(RuntimeError::Panic(
+                        "byte_buffer_view_get_builtin: expected view and index Int".to_string(),
+                    )));
+                };
+                let (Ok(view), Ok(index)) = (u64::try_from(*view), usize::try_from(*index)) else {
+                    return Some(Err(RuntimeError::Panic(
+                        "byte_buffer_view_get_builtin: index is out of bounds".to_string(),
+                    )));
+                };
+                let registry = self.byte_buffers.borrow();
+                let Some(view) = registry.views.get(&view) else {
+                    return Some(Err(RuntimeError::Panic(
+                        "byte_buffer_view_get_builtin: invalid view handle".to_string(),
+                    )));
+                };
+                if index >= view.len {
+                    return Some(Err(RuntimeError::Panic(
+                        "byte_buffer_view_get_builtin: index is out of bounds".to_string(),
+                    )));
+                }
+                match registry
+                    .buffers
+                    .get(&view.owner)
+                    .and_then(|buffer| buffer.get(view.start + index))
+                {
+                    Some(byte) => Some(Ok(Value::Int(i128::from(*byte)))),
+                    None => Some(Err(RuntimeError::Panic(
+                        "byte_buffer_view_get_builtin: owner is released or invalid".to_string(),
+                    ))),
+                }
+            }
+            "byte_buffer_view_release_builtin" => match args.first() {
+                Some(Value::Int(view)) => {
+                    let Ok(view) = u64::try_from(*view) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_view_release_builtin: invalid view handle".to_string(),
+                        )));
+                    };
+                    let mut registry = self.byte_buffers.borrow_mut();
+                    let Some(view) = registry.views.remove(&view) else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_view_release_builtin: invalid view handle".to_string(),
+                        )));
+                    };
+                    let Some(count) = registry.active_views.get(&view.owner).copied() else {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_view_release_builtin: view owner count is invalid"
+                                .to_string(),
+                        )));
+                    };
+                    if count == 0 {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_view_release_builtin: view owner count is invalid"
+                                .to_string(),
+                        )));
+                    }
+                    if count == 1 {
+                        registry.active_views.remove(&view.owner);
+                    } else {
+                        registry.active_views.insert(view.owner, count - 1);
+                    }
+                    Some(Ok(Value::Int(0)))
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "byte_buffer_view_release_builtin: expected ByteBufferView".to_string(),
+                ))),
+            },
             "byte_buffer_snapshot_builtin" => match args.first() {
                 Some(Value::Int(handle)) => {
                     let Ok(handle) = u64::try_from(*handle) else {
@@ -4219,7 +4977,14 @@ impl Interpreter {
                             "byte buffer handle is released or invalid".to_string(),
                         )));
                     };
-                    match self.byte_buffers.borrow_mut().buffers.remove(&handle) {
+                    let mut registry = self.byte_buffers.borrow_mut();
+                    if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                        return Some(Err(RuntimeError::Panic(
+                            "byte_buffer_release_builtin: cannot release ByteBuffer while a borrowed view is live"
+                                .to_string(),
+                        )));
+                    }
+                    match registry.buffers.remove(&handle) {
                         Some(_) => Some(Ok(Value::Int(0))),
                         None => Some(Err(RuntimeError::Panic(
                             "byte buffer handle is released or invalid".to_string(),
@@ -4431,6 +5196,9 @@ impl Interpreter {
                     "json_serialize: expected a value".to_string(),
                 )))))),
             },
+            name if name.starts_with("ordered_map_") || name.starts_with("ordered_set_") => {
+                Some(self.eval_ordered_collection_builtin(name, args, sink))
+            }
             _ => None,
         }
     }
@@ -4866,7 +5634,8 @@ impl Interpreter {
     ) -> std::result::Result<(), RuntimeError> {
         match &target.kind {
             TypedExprKind::Ident(name) => {
-                if !scope.assign(name, value.clone()) {
+                let assigned = scope.assign(name, value.clone());
+                if !assigned {
                     let mut statics = self
                         .static_values
                         .lock()
@@ -6038,7 +6807,7 @@ fn serialize_value(value: &Value) -> std::result::Result<String, String> {
                 format!("{{\"{}\":[{}]}}", variant, parts?.join(","))
             }
         }
-        Value::Fn(_) | Value::Closure { .. } => {
+        Value::Fn(_) | Value::Closure { .. } | Value::World => {
             return Err("cannot serialize function value to JSON".to_string());
         }
         Value::Arc(_) | Value::Weak(_) | Value::Unowned(_) | Value::Pointer(_) => {
@@ -6705,6 +7474,81 @@ mod tests {
         let mut interp = Interpreter::new();
         let exit = interp.run(&module, &mut sink);
         (exit, sink)
+    }
+
+    #[test]
+    fn ordered_map_uses_user_ord_and_keeps_insertion_order() {
+        let source = r#"
+trait Ord:
+    fn compare(other: Self) -> Int
+
+struct Key:
+    value: Int
+
+impl Ord for Key:
+    fn compare(other: Key) -> Int:
+        self.value - other.value
+
+main() -> Int:
+    let map: OrderedMap[Key, Int] = ordered_map_new_builtin()
+    let first = Key { value: 4 }
+    let equal = Key { value: 4 }
+    ordered_map_insert_builtin(map, first, 40)
+    let inserted = ordered_map_insert_builtin(map, equal, 41)
+    let got = ordered_map_get_or_builtin(map, Key { value: 4 }, -1)
+    let key = ordered_map_key_at_builtin(map, 0)
+    ordered_map_release_builtin(map)
+    if !inserted && got == 41 && key.value == 4:
+        return 1
+    return 0
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+        let mut interpreter = Interpreter::new();
+        interpreter
+            .prepare_module(&module, &mut sink)
+            .expect("module preparation");
+        let result = interpreter
+            .eval_function("main", &[], &mut sink)
+            .expect("ordered map main");
+        assert_eq!(result.to_string(), "1");
+    }
+
+    #[test]
+    fn ordered_set_preserves_order_and_deduplicates() {
+        let source = r#"
+main() -> Int:
+    let set: OrderedSet[Int] = ordered_set_new_builtin()
+    let first = ordered_set_insert_builtin(set, 2)
+    let second = ordered_set_insert_builtin(set, 1)
+    let duplicate = ordered_set_insert_builtin(set, 2)
+    let removed = ordered_set_remove_builtin(set, 2)
+    ordered_set_insert_builtin(set, 2)
+    let last = ordered_set_at_builtin(set, 1)
+    let length = ordered_set_len_builtin(set)
+    ordered_set_release_builtin(set)
+    if first && second && !duplicate && removed && last == 2 && length == 2:
+        return 1
+    return 0
+"#;
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+        let mut interpreter = Interpreter::new();
+        interpreter
+            .prepare_module(&module, &mut sink)
+            .expect("module preparation");
+        let result = interpreter
+            .eval_function("main", &[], &mut sink)
+            .expect("ordered set main");
+        assert_eq!(result.to_string(), "1");
     }
 
     fn run_async_function_body(
@@ -7752,18 +8596,23 @@ fn main():
         }
         track_up(&INTERP_DB_OPEN, &INTERP_DB_PEAK);
         let source = concat!(
-            "fn main(rng: Int, existing_db: Int):\n",
-            "    db_close_builtin(existing_db)\n",
-            "    let next = rng_next_builtin(rng)\n",
+            "fn main(world: World, rng: Int, existing_db: Int):\n",
+            "    db_close_builtin(world, existing_db)\n",
+            "    let next = rng_next_builtin(world, rng)\n",
             "    let doc = doc_parse_builtin(\"null\")\n",
             "    let heap = heap_alloc_builtin(9)\n",
-            "    let db = db_open_builtin(\":memory:\")\n",
+            "    let db = db_open_builtin(world, \":memory:\")\n",
             "    panic(\"failed session\")\n",
         );
         let module = session_module(source);
         let mut sink = DiagnosticSink::new();
         let (code, bindings) =
-            interpreter.run_session(&module, "main", &[Value::Int(1), Value::Int(1)], &mut sink);
+            interpreter.run_session(
+                &module,
+                "main",
+                &[Value::World, Value::Int(1), Value::Int(1)],
+                &mut sink,
+            );
         assert_eq!(code, 1, "expected runtime failure");
         assert!(bindings.is_empty());
         assert_eq!(interpreter.rng.borrow().states.get(&1), Some(&123));
@@ -7782,7 +8631,7 @@ fn main():
             match interpreter
                 .eval_builtin(
                     "db_open_builtin",
-                    &[Value::String(path.to_string())],
+                    &[Value::World, Value::String(path.to_string())],
                     &mut sink,
                 )
                 .expect("db_open_builtin")
@@ -7802,6 +8651,7 @@ fn main():
                 .eval_builtin(
                     "db_exec_builtin",
                     &[
+                        Value::World,
                         Value::Int(handle),
                         Value::String(sql.to_string()),
                         Value::String("[]".to_string()),
@@ -7916,6 +8766,11 @@ fn main():
     #[test]
     fn interp_main_exits_zero() {
         run_ok("fn main():\n    0\n");
+    }
+
+    #[test]
+    fn interp_main_accepts_world_capability() {
+        run_ok("fn main(world: World):\n    0\n");
     }
 
     #[test]
@@ -8171,7 +9026,7 @@ fn main():
         // Forward slashes keep the temp path portable inside `.nv` literals.
         let lit = root.to_string_lossy().replace('\\', "/");
         let (exit, sink) = run_source(&format!(
-            "fn main():\n    match fs_list_dir_builtin(\"{lit}\"):\n        Ok(entries):\n            if entries.length != 3:\n                panic(\"wrong count\")\n            let first = entries[0]\n            let second = entries[1]\n            let third = entries[2]\n            if first.name != \"alpha.txt\":\n                panic(\"wrong first name\")\n            if first.is_dir || first.is_file == false:\n                panic(\"wrong first kind\")\n            if second.name != \"beta-dir\":\n                panic(\"wrong second name\")\n            if second.is_dir == false || second.is_file:\n                panic(\"wrong second kind\")\n            if third.name != \"zeta.txt\":\n                panic(\"wrong third name\")\n            if third.is_dir || third.is_file == false:\n                panic(\"wrong third kind\")\n            \"directory-ok\"\n        Err(e):\n            panic(\"listing failed\")\n"
+            "fn main(world: World):\n    match fs_list_dir_builtin(world, \"{lit}\"):\n        Ok(entries):\n            if entries.length != 3:\n                panic(\"wrong count\")\n            let first = entries[0]\n            let second = entries[1]\n            let third = entries[2]\n            if first.name != \"alpha.txt\":\n                panic(\"wrong first name\")\n            if first.is_dir || first.is_file == false:\n                panic(\"wrong first kind\")\n            if second.name != \"beta-dir\":\n                panic(\"wrong second name\")\n            if second.is_dir == false || second.is_file:\n                panic(\"wrong second kind\")\n            if third.name != \"zeta.txt\":\n                panic(\"wrong third name\")\n            if third.is_dir || third.is_file == false:\n                panic(\"wrong third kind\")\n            \"directory-ok\"\n        Err(e):\n            panic(\"listing failed\")\n"
         ));
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(exit, 0, "diagnostics: {:#?}", sink.diagnostics());
@@ -8190,7 +9045,7 @@ fn main():
         let file = format!("{lit}-file.txt");
         std::fs::write(&file, b"x").expect("seed file");
         let (exit, sink) = run_source(&format!(
-            "fn main():\n    match fs_list_dir_builtin(\"{lit}-absent\"):\n        Ok(_):\n            panic(\"missing path listed\")\n        Err(_):\n            match fs_list_dir_builtin(\"{file}\"):\n                Ok(_):\n                    panic(\"file listed as directory\")\n                Err(_):\n                    \"listing-rejected\"\n"
+            "fn main(world: World):\n    match fs_list_dir_builtin(world, \"{lit}-absent\"):\n        Ok(_):\n            panic(\"missing path listed\")\n        Err(_):\n            match fs_list_dir_builtin(world, \"{file}\"):\n                Ok(_):\n                    panic(\"file listed as directory\")\n                Err(_):\n                    \"listing-rejected\"\n"
         ));
         let _ = std::fs::remove_file(&file);
         assert_eq!(exit, 0, "diagnostics: {:#?}", sink.diagnostics());
@@ -8206,14 +9061,14 @@ fn main():
     #[test]
     fn interp_http_send_builtin_error_on_bad_url() {
         // Bad URL scheme should produce an Err, not a crash.
-        let source = "fn main():\n    let result = http_send_builtin(\"GET\", \"ftp://bad\", [], \"\")\n    match result:\n        Ok(body): 0\n        Err(e): 1\n";
+        let source = "fn main(world: World):\n    let result = http_send_builtin(world, \"GET\", \"ftp://bad\", [], \"\")\n    match result:\n        Ok(body): 0\n        Err(e): 1\n";
         run_exit_code(source, 1);
     }
 
     #[test]
     fn interp_http_send_builtin_rejects_bad_args_before_execution() {
         // The compiler rejects wrong argument types before the builtin runs.
-        let source = "fn main():\n    let result = http_send_builtin(42, \"http://localhost\", [], \"\")\n    match result:\n        Ok(body): 0\n        Err(e): 1\n";
+        let source = "fn main(world: World):\n    let result = http_send_builtin(world, 42, \"http://localhost\", [], \"\")\n    match result:\n        Ok(body): 0\n        Err(e): 1\n";
         let (exit, sink) = run_source(source);
         assert_eq!(exit, 1, "ill-typed input must fail");
         assert!(
@@ -8249,7 +9104,7 @@ fn main():
 
         let url = format!("http://127.0.0.1:{port}/");
         let source = format!(
-            "fn main():\n    let result = http_send_builtin(\"GET\", \"{url}\", [], \"\")\n    match result:\n        Ok(body): to_int(body)\n        Err(e): -1\n"
+            "fn main(world: World):\n    let result = http_send_builtin(world, \"GET\", \"{url}\", [], \"\")\n    match result:\n        Ok(body): to_int(body)\n        Err(e): -1\n"
         );
         let (exit, sink) = run_source(&source);
         server_thread.join().ok();
@@ -8310,7 +9165,7 @@ fn main():
 
         let endpoint = format!("http://127.0.0.1:{port}/v1/traces");
         let source = format!(
-            "fn main():\n    match otel_export_span_builtin(\"request-7\", \"scrape\", 10, 12, \"{endpoint}\"):\n        Ok(_):\n            match otel_export_span_builtin(\"request-8\", \"scrape\", 12, 14, \"{endpoint}\"):\n                Ok(_): 1\n                Err(_): 0\n        Err(_): 2\n"
+            "shift main(world: World):\n    match otel_export_span_builtin(world, \"request-7\", \"scrape\", 10, 12, \"{endpoint}\"):\n        Ok(_):\n            match otel_export_span_builtin(world, \"request-8\", \"scrape\", 12, 14, \"{endpoint}\"):\n                Ok(_): 1\n                Err(_): 0\n        Err(_): 2\n"
         );
         let (exit, sink) = run_source(&source);
         let bodies = server_thread.join().unwrap();
@@ -8334,7 +9189,7 @@ fn main():
     #[test]
     fn interp_http_server_listen_and_shutdown() {
         // Start server on ephemeral port, then shut it down.
-        let source = "fn main():\n    let srv = http_server_listen(0)\n    match srv:\n        Ok(handle): http_server_shutdown(handle)\n        Err(e): panic(e)\n";
+        let source = "fn main(world: World):\n    let srv = http_server_listen(world, 0)\n    match srv:\n        Ok(handle): http_server_shutdown(world, handle)\n        Err(e): panic(e)\n";
         let (exit, sink) = run_source(source);
         assert_eq!(
             exit,

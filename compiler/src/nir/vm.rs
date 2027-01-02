@@ -627,9 +627,24 @@ fn vm_serve_one_connection(mut worker: Vm, mut conn: std::net::TcpStream, routes
                 None => http_wire::response(404, "Not Found"),
                 Some(handler_name) => {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let fid = worker.module.get_function(&handler_name).map(|f| f.id);
-                        match fid {
-                            Some(id) => worker.call(id, vec![VmValue::String(req.body)]),
+                        match worker.module.get_function(&handler_name) {
+                            Some(function) => {
+                                let id = function.id;
+                                let takes_world = function
+                                    .sig
+                                    .params
+                                    .first()
+                                    .map(|param| {
+                                        crate::hir::types::is_world_capability(&param.inner)
+                                    })
+                                    .unwrap_or(false);
+                                let mut handler_args = Vec::with_capacity(2);
+                                if takes_world {
+                                    handler_args.push(VmValue::World);
+                                }
+                                handler_args.push(VmValue::String(req.body));
+                                worker.call(id, handler_args)
+                            }
                             None => Err(VmError::FunctionNotFound(
                                 crate::nir::types::FuncId::UNRESOLVED,
                             )),
