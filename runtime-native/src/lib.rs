@@ -2753,6 +2753,31 @@ mod tests {
     }
 
     #[test]
+    fn repeated_closure_release_keeps_freeable_runtime_memory_flat() {
+        let _guard = CLOSURE_TEST_LOCK.lock().unwrap();
+        let freeable_allocations = || {
+            runtime_arena()
+                .lock()
+                .unwrap()
+                .allocations
+                .iter()
+                .filter(|(_, _, freeable)| *freeable)
+                .count()
+        };
+        let before = freeable_allocations();
+        for _ in 0..10_000 {
+            let environment = noctivue_rt_alloc_bytes(16);
+            let closure = noctivue_rt_closure_new(0x1234, environment as usize as u64, 16);
+            noctivue_rt_closure_release(closure);
+        }
+        assert_eq!(
+            freeable_allocations(),
+            before,
+            "released closures must not accumulate freeable arena allocations"
+        );
+    }
+
+    #[test]
     fn repeated_map_and_closure_release_does_not_retain_payloads() {
         let _guard = CLOSURE_TEST_LOCK.lock().unwrap();
         let comparator = ordered_test_compare as *const () as usize as u64;
