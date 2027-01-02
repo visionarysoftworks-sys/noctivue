@@ -21,7 +21,8 @@ fn lower_test_source(case: &str, source: &str) -> compiler::nir::module::NirModu
     let module = typeck::typecheck(program, &mut sink);
     assert!(
         !sink.has_errors(),
-        "[{case}] fixture failed to typecheck — smoke test bug, not a backend bug"
+        "[{case}] fixture failed to typecheck — {:#?}",
+        sink.diagnostics()
     );
     compiler::nir::lowering::lower(module)
 }
@@ -545,6 +546,22 @@ fn noctivue_profile_accepts_raw_byte_memory() {
         .filter(|symbol| symbol.is_undefined())
         .filter_map(|symbol| symbol.name().ok())
         .collect::<std::collections::BTreeSet<_>>();
+    let observer_imports = [
+        "noctivue_rt_weak_create",
+        "noctivue_rt_weak_retain",
+        "noctivue_rt_weak_load",
+        "noctivue_rt_weak_release",
+        "noctivue_rt_unowned_create",
+        "noctivue_rt_unowned_retain",
+        "noctivue_rt_unowned_load",
+        "noctivue_rt_unowned_release",
+    ];
+    for name in observer_imports {
+        assert!(
+            compiler::backends::cranelift::abi::NOCTIVUE_RUNTIME_IMPORTS.contains(&name),
+            "missing observer allowlist import {name}"
+        );
+    }
     for name in [
         "noctivue_rt_alloc_bytes",
         "noctivue_rt_realloc_bytes",
@@ -702,16 +719,19 @@ fn noctivue_profile_accepts_static_and_arc_storage() {
         "noctivue-static-arc",
         r#"static mut COUNTER: Int = 40
 
-fn main() -> Int:
-    COUNTER = COUNTER + 2
-    let quotient = 100 / 4
-    let remainder = 100 % 3
+managed fn exercise_observers() -> Int:
     let arc = heap_alloc_builtin(COUNTER)
     let retained = arc_retain_builtin(arc)
     let loaded = arc_load_builtin(retained)
     arc_release_builtin(retained)
     arc_release_builtin(arc)
     loaded
+
+fn main() -> Int:
+    COUNTER = COUNTER + 2
+    let quotient = 100 / 4
+    let remainder = 100 % 3
+    exercise_observers()
 "#,
     );
     let options = BackendOptions {

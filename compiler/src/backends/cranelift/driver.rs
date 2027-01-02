@@ -450,14 +450,6 @@ fn validate_noctivue_module(module: &NirModule) -> Result<(), CompileError> {
                     | Instr::ClosureEnvGet { .. }
                     | Instr::ClosureRetain { .. }
                     | Instr::ClosureRelease { .. } => Some(NOCTIVUE_RT_CLOSURE_NEW),
-                    Instr::WeakCreate { .. }
-                    | Instr::WeakLoad { .. }
-                    | Instr::WeakRetain { .. }
-                    | Instr::WeakRelease { .. } => Some(NOCTIVUE_RT_WEAK_CREATE),
-                    Instr::UnownedCreate { .. }
-                    | Instr::UnownedLoad { .. }
-                    | Instr::UnownedRetain { .. }
-                    | Instr::UnownedRelease { .. } => Some(NOCTIVUE_RT_UNOWNED_CREATE),
                     Instr::ProcessArgs { .. } => Some(NOCTIVUE_RT_ARGS),
                     Instr::FsRead { .. }
                     | Instr::FsWrite { .. }

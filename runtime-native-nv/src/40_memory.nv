@@ -518,6 +518,136 @@ export extern "C" fn noctivue_rt_arc_release(handle: Int):
         count(7, 1)
     unlock(32)
 
+// Weak and unowned observer handles. Weak records survive ARC target release;
+// weak_load returns an Option record, while unowned_load traps after release.
+fn weak_head() -> Int:
+    globals() + 272
+
+fn weak_find(handle: Int) -> Int:
+    var record = rd(weak_head())
+    while record != 0:
+        if record == handle:
+            return record
+        record = rd(record + 16)
+    0
+
+fn unowned_head() -> Int:
+    globals() + 280
+
+fn unowned_find(handle: Int) -> Int:
+    var record = rd(unowned_head())
+    while record != 0:
+        if record == handle:
+            return record
+        record = rd(record + 16)
+    0
+
+export extern "C" fn noctivue_rt_weak_create(handle: Int) -> Int:
+    lock(32)
+    if !arc_live(handle):
+        unlock(32)
+        fail("noctivue: ", "weak_create: invalid ARC handle", 1 as Int32)
+    unlock(32)
+    let record = mem_new(24)
+    wr(record, handle)
+    wr(record + 8, 1)
+    wr(record + 16, rd(weak_head()))
+    wr(weak_head(), record)
+    record
+
+export extern "C" fn noctivue_rt_weak_retain(handle: Int):
+    let record = weak_find(handle)
+    if record == 0:
+        fail("noctivue: ", "weak_retain: invalid Weak handle", 1 as Int32)
+    let count = rd(record + 8)
+    if count == 9223372036854775807:
+        fail("noctivue: ", "weak_retain: handle count overflow", 1 as Int32)
+    wr(record + 8, count + 1)
+
+export extern "C" fn noctivue_rt_weak_release(handle: Int):
+    let record = weak_find(handle)
+    if record == 0:
+        fail("noctivue: ", "weak_release: invalid Weak handle", 1 as Int32)
+    let count = rd(record + 8)
+    if count > 1:
+        wr(record + 8, count - 1)
+        return
+    var previous = weak_head()
+    var current = rd(previous)
+    while current != 0:
+        if current == record:
+            wr(previous, rd(current + 16))
+            mem_free(record)
+            return
+        previous = current
+        current = rd(current + 16)
+    fail("noctivue: ", "weak_release: invalid Weak handle", 1 as Int32)
+
+export extern "C" fn noctivue_rt_weak_load(handle: Int) -> Int:
+    let record = weak_find(handle)
+    if record == 0:
+        fail("noctivue: ", "weak_load: invalid Weak handle", 1 as Int32)
+    let target = rd(record)
+    if !arc_live(target):
+        return pair(0, 0)
+    lock(32)
+    if !arc_live(target) || rd(target) == 9223372036854775807:
+        unlock(32)
+        return pair(0, 0)
+    wr(target, rd(target) + 1)
+    unlock(32)
+    pair(1, target)
+
+export extern "C" fn noctivue_rt_unowned_create(handle: Int) -> Int:
+    lock(32)
+    if !arc_live(handle):
+        unlock(32)
+        fail("noctivue: ", "unowned_create: invalid ARC handle", 1 as Int32)
+    unlock(32)
+    let record = mem_new(24)
+    wr(record, handle)
+    wr(record + 8, 1)
+    wr(record + 16, rd(unowned_head()))
+    wr(unowned_head(), record)
+    record
+
+export extern "C" fn noctivue_rt_unowned_retain(handle: Int):
+    let record = unowned_find(handle)
+    if record == 0:
+        fail("noctivue: ", "unowned_retain: invalid Unowned handle", 1 as Int32)
+    let count = rd(record + 8)
+    if count == 9223372036854775807:
+        fail("noctivue: ", "unowned_retain: handle count overflow", 1 as Int32)
+    wr(record + 8, count + 1)
+
+export extern "C" fn noctivue_rt_unowned_release(handle: Int):
+    let record = unowned_find(handle)
+    if record == 0:
+        fail("noctivue: ", "unowned_release: invalid Unowned handle", 1 as Int32)
+    let count = rd(record + 8)
+    if count > 1:
+        wr(record + 8, count - 1)
+        return
+    var previous = unowned_head()
+    var current = rd(previous)
+    while current != 0:
+        if current == record:
+            wr(previous, rd(current + 16))
+            mem_free(record)
+            return
+        previous = current
+        current = rd(current + 16)
+    fail("noctivue: ", "unowned_release: invalid Unowned handle", 1 as Int32)
+
+export extern "C" fn noctivue_rt_unowned_load(handle: Int) -> Int:
+    let record = unowned_find(handle)
+    if record == 0:
+        fail("noctivue: ", "unowned_load: invalid Unowned handle", 1 as Int32)
+    let target = rd(record)
+    if !arc_live(target):
+        fail("noctivue: ", "unowned_load: target has been released", 1 as Int32)
+    noctivue_rt_arc_load(target)
+
 // Static table: (count, capacity, entries of (id, value)).
 fn static_table() -> Int:
     let g = globals()
