@@ -28,11 +28,11 @@
 //! shutdown. Individual values remain immutable handles until then.
 
 use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Write;
 use std::slice;
 use std::str;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub mod foreign_runtime;
@@ -145,18 +145,44 @@ impl AllocationArena {
     }
 }
 
-#[cfg(test)]
-static ARC_OBJECTS: AtomicUsize = AtomicUsize::new(0);
-
-static ARC_HANDLES: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+static ARC_HANDLES: OnceLock<Mutex<HashMap<u64, usize>>> = OnceLock::new();
+static NEXT_ARC_HANDLE: AtomicU64 = AtomicU64::new(1);
+static WEAK_HANDLES: OnceLock<Mutex<HashMap<u64, (u64, usize)>>> = OnceLock::new();
+static NEXT_WEAK_HANDLE: AtomicU64 = AtomicU64::new(1 << 63);
+static UNOWNED_HANDLES: OnceLock<Mutex<HashMap<u64, (u64, usize)>>> = OnceLock::new();
+static NEXT_UNOWNED_HANDLE: AtomicU64 = AtomicU64::new(1 << 62);
+static CLOSURE_HANDLES: OnceLock<Mutex<HashMap<u64, usize>>> = OnceLock::new();
 static STATIC_VALUES: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
 static RUNTIME_ARENA: OnceLock<Mutex<AllocationArena>> = OnceLock::new();
 static BYTE_BUFFERS: OnceLock<Mutex<ByteBufferRegistry>> = OnceLock::new();
+static ORDERED_MAPS: OnceLock<Mutex<OrderedMapRegistry>> = OnceLock::new();
 
 #[derive(Default)]
 struct ByteBufferRegistry {
     next: u64,
     buffers: HashMap<u64, Vec<u8>>,
+    views: HashMap<u64, ByteBufferView>,
+    active_views: HashMap<u64, usize>,
+}
+
+#[derive(Clone, Copy)]
+struct ByteBufferView {
+    owner: u64,
+    start: usize,
+    len: usize,
+}
+
+#[derive(Default)]
+struct OrderedMapRegistry {
+    next: u64,
+    maps: HashMap<u64, OrderedMap>,
+}
+
+struct OrderedMap {
+    entries: Vec<(u64, u64)>,
+    key_kind: u64,
+    comparator: u64,
+    version: u64,
 }
 
 fn runtime_arena() -> &'static Mutex<AllocationArena> {
@@ -187,11 +213,25 @@ fn tracked_allocation_size(pointer: *const u8) -> Option<usize> {
 /// Release all process-lifetime allocations and remaining managed ARC
 /// objects. Safe to call more than once.
 pub extern "C" fn noctivue_rt_shutdown() {
-    byte_buffer_registry()
+    clear_byte_buffer_registry(
+        &mut byte_buffer_registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    clear_ordered_map_registry(
+        &mut ordered_map_registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    *weak_handles()
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .buffers
-        .clear();
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = HashMap::new();
+    *unowned_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = HashMap::new();
+    *closure_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = HashMap::new();
     *static_values()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = HashMap::new();
@@ -201,11 +241,9 @@ pub extern "C" fn noctivue_rt_shutdown() {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::take(&mut *handles)
     };
-    for handle in &handles {
+    for handle in handles.values() {
         unsafe { drop(Box::from_raw(*handle as *mut NvArcHeader)) };
     }
-    #[cfg(test)]
-    ARC_OBJECTS.fetch_sub(handles.len(), Ordering::Relaxed);
     runtime_arena()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -244,25 +282,41 @@ pub extern "C" fn noctivue_rt_static_store(id: u64, value: u64) {
         .insert(id, value);
 }
 
-fn arc_handles() -> &'static Mutex<HashSet<usize>> {
-    ARC_HANDLES.get_or_init(|| Mutex::new(HashSet::new()))
+fn arc_handles() -> &'static Mutex<HashMap<u64, usize>> {
+    ARC_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn weak_handles() -> &'static Mutex<HashMap<u64, (u64, usize)>> {
+    WEAK_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn unowned_handles() -> &'static Mutex<HashMap<u64, (u64, usize)>> {
+    UNOWNED_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn closure_handles() -> &'static Mutex<HashMap<u64, usize>> {
+    CLOSURE_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Allocate an ARC object containing one machine-word payload. The payload
-/// representation matches native NIR's boxed-value ABI.
+/// representation matches native NIR's boxed-value ABI. Returns a stable,
+/// opaque handle rather than exposing the allocation address.
 #[no_mangle]
 pub extern "C" fn noctivue_rt_arc_alloc(value: u64) -> u64 {
-    let handle = Box::into_raw(Box::new(NvArcHeader {
+    let Ok(id) = NEXT_ARC_HANDLE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        next.checked_add(1)
+    }) else {
+        runtime_trap("ARC handle space exhausted");
+    };
+    let pointer = Box::into_raw(Box::new(NvArcHeader {
         strong: AtomicUsize::new(1),
         value,
     }));
     arc_handles()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(handle as usize);
-    #[cfg(test)]
-    ARC_OBJECTS.fetch_add(1, Ordering::Relaxed);
-    handle as usize as u64
+        .insert(id, pointer as usize);
+    id
 }
 
 /// Add a strong reference to an ARC object returned by
@@ -272,15 +326,15 @@ pub extern "C" fn noctivue_rt_arc_alloc(value: u64) -> u64 {
 /// `handle` must be a live ARC handle and the caller must own a strong ref.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_rt_arc_retain(handle: u64) {
-    let header = handle as usize as *mut NvArcHeader;
     let handles = arc_handles()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if header.is_null() || !handles.contains(&(header as usize)) {
+    let Some(address) = handles.get(&handle) else {
         drop(handles);
         eprintln!("noctivue: invalid ARC retain");
         runtime_exit(1);
-    }
+    };
+    let header = *address as *mut NvArcHeader;
     if (*header)
         .strong
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
@@ -300,15 +354,15 @@ pub unsafe extern "C" fn noctivue_rt_arc_retain(handle: u64) {
 /// `handle` must be a live ARC handle and the caller must own a strong ref.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_rt_arc_load(handle: u64) -> u64 {
-    let header = handle as usize as *mut NvArcHeader;
     let handles = arc_handles()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if header.is_null() || !handles.contains(&(header as usize)) {
+    let Some(address) = handles.get(&handle) else {
         drop(handles);
         eprintln!("noctivue: invalid ARC load");
         runtime_exit(1);
-    }
+    };
+    let header = *address as *mut NvArcHeader;
     (*header).value
 }
 
@@ -318,15 +372,15 @@ pub unsafe extern "C" fn noctivue_rt_arc_load(handle: u64) -> u64 {
 /// `handle` must be a live ARC handle and the caller must own one strong ref.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_rt_arc_release(handle: u64) {
-    let header = handle as usize as *mut NvArcHeader;
     let mut handles = arc_handles()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if header.is_null() || !handles.contains(&(header as usize)) {
+    let Some(address) = handles.get(&handle).copied() else {
         drop(handles);
         eprintln!("noctivue: invalid ARC release");
         runtime_exit(1);
-    }
+    };
+    let header = address as *mut NvArcHeader;
     let previous = (*header)
         .strong
         .fetch_update(Ordering::Release, Ordering::Relaxed, |count| {
@@ -338,12 +392,194 @@ pub unsafe extern "C" fn noctivue_rt_arc_release(handle: u64) {
         runtime_exit(1);
     };
     if previous == 1 {
-        handles.remove(&(header as usize));
+        handles.remove(&handle);
+        drop(handles);
         std::sync::atomic::fence(Ordering::Acquire);
         drop(Box::from_raw(header));
-        #[cfg(test)]
-        ARC_OBJECTS.fetch_sub(1, Ordering::Relaxed);
     }
+}
+
+/// Create a non-owning weak handle. Handles are stable IDs, so a weak value
+/// remains safe after its target is released and will then upgrade to None.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_weak_create(handle: u64) -> u64 {
+    let handles = arc_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !handles.contains_key(&handle) {
+        drop(handles);
+        runtime_trap("weak_create: invalid ARC handle");
+    }
+    drop(handles);
+    let Ok(id) = NEXT_WEAK_HANDLE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        next.checked_add(1)
+    }) else {
+        runtime_trap("weak handle space exhausted");
+    };
+    weak_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, (handle, 1));
+    id
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_weak_retain(handle: u64) {
+    let retained = weak_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&handle)
+        .and_then(|(_, count)| count.checked_add(1).map(|next| *count = next))
+        .is_some();
+    if !retained {
+        runtime_trap("weak_retain: invalid Weak handle");
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_weak_release(handle: u64) {
+    let released = {
+        let mut handles = weak_handles()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match handles.get_mut(&handle) {
+            Some((_, count)) if *count > 1 => {
+                *count -= 1;
+                true
+            }
+            Some((_, 1)) => {
+                handles.remove(&handle);
+                true
+            }
+            _ => false,
+        }
+    };
+    if !released {
+        runtime_trap("weak_release: invalid Weak handle");
+    }
+}
+
+/// Upgrade a weak handle and return a native `Option<Arc<T>>` record.
+/// The returned option is process-arena allocated (tag at word 0, handle
+/// at word 1) and the upgraded Arc owns one additional strong reference.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_weak_load(handle: u64) -> u64 {
+    let target = weak_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&handle)
+        .map(|(target, _)| *target);
+    let Some(target) = target else {
+        runtime_trap("weak_load: invalid Weak handle");
+    };
+    let upgraded = {
+        let handles = arc_handles()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(address) = handles.get(&target) {
+            let header = *address as *mut NvArcHeader;
+            unsafe {
+                (*header)
+                    .strong
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                        count.checked_add(1).filter(|_| count != 0)
+                    })
+                    .is_ok()
+            }
+        } else {
+            false
+        }
+    };
+    let option = noctivue_rt_alloc(16) as *mut u64;
+    unsafe {
+        *option = u64::from(upgraded);
+        *option.add(1) = if upgraded { target } else { 0 };
+    }
+    option as usize as u64
+}
+
+/// Create a non-owning checked back-reference. The stable handle remains
+/// safe to inspect after release; `unowned_load` traps in that case.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_unowned_create(handle: u64) -> u64 {
+    let handles = arc_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !handles.contains_key(&handle) {
+        drop(handles);
+        runtime_trap("unowned_create: invalid ARC handle");
+    }
+    drop(handles);
+    let Ok(id) = NEXT_UNOWNED_HANDLE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        next.checked_add(1)
+    }) else {
+        runtime_trap("unowned handle space exhausted");
+    };
+    unowned_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, (handle, 1));
+    id
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_unowned_retain(handle: u64) {
+    let retained = unowned_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&handle)
+        .and_then(|(_, count)| count.checked_add(1).map(|next| *count = next))
+        .is_some();
+    if !retained {
+        runtime_trap("unowned_retain: invalid Unowned handle");
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_unowned_release(handle: u64) {
+    let released = {
+        let mut handles = unowned_handles()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match handles.get_mut(&handle) {
+            Some((_, count)) if *count > 1 => {
+                *count -= 1;
+                true
+            }
+            Some((_, 1)) => {
+                handles.remove(&handle);
+                true
+            }
+            _ => false,
+        }
+    };
+    if !released {
+        runtime_trap("unowned_release: invalid Unowned handle");
+    }
+}
+
+/// Read the payload through a checked non-owning handle.
+///
+/// # Safety
+/// `handle` must be a value returned by `noctivue_rt_unowned_create`.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_unowned_load(handle: u64) -> u64 {
+    let target = unowned_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&handle)
+        .map(|(target, _)| *target);
+    let Some(target) = target else {
+        runtime_trap("unowned_load: invalid Unowned handle");
+    };
+    let handles = arc_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(address) = handles.get(&target) else {
+        drop(handles);
+        runtime_trap("unowned_load: target has been released");
+    };
+    (*(*address as *mut NvArcHeader)).value
 }
 
 /// Allocate a header pointing at `bytes` (which are copied into a fresh
@@ -745,16 +981,472 @@ pub extern "C" fn noctivue_rt_free_bytes(pointer: *mut u8) {
     }
 }
 
+/// Native closure header ABI: `(function_ptr, environment_ptr, environment_bytes)`.
+/// The three 64-bit words are stored in individually freeable runtime memory.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_closure_new(
+    function_ptr: u64,
+    environment_ptr: u64,
+    environment_bytes: u64,
+) -> u64 {
+    if environment_bytes % 16 != 0 || (environment_bytes != 0 && environment_ptr == 0) {
+        runtime_trap("closure_new: malformed capture environment");
+    }
+    let captures = (environment_bytes / 16) as usize;
+    for index in 0..captures {
+        unsafe {
+            let slot = (environment_ptr as *const u64).add(index * 2);
+            let kind = *slot;
+            let value = *slot.add(1);
+            match kind {
+                0 => {}
+                1 => noctivue_rt_closure_retain(value),
+                2 => noctivue_rt_weak_retain(value),
+                3 => noctivue_rt_unowned_retain(value),
+                4 => noctivue_rt_arc_retain(value),
+                _ => runtime_trap("closure_new: invalid capture ownership tag"),
+            }
+        }
+    }
+    let handle = noctivue_rt_alloc_bytes(24);
+    if handle.is_null() {
+        runtime_exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
+    unsafe {
+        (handle as *mut u64).write(function_ptr);
+        (handle as *mut u64).add(1).write(environment_ptr);
+        (handle as *mut u64).add(2).write(environment_bytes);
+    }
+    let id = handle as usize as u64;
+    closure_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, 1);
+    id
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_closure_func(handle: u64) -> u64 {
+    if handle == 0 {
+        return 0;
+    }
+    if !closure_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains_key(&handle)
+    {
+        runtime_trap("closure_func: invalid closure handle");
+    }
+    unsafe { *(handle as *const u64) }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_closure_env(handle: u64) -> u64 {
+    if handle == 0 {
+        return 0;
+    }
+    if !closure_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains_key(&handle)
+    {
+        runtime_trap("closure_env: invalid closure handle");
+    }
+    unsafe { *((handle as *const u64).add(1)) }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_closure_retain(handle: u64) {
+    let retained = closure_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&handle)
+        .and_then(|count| count.checked_add(1).map(|next| *count = next))
+        .is_some();
+    if !retained {
+        runtime_trap("closure_retain: invalid closure handle");
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_closure_release(handle: u64) {
+    if handle == 0 {
+        return;
+    }
+    let last_reference = {
+        let mut handles = closure_handles()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match handles.get_mut(&handle) {
+            Some(count) if *count > 1 => {
+                *count -= 1;
+                false
+            }
+            Some(1) => {
+                handles.remove(&handle);
+                true
+            }
+            _ => {
+                drop(handles);
+                runtime_trap("closure_release: invalid closure handle");
+            }
+        }
+    };
+    if !last_reference {
+        return;
+    }
+    unsafe {
+        let header = handle as *const u64;
+        let environment_ptr = *header.add(1);
+        let environment_bytes = *header.add(2);
+        if environment_ptr != 0 {
+            if environment_bytes % 16 != 0 {
+                runtime_trap("closure_release: malformed capture environment");
+            }
+            for index in 0..(environment_bytes / 16) as usize {
+                let slot = (environment_ptr as *const u64).add(index * 2);
+                let kind = *slot;
+                let value = *slot.add(1);
+                match kind {
+                    0 => {}
+                    1 => noctivue_rt_closure_release(value),
+                    2 => noctivue_rt_weak_release(value),
+                    3 => noctivue_rt_unowned_release(value),
+                    4 => noctivue_rt_arc_release(value),
+                    _ => runtime_trap("closure_release: invalid capture ownership tag"),
+                }
+            }
+            noctivue_rt_free_bytes(environment_ptr as *mut u8);
+        }
+    }
+    noctivue_rt_free_bytes(handle as *mut u8);
+}
+
 fn byte_buffer_registry() -> &'static Mutex<ByteBufferRegistry> {
     BYTE_BUFFERS.get_or_init(|| Mutex::new(ByteBufferRegistry::default()))
 }
 
-/// Dispatch checked ByteBuffer operations. `op` is 0=new, 1=len,
-/// 2=capacity, 3=append, 4=get, 5=set, 6=snapshot, 7=release.
+fn ordered_map_registry() -> &'static Mutex<OrderedMapRegistry> {
+    ORDERED_MAPS.get_or_init(|| Mutex::new(OrderedMapRegistry::default()))
+}
+
+fn clear_byte_buffer_registry(registry: &mut ByteBufferRegistry) {
+    registry.buffers = HashMap::new();
+    registry.views = HashMap::new();
+    registry.active_views = HashMap::new();
+}
+
+fn clear_ordered_map_registry(registry: &mut OrderedMapRegistry) {
+    registry.maps = HashMap::new();
+}
+
+fn ordered_map_snapshot(handle: u64) -> Result<(u64, u64, u64, Vec<(u64, u64)>), &'static str> {
+    let registry = ordered_map_registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let map = registry
+        .maps
+        .get(&handle)
+        .ok_or("ordered collection handle is released or invalid")?;
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(map.entries.len())
+        .map_err(|_| "ordered collection snapshot allocation failed")?;
+    entries.extend_from_slice(&map.entries);
+    Ok((map.version, map.key_kind, map.comparator, entries))
+}
+
+fn ordered_key_compare(left: u64, right: u64, key_kind: u64, comparator: u64) -> i64 {
+    if comparator != 0 {
+        let address = usize::try_from(comparator)
+            .unwrap_or_else(|_| runtime_trap("ordered collection comparator is invalid"));
+        let compare: unsafe extern "C" fn(u64, u64) -> i64 =
+            unsafe { std::mem::transmute(address) };
+        return unsafe { compare(left, right) };
+    }
+
+    match key_kind {
+        0 => (left as i64).cmp(&(right as i64)) as i64,
+        1 => left.cmp(&right) as i64,
+        2 => (left != 0).cmp(&(right != 0)) as i64,
+        3 => {
+            let left = u32::try_from(left)
+                .unwrap_or_else(|_| runtime_trap("ordered collection has an invalid Char key"));
+            let right = u32::try_from(right)
+                .unwrap_or_else(|_| runtime_trap("ordered collection has an invalid Char key"));
+            left.cmp(&right) as i64
+        }
+        4 => unsafe { ordered_string_compare(left, right) },
+        5 => 0,
+        _ => runtime_trap("ordered collection key type has no Ord implementation"),
+    }
+}
+
+/// # Safety
+/// Nonzero handles must point to valid Noctivue string headers.
+unsafe fn ordered_string_compare(left: u64, right: u64) -> i64 {
+    if left == right {
+        return 0;
+    }
+    if left == 0 || right == 0 {
+        runtime_trap("ordered collection String key is null");
+    }
+    let left = left as *const u8;
+    let right = right as *const u8;
+    let left_data = *(left as *const *const u8);
+    let left_len = *(left as *const usize).add(1);
+    let right_data = *(right as *const *const u8);
+    let right_len = *(right as *const usize).add(1);
+    if left_len > isize::MAX as usize
+        || right_len > isize::MAX as usize
+        || (left_len > 0 && left_data.is_null())
+        || (right_len > 0 && right_data.is_null())
+    {
+        runtime_trap("ordered collection String key has an invalid header");
+    }
+    if left_len != right_len {
+        return left_len.cmp(&right_len) as i64;
+    }
+    if left_len == 0 {
+        return 0;
+    }
+    let left = slice::from_raw_parts(left_data, left_len);
+    let right = slice::from_raw_parts(right_data, right_len);
+    left.cmp(right) as i64
+}
+
+fn ordered_map_find(
+    entries: &[(u64, u64)],
+    key: u64,
+    key_kind: u64,
+    comparator: u64,
+) -> Option<usize> {
+    entries
+        .iter()
+        .position(|(stored, _)| ordered_key_compare(*stored, key, key_kind, comparator) == 0)
+}
+
+/// Dispatch insertion-ordered map/set operations.
+///
+/// `op` is 0=new, 1=len, 2=insert/add, 3=contains, 4=get-or-default,
+/// 5=remove, 6=key-at, 7=value-at, 8=release. Key kinds are signed
+/// integer (0), unsigned integer (1), Bool (2), Char (3), String (4),
+/// Unit (5), or custom Ord (6, with a nonzero comparator function pointer).
+///
+/// The returned map handle is opaque. Replacing an existing key updates its
+/// value without changing iteration position; removing and reinserting a key
+/// appends it at the end.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_ordered_map_op(
+    op: u64,
+    handle: u64,
+    key: u64,
+    value: u64,
+    index: i64,
+    comparator: u64,
+    key_kind: u64,
+) -> u64 {
+    match op {
+        0 => {
+            if key_kind > 6 || (key_kind == 6 && comparator == 0) {
+                runtime_trap("ordered collection key type has no Ord implementation");
+            }
+            let mut registry = ordered_map_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(id) = registry.next.checked_add(1) else {
+                drop(registry);
+                runtime_trap("ordered collection handle space exhausted");
+            };
+            registry.next = id;
+            registry.maps.insert(
+                id,
+                OrderedMap {
+                    entries: Vec::new(),
+                    key_kind,
+                    comparator,
+                    version: 0,
+                },
+            );
+            id
+        }
+        1 => {
+            let (_, _, _, entries) =
+                ordered_map_snapshot(handle).unwrap_or_else(|message| runtime_trap(message));
+            entries.len() as u64
+        }
+        2 => loop {
+            let (version, key_kind, comparator, entries) =
+                ordered_map_snapshot(handle).unwrap_or_else(|message| runtime_trap(message));
+            let found = ordered_map_find(&entries, key, key_kind, comparator);
+            let mut registry = ordered_map_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(map) = registry.maps.get_mut(&handle) else {
+                drop(registry);
+                runtime_trap("ordered collection handle is released or invalid");
+            };
+            if map.version != version {
+                continue;
+            }
+            if let Some(position) = found {
+                map.entries[position].1 = value;
+                map.version = map.version.wrapping_add(1);
+                break 0;
+            }
+            if map.entries.try_reserve(1).is_err() {
+                drop(registry);
+                runtime_trap("ordered collection allocation failed");
+            }
+            map.entries.push((key, value));
+            map.version = map.version.wrapping_add(1);
+            break 1;
+        },
+        3 => {
+            let (_, key_kind, comparator, entries) =
+                ordered_map_snapshot(handle).unwrap_or_else(|message| runtime_trap(message));
+            u64::from(ordered_map_find(&entries, key, key_kind, comparator).is_some())
+        }
+        4 => {
+            let (_, key_kind, comparator, entries) =
+                ordered_map_snapshot(handle).unwrap_or_else(|message| runtime_trap(message));
+            ordered_map_find(&entries, key, key_kind, comparator)
+                .map(|position| entries[position].1)
+                .unwrap_or(value)
+        }
+        5 => loop {
+            let (version, key_kind, comparator, entries) =
+                ordered_map_snapshot(handle).unwrap_or_else(|message| runtime_trap(message));
+            let found = ordered_map_find(&entries, key, key_kind, comparator);
+            let mut registry = ordered_map_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(map) = registry.maps.get_mut(&handle) else {
+                drop(registry);
+                runtime_trap("ordered collection handle is released or invalid");
+            };
+            if map.version != version {
+                continue;
+            }
+            if let Some(position) = found {
+                map.entries.remove(position);
+                map.version = map.version.wrapping_add(1);
+                break 1;
+            }
+            break 0;
+        },
+        6 | 7 => {
+            let Ok(index) = usize::try_from(index) else {
+                runtime_trap("ordered collection index is out of bounds");
+            };
+            let (_, _, _, entries) =
+                ordered_map_snapshot(handle).unwrap_or_else(|message| runtime_trap(message));
+            let Some(entry) = entries.get(index) else {
+                runtime_trap("ordered collection index is out of bounds");
+            };
+            if op == 6 {
+                entry.0
+            } else {
+                entry.1
+            }
+        }
+        8 => {
+            let mut registry = ordered_map_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if registry.maps.remove(&handle).is_none() {
+                drop(registry);
+                runtime_trap("ordered collection handle is released or invalid");
+            }
+            0
+        }
+        _ => runtime_trap("invalid ordered collection operation"),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ByteBufferCodec {
+    patch: bool,
+    width: usize,
+    signed: bool,
+    big_endian: bool,
+    suffix: &'static str,
+}
+
+fn byte_buffer_codec(op: u64) -> Option<ByteBufferCodec> {
+    let (patch, encoded) = match op {
+        8 => (true, 0),
+        10..=25 => (false, op - 10),
+        30..=45 => (true, op - 30),
+        _ => return None,
+    };
+    let scalar_index = (encoded / 2) as usize;
+    let big_endian = encoded % 2 == 1;
+    let (width, signed, suffix) = match scalar_index {
+        0 => (1, false, "u8"),
+        1 => (1, true, "i8"),
+        2 => (2, false, "u16"),
+        3 => (2, true, "i16"),
+        4 => (4, false, "u32"),
+        5 => (4, true, "i32"),
+        6 => (8, false, "u64"),
+        7 => (8, true, "i64"),
+        _ => return None,
+    };
+    if width == 1 && big_endian {
+        return None;
+    }
+    Some(ByteBufferCodec {
+        patch,
+        width,
+        signed,
+        big_endian,
+        suffix,
+    })
+}
+
+fn byte_buffer_encoded(value: i64, codec: ByteBufferCodec) -> ([u8; 8], usize) {
+    let bytes = if codec.big_endian {
+        (value as u64).to_be_bytes()
+    } else {
+        (value as u64).to_le_bytes()
+    };
+    let start = if codec.big_endian { 8 - codec.width } else { 0 };
+    (bytes, start)
+}
+
+fn byte_buffer_decode(bytes: &[u8], codec: ByteBufferCodec) -> i64 {
+    let mut raw = 0u64;
+    if codec.big_endian {
+        for byte in bytes {
+            raw = (raw << 8) | u64::from(*byte);
+        }
+    } else {
+        for (index, byte) in bytes.iter().enumerate() {
+            raw |= u64::from(*byte) << (index * 8);
+        }
+    }
+    if !codec.signed {
+        return raw as i64;
+    }
+    match codec.width {
+        1 => raw as u8 as i8 as i64,
+        2 => raw as u16 as i16 as i64,
+        4 => raw as u32 as i32 as i64,
+        _ => raw as i64,
+    }
+}
+
+/// Dispatch checked ByteBuffer operations. Opcodes 0–9 cover core
+/// operations; 10–25 are typed writes, 27–29 are view operations,
+/// 30–45 are typed patches, and 46 releases a view. Opcode 26 clones.
+/// Fallible writes, patches, and alignment return a `Result[Int, String]`
+/// record with the new length, previous value, or padding count.
 /// Handles are process-local and become invalid after release.
 #[no_mangle]
 pub extern "C" fn noctivue_rt_byte_buffer_op(op: u64, handle: u64, index: i64, value: i64) -> u64 {
     let mut snapshot = None;
+    let mut operation_result = None;
     let result = {
         let mut registry = byte_buffer_registry()
             .lock()
@@ -791,6 +1483,12 @@ pub extern "C" fn noctivue_rt_byte_buffer_op(op: u64, handle: u64, index: i64, v
                     drop(registry);
                     runtime_trap("byte_buffer_append_builtin: byte must be between 0 and 255");
                 };
+                if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                    drop(registry);
+                    runtime_trap(
+                        "byte_buffer_append_builtin: cannot mutate ByteBuffer while a borrowed view is live",
+                    );
+                }
                 let Some(buffer) = registry.buffers.get_mut(&handle) else {
                     drop(registry);
                     runtime_trap("byte buffer handle is released or invalid");
@@ -817,6 +1515,12 @@ pub extern "C" fn noctivue_rt_byte_buffer_op(op: u64, handle: u64, index: i64, v
                         None => runtime_trap("byte buffer index is out of bounds"),
                     }
                 } else {
+                    if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                        drop(registry);
+                        runtime_trap(
+                            "byte_buffer_set_builtin: cannot mutate ByteBuffer while a borrowed view is live",
+                        );
+                    }
                     let Some(byte) = u8::try_from(value).ok() else {
                         drop(registry);
                         runtime_trap("byte_buffer_set_builtin: byte must be between 0 and 255");
@@ -843,10 +1547,237 @@ pub extern "C" fn noctivue_rt_byte_buffer_op(op: u64, handle: u64, index: i64, v
                 0
             }
             7 => {
+                if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                    drop(registry);
+                    runtime_trap(
+                        "byte_buffer_release_builtin: cannot release ByteBuffer while a borrowed view is live",
+                    );
+                }
                 if registry.buffers.remove(&handle).is_none() {
                     drop(registry);
                     runtime_trap("byte buffer handle is released or invalid");
                 }
+                0
+            }
+            26 => {
+                let Some(buffer) = registry.buffers.get(&handle) else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_clone_builtin: buffer handle is released or invalid");
+                };
+                let mut cloned = Vec::new();
+                if cloned.try_reserve_exact(buffer.len()).is_err() {
+                    drop(registry);
+                    runtime_trap("byte_buffer_clone_builtin: allocation failed");
+                }
+                cloned.extend_from_slice(buffer);
+                let Some(id) = registry.next.checked_add(1) else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_clone_builtin: handle space exhausted");
+                };
+                registry.next = id;
+                registry.buffers.insert(id, cloned);
+                id
+            }
+            27 => {
+                let result = if handle > i64::MAX as u64 {
+                    Err("byte_buffer_slice_builtin: buffer handle is invalid".to_string())
+                } else {
+                    match (usize::try_from(index), usize::try_from(value)) {
+                        (Ok(start), Ok(length)) => match start.checked_add(length) {
+                            Some(end) => match registry.buffers.get(&handle) {
+                                Some(buffer) if end <= buffer.len() => {
+                                    match registry.next.checked_add(1) {
+                                        None => Err(
+                                            "byte_buffer_slice_builtin: view handle space exhausted"
+                                                .to_string(),
+                                        ),
+                                        Some(id) => {
+                                            let count =
+                                                registry.active_views.entry(handle).or_default();
+                                            match count.checked_add(1) {
+                                                None => Err("byte_buffer_slice_builtin: active view count exhausted".to_string()),
+                                                Some(next_count) => {
+                                                    *count = next_count;
+                                                    registry.next = id;
+                                                    registry.views.insert(
+                                                        id,
+                                                        ByteBufferView {
+                                                            owner: handle,
+                                                            start,
+                                                            len: length,
+                                                        },
+                                                    );
+                                                    Ok(id as i64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Some(_) => {
+                                    Err("byte_buffer_slice_builtin: range is out of bounds"
+                                        .to_string())
+                                }
+                                None => Err("byte_buffer_slice_builtin: buffer handle is invalid"
+                                    .to_string()),
+                            },
+                            None => {
+                                Err("byte_buffer_slice_builtin: range is out of bounds".to_string())
+                            }
+                        },
+                        _ => Err("byte_buffer_slice_builtin: range is out of bounds".to_string()),
+                    }
+                };
+                operation_result = Some(result);
+                0
+            }
+            28 => match registry.views.get(&handle) {
+                Some(view) => view.len as u64,
+                None => runtime_trap("byte_buffer_view_len_builtin: invalid view handle"),
+            },
+            29 => {
+                let Ok(index) = usize::try_from(index) else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_view_get_builtin: index is out of bounds");
+                };
+                let Some(view) = registry.views.get(&handle).copied() else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_view_get_builtin: invalid view handle");
+                };
+                if index >= view.len {
+                    drop(registry);
+                    runtime_trap("byte_buffer_view_get_builtin: index is out of bounds");
+                }
+                match registry
+                    .buffers
+                    .get(&view.owner)
+                    .and_then(|buffer| buffer.get(view.start + index))
+                {
+                    Some(byte) => u64::from(*byte),
+                    None => {
+                        runtime_trap("byte_buffer_view_get_builtin: owner is released or invalid")
+                    }
+                }
+            }
+            46 => {
+                let Some(view) = registry.views.get(&handle).copied() else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_view_release_builtin: invalid view handle");
+                };
+                let Some(count) = registry.active_views.get(&view.owner).copied() else {
+                    drop(registry);
+                    runtime_trap("byte_buffer_view_release_builtin: view owner count is invalid");
+                };
+                if count == 0 {
+                    drop(registry);
+                    runtime_trap("byte_buffer_view_release_builtin: view owner count is invalid");
+                }
+                registry.views.remove(&handle);
+                if count == 1 {
+                    registry.active_views.remove(&view.owner);
+                } else {
+                    registry.active_views.insert(view.owner, count - 1);
+                }
+                0
+            }
+            8 | 10..=25 | 30..=45 => {
+                let Some(codec) = byte_buffer_codec(op) else {
+                    drop(registry);
+                    runtime_trap("invalid ByteBuffer encoding operation");
+                };
+                let verb = if codec.patch { "patch" } else { "write" };
+                let suffix = if codec.width == 1 {
+                    codec.suffix.to_string()
+                } else {
+                    format!(
+                        "{}_{}",
+                        codec.suffix,
+                        if codec.big_endian { "be" } else { "le" }
+                    )
+                };
+                let name = format!("byte_buffer_{verb}_{suffix}_builtin");
+                let result = if handle > i64::MAX as u64 {
+                    Err(format!("{name}: buffer handle is invalid"))
+                } else if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                    Err(format!(
+                        "{name}: cannot mutate ByteBuffer while a borrowed view is live"
+                    ))
+                } else if codec.patch {
+                    match usize::try_from(index) {
+                        Err(_) => Err(format!("{name}: offset is out of range")),
+                        Ok(index) => match index.checked_add(codec.width) {
+                            None => Err(format!("{name}: offset is out of bounds")),
+                            Some(end) => match registry.buffers.get_mut(&handle) {
+                                None => Err(format!("{name}: buffer handle is invalid")),
+                                Some(buffer) if end > buffer.len() => {
+                                    Err(format!("{name}: offset is out of bounds"))
+                                }
+                                Some(buffer) => {
+                                    let previous = byte_buffer_decode(&buffer[index..end], codec);
+                                    let (encoded, start) = byte_buffer_encoded(value, codec);
+                                    buffer[index..end]
+                                        .copy_from_slice(&encoded[start..start + codec.width]);
+                                    Ok(previous)
+                                }
+                            },
+                        },
+                    }
+                } else {
+                    match registry.buffers.get_mut(&handle) {
+                        None => Err(format!("{name}: buffer handle is invalid")),
+                        Some(buffer) => {
+                            match buffer
+                                .len()
+                                .checked_add(codec.width)
+                                .and_then(|length| i64::try_from(length).ok())
+                            {
+                                None => Err(format!("{name}: length is out of range")),
+                                Some(new_len) => match buffer.try_reserve(codec.width) {
+                                    Err(_) => Err(format!("{name}: allocation failed")),
+                                    Ok(()) => {
+                                        let (encoded, start) = byte_buffer_encoded(value, codec);
+                                        buffer.extend_from_slice(
+                                            &encoded[start..start + codec.width],
+                                        );
+                                        Ok(new_len)
+                                    }
+                                },
+                            }
+                        }
+                    }
+                };
+                operation_result = Some(result);
+                0
+            }
+            9 => {
+                let aligned = if handle > i64::MAX as u64 {
+                    Err("byte_buffer_align_builtin: buffer handle is invalid".to_string())
+                } else if registry.active_views.get(&handle).copied().unwrap_or(0) > 0 {
+                    Err("byte_buffer_align_builtin: cannot mutate ByteBuffer while a borrowed view is live".to_string())
+                } else {
+                    match usize::try_from(index) {
+                        Err(_) | Ok(0) => {
+                            Err("byte_buffer_align_builtin: alignment must be positive".to_string())
+                        }
+                        Ok(alignment) => match registry.buffers.get_mut(&handle) {
+                            None => {
+                                Err("byte_buffer_align_builtin: buffer handle is invalid".into())
+                            }
+                            Some(buffer) => {
+                                let padding = (alignment - buffer.len() % alignment) % alignment;
+                                match buffer.try_reserve(padding) {
+                                    Err(_) => {
+                                        Err("byte_buffer_align_builtin: allocation failed".into())
+                                    }
+                                    Ok(()) => {
+                                        buffer.resize(buffer.len() + padding, 0);
+                                        Ok(padding as i64)
+                                    }
+                                }
+                            }
+                        },
+                    }
+                };
+                operation_result = Some(aligned);
                 0
             }
             _ => {
@@ -855,6 +1786,12 @@ pub extern "C" fn noctivue_rt_byte_buffer_op(op: u64, handle: u64, index: i64, v
             }
         }
     };
+    if let Some(result) = operation_result {
+        return match result {
+            Ok(value) => unsafe { alloc_result(0, value) as usize as u64 },
+            Err(message) => unsafe { alloc_error_result(&message) as usize as u64 },
+        };
+    }
     if let Some(bytes) = snapshot {
         let Some(slots) = bytes.len().checked_add(1) else {
             runtime_trap("byte_buffer_snapshot_builtin: size overflow");
@@ -1427,7 +2364,15 @@ pub unsafe extern "C" fn noctivue_rt_string_pop(s: i64) -> *mut u8 {
     if len == 0 {
         return noctivue_rt_str_from_parts(std::ptr::null(), 0);
     }
-    let new_len = len - 1;
+    let bytes = slice::from_raw_parts(data, len);
+    let new_len = match str::from_utf8(bytes) {
+        Ok(text) => text
+            .chars()
+            .next_back()
+            .map(|character| len - character.len_utf8())
+            .unwrap_or(0),
+        Err(_) => len.saturating_sub(1),
+    };
     noctivue_rt_str_from_parts(data, new_len)
 }
 
@@ -1468,6 +2413,11 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     static HOSTIO_TEST_ID: AtomicU64 = AtomicU64::new(0);
+    static CLOSURE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    unsafe extern "C" fn ordered_test_compare(left: u64, right: u64) -> i64 {
+        (left as i64).cmp(&(right as i64)) as i64
+    }
 
     #[test]
     fn allocation_arena_releases_storage_and_can_be_reused() {
@@ -1522,6 +2472,7 @@ mod tests {
             assert_eq!(*snapshot.add(1), 65);
             assert_eq!(*snapshot.add(2), 66);
         }
+
         assert_eq!(noctivue_rt_byte_buffer_op(5, handle, 1, 67), 66);
         assert_eq!(noctivue_rt_byte_buffer_op(4, handle, 1, 0), 67);
         unsafe { assert_eq!(*snapshot.add(2), 66) };
@@ -1529,24 +2480,330 @@ mod tests {
     }
 
     #[test]
-    fn arc_retain_keeps_payload_alive_until_the_last_release() {
-        let before = ARC_OBJECTS.load(Ordering::Relaxed);
+    fn byte_buffer_clone_is_independent_and_release_removes_both_handles() {
+        let original = noctivue_rt_byte_buffer_op(0, 0, 1, 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, original, 0, 65), 1);
+        let cloned = noctivue_rt_byte_buffer_op(26, original, 0, 0);
+        assert_ne!(original, cloned);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, original, 0, 66), 2);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, cloned, 0, 67), 2);
+        assert_eq!(noctivue_rt_byte_buffer_op(4, original, 1, 0), 66);
+        assert_eq!(noctivue_rt_byte_buffer_op(4, cloned, 1, 0), 67);
+        assert_eq!(noctivue_rt_byte_buffer_op(7, original, 0, 0), 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(7, cloned, 0, 0), 0);
+        let registry = byte_buffer_registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(!registry.buffers.contains_key(&original));
+        assert!(!registry.buffers.contains_key(&cloned));
+    }
+
+    #[test]
+    fn byte_buffer_repeated_create_release_does_not_retain_handles() {
+        let mut handles = Vec::with_capacity(2_000);
+        for _ in 0..1_000 {
+            let handle = noctivue_rt_byte_buffer_op(0, 0, 64, 0);
+            assert_eq!(noctivue_rt_byte_buffer_op(3, handle, 0, 7), 1);
+            handles.push(handle);
+            assert_eq!(noctivue_rt_byte_buffer_op(7, handle, 0, 0), 0);
+        }
+        let registry = byte_buffer_registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(handles
+            .iter()
+            .all(|handle| !registry.buffers.contains_key(handle)));
+    }
+
+    #[test]
+    fn stage_cleanup_releases_collection_registry_storage() {
+        let mut buffers = ByteBufferRegistry::default();
+        buffers.buffers.insert(1, vec![1, 2, 3]);
+        buffers.views.insert(
+            2,
+            ByteBufferView {
+                owner: 1,
+                start: 0,
+                len: 3,
+            },
+        );
+        buffers.active_views.insert(1, 1);
+        clear_byte_buffer_registry(&mut buffers);
+        assert!(buffers.buffers.is_empty());
+        assert!(buffers.views.is_empty());
+        assert!(buffers.active_views.is_empty());
+        assert_eq!(buffers.buffers.capacity(), 0);
+        assert_eq!(buffers.views.capacity(), 0);
+        assert_eq!(buffers.active_views.capacity(), 0);
+
+        let mut collections = OrderedMapRegistry::default();
+        collections.maps.insert(
+            1,
+            OrderedMap {
+                entries: vec![(1, 2), (3, 4)],
+                key_kind: 0,
+                comparator: 0,
+                version: 2,
+            },
+        );
+        clear_ordered_map_registry(&mut collections);
+        assert!(collections.maps.is_empty());
+        assert_eq!(collections.maps.capacity(), 0);
+    }
+
+    #[test]
+    fn byte_buffer_append_scaling_is_amortized_linear() {
+        use std::time::{Duration, Instant};
+
+        fn elapsed_for_appends(count: i64) -> Duration {
+            let handle = noctivue_rt_byte_buffer_op(0, 0, 0, 0);
+            let start = Instant::now();
+            for _ in 0..count {
+                noctivue_rt_byte_buffer_op(3, handle, 0, 0);
+            }
+            let elapsed = start.elapsed();
+            assert_eq!(noctivue_rt_byte_buffer_op(7, handle, 0, 0), 0);
+            elapsed
+        }
+
+        let small = elapsed_for_appends(100_000);
+        let large = elapsed_for_appends(1_000_000);
+        assert!(
+            large <= small.saturating_mul(20) + Duration::from_millis(100),
+            "1,000,000 appends took {large:?}; 100,000 took {small:?}"
+        );
+    }
+
+    #[test]
+    fn byte_buffer_slice_reads_owner_storage_and_release_unblocks_mutation() {
+        let owner = noctivue_rt_byte_buffer_op(0, 0, 0, 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, owner, 0, 10), 1);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, owner, 0, 20), 2);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, owner, 0, 30), 3);
+
+        let result = noctivue_rt_byte_buffer_op(27, owner, 1, 2) as *const i64;
+        let view = unsafe {
+            assert_eq!(*result, 0);
+            *result.add(1) as u64
+        };
+        assert_eq!(noctivue_rt_byte_buffer_op(28, view, 0, 0), 2);
+        assert_eq!(noctivue_rt_byte_buffer_op(29, view, 0, 0), 20);
+        assert_eq!(noctivue_rt_byte_buffer_op(29, view, 1, 0), 30);
+        assert_eq!(noctivue_rt_byte_buffer_op(46, view, 0, 0), 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, owner, 0, 40), 4);
+        assert_eq!(noctivue_rt_byte_buffer_op(7, owner, 0, 0), 0);
+    }
+
+    #[test]
+    fn byte_buffer_slice_returns_error_for_invalid_ranges() {
+        let owner = noctivue_rt_byte_buffer_op(0, 0, 0, 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, owner, 0, 65), 1);
+        let result = noctivue_rt_byte_buffer_op(27, owner, 0, 2) as *const i64;
         unsafe {
-            let handle = noctivue_rt_arc_alloc(0xfeed_beef) as usize as *mut NvArcHeader;
-            assert_eq!(ARC_OBJECTS.load(Ordering::Relaxed), before + 1);
-            assert_eq!((*handle).strong.load(Ordering::Relaxed), 1);
-            assert_eq!((*handle).value, 0xfeed_beef);
-            assert_eq!(noctivue_rt_arc_load(handle as usize as u64), 0xfeed_beef);
+            assert_eq!(*result, 1);
+            assert_eq!(
+                read_str(*result.add(1) as *const u8),
+                "byte_buffer_slice_builtin: range is out of bounds"
+            );
+        }
+        assert_eq!(noctivue_rt_byte_buffer_op(7, owner, 0, 0), 0);
+    }
 
-            noctivue_rt_arc_retain(handle as usize as u64);
-            assert_eq!((*handle).strong.load(Ordering::Relaxed), 2);
-            noctivue_rt_arc_release(handle as usize as u64);
-            assert_eq!((*handle).strong.load(Ordering::Relaxed), 1);
-            assert_eq!((*handle).value, 0xfeed_beef);
-            assert_eq!(ARC_OBJECTS.load(Ordering::Relaxed), before + 1);
+    #[test]
+    fn byte_buffer_patch_returns_result_for_success_and_failures() {
+        let handle = noctivue_rt_byte_buffer_op(0, 0, 1, 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, handle, 0, 65), 1);
 
-            noctivue_rt_arc_release(handle as usize as u64);
-            assert_eq!(ARC_OBJECTS.load(Ordering::Relaxed), before);
+        let success = noctivue_rt_byte_buffer_op(8, handle, 0, 66) as *const i64;
+        unsafe {
+            assert_eq!(*success, 0);
+            assert_eq!(*success.add(1), 65);
+        }
+
+        let out_of_bounds = noctivue_rt_byte_buffer_op(8, handle, 4, 67) as *const i64;
+        unsafe {
+            assert_eq!(*out_of_bounds, 1);
+            assert_eq!(
+                read_str(*out_of_bounds.add(1) as *const u8),
+                "byte_buffer_patch_u8_builtin: offset is out of bounds"
+            );
+        }
+
+        let negative_offset = noctivue_rt_byte_buffer_op(8, handle, -1, 67) as *const i64;
+        unsafe {
+            assert_eq!(*negative_offset, 1);
+            assert_eq!(
+                read_str(*negative_offset.add(1) as *const u8),
+                "byte_buffer_patch_u8_builtin: offset is out of range"
+            );
+        }
+        assert_eq!(noctivue_rt_byte_buffer_op(7, handle, 0, 0), 0);
+    }
+
+    #[test]
+    fn byte_buffer_align_pads_and_returns_errors_without_mutating() {
+        let handle = noctivue_rt_byte_buffer_op(0, 0, 1, 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, handle, 0, 65), 1);
+        assert_eq!(noctivue_rt_byte_buffer_op(3, handle, 0, 66), 2);
+
+        let aligned = noctivue_rt_byte_buffer_op(9, handle, 4, 0) as *const i64;
+        unsafe {
+            assert_eq!(*aligned, 0);
+            assert_eq!(*aligned.add(1), 2);
+        }
+        assert_eq!(noctivue_rt_byte_buffer_op(1, handle, 0, 0), 4);
+        assert_eq!(noctivue_rt_byte_buffer_op(4, handle, 2, 0), 0);
+        assert_eq!(noctivue_rt_byte_buffer_op(4, handle, 3, 0), 0);
+
+        let invalid = noctivue_rt_byte_buffer_op(9, handle, 0, 0) as *const i64;
+        unsafe {
+            assert_eq!(*invalid, 1);
+            assert_eq!(
+                read_str(*invalid.add(1) as *const u8),
+                "byte_buffer_align_builtin: alignment must be positive"
+            );
+        }
+        assert_eq!(noctivue_rt_byte_buffer_op(1, handle, 0, 0), 4);
+        assert_eq!(noctivue_rt_byte_buffer_op(7, handle, 0, 0), 0);
+    }
+
+    #[test]
+    fn ordered_collection_preserves_insert_order_across_update_remove_and_reinsert() {
+        let comparator = ordered_test_compare as *const () as usize as u64;
+        let map = noctivue_rt_ordered_map_op(0, 0, 0, 0, 0, comparator, 5);
+        assert_eq!(noctivue_rt_ordered_map_op(2, map, 2, 20, 0, 0, 0), 1);
+        assert_eq!(noctivue_rt_ordered_map_op(2, map, 1, 10, 0, 0, 0), 1);
+        assert_eq!(noctivue_rt_ordered_map_op(2, map, 2, 22, 0, 0, 0), 0);
+        assert_eq!(noctivue_rt_ordered_map_op(1, map, 0, 0, 0, 0, 0), 2);
+        assert_eq!(noctivue_rt_ordered_map_op(6, map, 0, 0, 0, 0, 0), 2);
+        assert_eq!(noctivue_rt_ordered_map_op(7, map, 0, 0, 0, 0, 0), 22);
+        assert_eq!(noctivue_rt_ordered_map_op(5, map, 2, 0, 0, 0, 0), 1);
+        assert_eq!(noctivue_rt_ordered_map_op(2, map, 2, 23, 0, 0, 0), 1);
+        assert_eq!(noctivue_rt_ordered_map_op(6, map, 0, 0, 1, 0, 0), 2);
+        assert_eq!(noctivue_rt_ordered_map_op(7, map, 0, 0, 1, 0, 0), 23);
+        assert_eq!(noctivue_rt_ordered_map_op(8, map, 0, 0, 0, 0, 0), 0);
+    }
+
+    #[test]
+    fn arc_retain_keeps_payload_alive_until_the_last_release() {
+        unsafe {
+            let handle = noctivue_rt_arc_alloc(0xfeed_beef);
+            assert_ne!(handle, 0);
+            assert_eq!(noctivue_rt_arc_load(handle), 0xfeed_beef);
+
+            noctivue_rt_arc_retain(handle);
+            noctivue_rt_arc_release(handle);
+            assert_eq!(noctivue_rt_arc_load(handle), 0xfeed_beef);
+
+            noctivue_rt_arc_release(handle);
+        }
+    }
+
+    #[test]
+    fn weak_upgrade_and_unowned_load_follow_arc_lifecycle() {
+        unsafe {
+            let handle = noctivue_rt_arc_alloc(0x1234_5678);
+            let weak = noctivue_rt_weak_create(handle);
+            let unowned = noctivue_rt_unowned_create(handle);
+            assert_ne!(weak, handle);
+            assert_ne!(unowned, handle);
+            assert_ne!(weak, unowned);
+            assert_eq!(noctivue_rt_unowned_load(unowned), 0x1234_5678);
+
+            let upgraded = noctivue_rt_weak_load(weak) as usize as *const u64;
+            assert_eq!(*upgraded, 1);
+            assert_eq!(*upgraded.add(1), handle);
+            noctivue_rt_arc_release(handle);
+            assert_eq!(noctivue_rt_arc_load(handle), 0x1234_5678);
+            noctivue_rt_arc_release(*upgraded.add(1));
+
+            let expired = noctivue_rt_weak_load(weak) as usize as *const u64;
+            assert_eq!(*expired, 0);
+            assert_eq!(*expired.add(1), 0);
+
+            noctivue_rt_weak_retain(weak);
+            noctivue_rt_weak_release(weak);
+            assert!(weak_handles().lock().unwrap().contains_key(&weak));
+            noctivue_rt_weak_release(weak);
+            assert!(!weak_handles().lock().unwrap().contains_key(&weak));
+
+            noctivue_rt_unowned_retain(unowned);
+            noctivue_rt_unowned_release(unowned);
+            assert!(unowned_handles().lock().unwrap().contains_key(&unowned));
+            noctivue_rt_unowned_release(unowned);
+            assert!(!unowned_handles().lock().unwrap().contains_key(&unowned));
+        }
+    }
+
+    #[test]
+    fn closure_release_frees_its_environment_after_final_owner() {
+        let _guard = CLOSURE_TEST_LOCK.lock().unwrap();
+        let env = noctivue_rt_alloc_bytes(16);
+        let closure = noctivue_rt_closure_new(0x1234, env as usize as u64, 16);
+        assert!(tracked_allocation_size(env).is_some());
+        assert!(tracked_allocation_size(closure as usize as *const u8).is_some());
+
+        noctivue_rt_closure_retain(closure);
+        noctivue_rt_closure_release(closure);
+        assert!(tracked_allocation_size(env).is_some());
+
+        noctivue_rt_closure_release(closure);
+        assert!(tracked_allocation_size(env).is_none());
+        assert!(tracked_allocation_size(closure as usize as *const u8).is_none());
+        assert!(!closure_handles().lock().unwrap().contains_key(&closure));
+    }
+
+    #[test]
+    fn repeated_map_and_closure_release_does_not_retain_payloads() {
+        let _guard = CLOSURE_TEST_LOCK.lock().unwrap();
+        let comparator = ordered_test_compare as *const () as usize as u64;
+        for _ in 0..1_000 {
+            let map = noctivue_rt_ordered_map_op(0, 0, 0, 0, 0, comparator, 0);
+            assert_eq!(noctivue_rt_ordered_map_op(2, map, 1, 10, 0, 0, 0), 1);
+            assert_eq!(noctivue_rt_ordered_map_op(2, map, 2, 20, 0, 0, 0), 1);
+            assert_eq!(noctivue_rt_ordered_map_op(8, map, 0, 0, 0, 0, 0), 0);
+            assert!(!ordered_map_registry()
+                .lock()
+                .unwrap()
+                .maps
+                .contains_key(&map));
+
+            let environment = noctivue_rt_alloc_bytes(16);
+            let closure = noctivue_rt_closure_new(0x1234, environment as usize as u64, 16);
+            noctivue_rt_closure_release(closure);
+            assert!(!closure_handles().lock().unwrap().contains_key(&closure));
+        }
+    }
+
+    #[test]
+    fn closure_environment_owns_capture_handles_until_final_release() {
+        let _guard = CLOSURE_TEST_LOCK.lock().unwrap();
+        unsafe {
+            let arc = noctivue_rt_arc_alloc(0x55);
+            let weak = noctivue_rt_weak_create(arc);
+            let unowned = noctivue_rt_unowned_create(arc);
+            let env = noctivue_rt_alloc_bytes(48) as *mut u64;
+            env.write(4);
+            env.add(1).write(arc);
+            env.add(2).write(2);
+            env.add(3).write(weak);
+            env.add(4).write(3);
+            env.add(5).write(unowned);
+
+            let closure = noctivue_rt_closure_new(0x1234, env as usize as u64, 48);
+            noctivue_rt_arc_release(arc);
+            noctivue_rt_weak_release(weak);
+            noctivue_rt_unowned_release(unowned);
+
+            let upgraded = noctivue_rt_weak_load(weak) as *const u64;
+            assert_eq!(*upgraded, 1);
+            assert_eq!(*upgraded.add(1), arc);
+            noctivue_rt_arc_release(*upgraded.add(1));
+
+            noctivue_rt_closure_release(closure);
+            assert!(!weak_handles().lock().unwrap().contains_key(&weak));
+            assert!(!unowned_handles().lock().unwrap().contains_key(&unowned));
+            assert!(!arc_handles().lock().unwrap().contains_key(&arc));
         }
     }
 
@@ -1574,6 +2831,19 @@ mod tests {
             assert_eq!(read_str(lambda), "λ");
             let emoji = noctivue_rt_string_push(lambda as i64, '🦀' as i64);
             assert_eq!(read_str(emoji), "λ🦀");
+        }
+    }
+
+    #[test]
+    fn string_pop_removes_one_unicode_character() {
+        unsafe {
+            let text = alloc_str("Aé🙂".as_bytes());
+            let popped = noctivue_rt_string_pop(text as i64);
+            assert_eq!(read_str(popped), "Aé");
+            let popped_again = noctivue_rt_string_pop(popped as i64);
+            assert_eq!(read_str(popped_again), "A");
+            let empty = noctivue_rt_string_pop(popped_again as i64);
+            assert_eq!(read_str(empty), "");
         }
     }
 
