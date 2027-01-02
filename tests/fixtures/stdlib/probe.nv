@@ -3,5 +3,5 @@
 // loader must fall back to the toolchain stdlib root.
 import math::basic as math
 
-main():
-    println(math.abs(0 - 5))
+shift main():
+    println(math::abs(0 - 5))

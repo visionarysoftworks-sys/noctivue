@@ -1,5 +1,5 @@
 // @skip-test (module-graph fixture: resolves only through ModuleGraph linkage, covered by modules::tests)
 import support::public::message as title
 
-main():
+shift main():
     println(title())

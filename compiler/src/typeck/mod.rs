@@ -2954,8 +2954,11 @@ impl<'s> TypeChecker<'s> {
                 if decl.name == "_ffi" {
                     for stmt in decl.body.stmts {
                         if let ast::Stmt::Function(function) = stmt {
-                            if function.is_c_abi_export {
-                                self.validate_exported_c_abi(&function);
+                            if function.extern_abi.is_some() || function.is_c_abi_export {
+                                let is_c_abi_export = function.is_c_abi_export;
+                                if is_c_abi_export {
+                                    self.validate_exported_c_abi(&function);
+                                }
                                 let mode = if function.is_managed {
                                     Mode::Managed
                                 } else {
@@ -2963,7 +2966,7 @@ impl<'s> TypeChecker<'s> {
                                 };
                                 if let Some(mut hir_fn) = self.check_function(function, false, mode)
                                 {
-                                    hir_fn.is_exported = true;
+                                    hir_fn.is_exported = is_c_abi_export;
                                     functions.push(hir_fn);
                                 }
                             }

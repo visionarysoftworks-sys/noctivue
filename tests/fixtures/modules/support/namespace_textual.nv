@@ -1,2 +1,2 @@
-export fn open() -> String:
+derive open() -> String:
     "text"

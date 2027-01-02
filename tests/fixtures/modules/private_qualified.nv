@@ -1,6 +1,6 @@
 // @skip-test (module-graph negative fixture: evaluated via ModuleGraph E0102, covered by modules::tests)
 import support::partly as p
 
-main():
-    println(p.public_one())
-    println(p.private_one())
+shift main():
+    println(p::public_one())
+    println(p::private_one())

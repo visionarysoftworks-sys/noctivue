@@ -1,7 +1,8 @@
-extern "C" fn native_probe(value: Int32) -> Int32
+ffi:
+    native_probe(value: Int32) -> Int32
 
-export fn probe(value: Int32) -> Int32:
-    var result: Int32 = 0
+shift probe(value: Int32) -> Int32:
+    var result: Int32 <- 0
     unsafe:
-        result = native_probe(value)
+        result: native_probe(value)
     result

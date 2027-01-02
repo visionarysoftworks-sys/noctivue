@@ -1,2 +1,2 @@
-export fn greeting() -> String:
+derive greeting() -> String:
     "vendored ok"

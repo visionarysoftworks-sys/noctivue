@@ -1,5 +1,5 @@
-export struct Config:
+archetype Config:
     name: String
 
-export fn make_config(n: String) -> Config:
-    Config { name: n }
+derive make_config(n: String) -> Config:
+    Config(name: n)

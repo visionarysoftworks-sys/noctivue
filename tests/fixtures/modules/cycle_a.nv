@@ -1,4 +1,4 @@
 import cycle_b
 
-main():
+shift main():
     println("cycle")

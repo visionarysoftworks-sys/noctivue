@@ -1,11 +1,11 @@
 // @skip-test (module-graph fixture: covered by compiler::modules::tests)
 export *
 
-export fn barrel_fn() -> String:
+derive barrel_fn() -> String:
     "barrel"
 
-export struct BarrelStruct:
+archetype BarrelStruct:
     x: Int
 
-struct BarrelPrivate:
+private archetype BarrelPrivate:
     x: Int

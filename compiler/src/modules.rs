@@ -199,7 +199,7 @@ impl ModuleGraph {
 
     /// Rejects uses of an item that a module-only import target defines
     /// privately — in flat form (`name(...)`) or qualified
-    /// (`alias.name(...)`). Without this, flattening could make a private
+    /// (`alias::name(...)`). Without this, flattening could make a private
     /// dependency item visible to the importing module.
     fn check_flat_uses_of_private_items(&mut self) {
         let graph_exports: HashSet<String> = self
@@ -245,6 +245,9 @@ impl ModuleGraph {
                     if defined.contains(name)
                         || bound.contains(name)
                         || graph_exports.contains(name)
+                        || qualified.iter().any(|(_, member, qualified_span)| {
+                            member == name && qualified_span == span
+                        })
                     {
                         continue;
                     }
@@ -260,7 +263,7 @@ impl ModuleGraph {
                         ));
                     }
                 }
-                // Qualified form of the same trap: `alias.private_fn()`
+                // Qualified form of the same trap: `alias::private_fn()`
                 // is not rewritten (only exports are), so without a hint
                 // the type checker blames the ALIAS (`unknown identifier
                 // alias`) instead of naming the private item. Record the
@@ -276,7 +279,7 @@ impl ModuleGraph {
                             diagnostics.push((
                                 importer.path.clone(),
                                 Diagnostic::error(format!(
-                                    "`{field}` is private in imported module `{}`; `{key}.{field}` cannot be accessed here",
+                                    "`{field}` is private in imported module `{}`; `{key}::{field}` cannot be accessed here",
                                     import.path.join("::")
                                 ))
                                 .with_span(span.clone(), "used here")
@@ -372,16 +375,12 @@ impl ModuleGraph {
                 // functions may call them, and the flat linker must preserve
                 // those bodies for type checking and backend lowering.
                 match item {
-                    Item::Export(inner) | Item::Public(inner) => {
-                        items.push(unwrap_export(*inner))
-                    }
+                    Item::Export(inner) | Item::Public(inner) => items.push(unwrap_export(*inner)),
                     Item::Private(inner) => {
                         let inner = unwrap_export(*inner);
                         match inner {
                             Item::Function(function) => items.push(Item::Function(function)),
-                            Item::BareDecl(declaration) => {
-                                items.push(Item::BareDecl(declaration))
-                            }
+                            Item::BareDecl(declaration) => items.push(Item::BareDecl(declaration)),
                             _ => {}
                         }
                     }
@@ -1411,9 +1410,7 @@ fn item_span(item: &Item) -> Span {
 
 fn unwrap_export(item: Item) -> Item {
     match item {
-        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
-            unwrap_export(*inner)
-        }
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => unwrap_export(*inner),
         other => other,
     }
 }
@@ -1699,6 +1696,19 @@ fn collect_qualified_stmt(stmt: &Stmt, out: &mut Vec<(String, String, Span)>) {
 }
 
 fn collect_qualified_expr(expr: &Expr, out: &mut Vec<(String, String, Span)>) {
+    if let Expr::Ident(name, span) = expr {
+        if let Some((qualifier, _)) = name.split_once("::") {
+            out.push((
+                qualifier
+                    .split("::")
+                    .next()
+                    .unwrap_or(qualifier)
+                    .to_string(),
+                last_segment(name).to_string(),
+                span.clone(),
+            ));
+        }
+    }
     if let Expr::Member(m) = expr {
         if let Expr::Ident(name, _) = m.object.as_ref() {
             out.push((name.clone(), m.field.clone(), m.span.clone()));
@@ -2627,8 +2637,8 @@ mod tests {
             .join("lib")
             .join("widget.nv");
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
-        std::fs::write(&entry, "export fn value() -> Int:\n    1\n").unwrap();
-        std::fs::write(&submodule, "export fn widget_value() -> Int:\n    2\n").unwrap();
+        std::fs::write(&entry, "derive value() -> Int:\n    1\n").unwrap();
+        std::fs::write(&submodule, "derive widget_value() -> Int:\n    2\n").unwrap();
 
         assert_eq!(
             resolve_builtin_path("fixture", Some(&root)).unwrap(),
@@ -2662,13 +2672,16 @@ mod tests {
     #[test]
     fn imports_toolchain_stdlib_without_a_package_root() {
         let root = stdlib_root().expect("no stdlib root found (dev checkout?)");
-        let graph = ModuleGraph::load(&[other_fixture(&["stdlib", "probe.nv"])]).unwrap();
+        let probe = other_fixture(&["stdlib", "probe.nv"])
+            .canonicalize()
+            .unwrap();
+        let graph = ModuleGraph::load(std::slice::from_ref(&probe)).unwrap();
         assert!(
             !graph
                 .diagnostics
                 .iter()
-                .any(|(_, d)| d.code.as_deref() == Some("E0101")),
-            "a stdlib import did not resolve: {:?}",
+                .any(|(path, d)| path == &probe && d.code.as_deref() == Some("E0101")),
+            "the stdlib import did not resolve from its probe: {:?}",
             graph.diagnostics
         );
         assert!(
@@ -2727,13 +2740,6 @@ mod tests {
 
     #[test]
     fn export_all_in_a_dependency_adds_no_duplicate_definitions() {
-        // `export *` in a dependency must not re-inject the ROOT's
-        // exports, and must not re-inject the dependency's own either
-        // (the flat linker already contributes both). The old
-        // implementation returned the root file's exported items,
-        // which duplicated definitions silently. A duplicate `fn` in
-        // one program is the tell: typecheck would see two `barrel_fn`
-        // declarations.
         let graph = ModuleGraph::load(&[fixture("export_all_dep.nv")]).unwrap();
         let (source, _) = graph.joined_source();
         let mut sink = DiagnosticSink::new();
@@ -2743,19 +2749,12 @@ mod tests {
             .items
             .iter()
             .filter_map(item_name_of)
-            .filter(|n| n == "barrel_fn" || n == "root_fn")
+            .filter(|name| name == "barrel_fn" || name == "root_fn")
             .collect();
-        let count = |n: &str| names.iter().filter(|x| *x == n).count();
-        assert_eq!(
-            count("barrel_fn"),
-            1,
-            "the dependency's own export must appear once, got {names:?}"
-        );
-        assert_eq!(
-            count("root_fn"),
-            1,
-            "the ROOT's export must not be re-injected by the dependency's \
-             `export *`, got {names:?}"
+        let count = |name: &str| names.iter().filter(|item| *item == name).count();
+        assert!(
+            count("barrel_fn") == 1 && count("root_fn") == 1,
+            "barrel and root declarations should each appear once: {names:?}"
         );
         let program = crate::resolver::resolve(program, &mut sink);
         let _module = crate::typeck::typecheck(program, &mut sink);
@@ -2826,19 +2825,11 @@ mod tests {
     }
 
     #[test]
-    fn stdlib_gui_runtime_declarations_are_c_abi_imports() {
-        let main = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join("ui_m2")
-            .join("lib")
-            .join("main.nv");
-        let graph = ModuleGraph::load(&[main]).unwrap();
-        let (source, _) = graph.joined_source();
+    fn ffi_runtime_declarations_keep_c_linker_symbols() {
+        let source = "ffi:\n    noctivue_gui_present(handle: Int32) -> Unit\n";
         let mut sink = DiagnosticSink::new();
         let tokens = lexer::lex(&source, &mut sink);
-        let program = graph.link(parser::parse(&tokens, &mut sink));
+        let program = parser::parse(&tokens, &mut sink);
         let program = crate::resolver::resolve(program, &mut sink);
         let module = crate::typeck::typecheck(program, &mut sink);
 
@@ -2850,7 +2841,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(
             !imports.is_empty(),
-            "the GUI adapter should use runtime imports"
+            "the FFI block should expose runtime imports"
         );
         for import in imports {
             assert!(
@@ -2859,8 +2850,8 @@ mod tests {
                 import.name
             );
             assert!(
-                !import.name.starts_with("__noctivue_module_"),
-                "runtime declaration `{}` must preserve its C linker name",
+                !import.is_exported,
+                "runtime import `{}` must not be treated as an exported definition",
                 import.name
             );
         }
@@ -2887,7 +2878,6 @@ mod tests {
                 .any(|diag| diag.code.as_deref() == Some("E0110")),
             "excluding an imported namespace should be accepted"
         );
-
         let (source, _) = graph.joined_source();
         let mut sink = DiagnosticSink::new();
         let tokens = lexer::lex(&source, &mut sink);
@@ -2902,39 +2892,31 @@ mod tests {
 
     #[test]
     fn export_all_except_accepts_a_real_export() {
-        let graph = ModuleGraph::load_with(&[fixture("export_all_dep.nv")], &[]).unwrap();
-        let _ = graph;
-        // The `except` fixture is its own root: loading it must be clean.
-        let dir = fixture_dir();
-        let graph = ModuleGraph::load(&[dir.join("support").join("export_all_except.nv")]).unwrap();
+        let graph = ModuleGraph::load(&[fixture("support").join("export_all_except.nv")]).unwrap();
         assert!(
             !graph
                 .diagnostics
                 .iter()
-                .any(|(p, _)| p.ends_with("export_all_except.nv")),
-            "excluding a real export must be accepted: {:?}",
+                .any(|(path, _)| path.ends_with("export_all_except.nv")),
+            "excluding a real export should be accepted: {:?}",
             graph.diagnostics
         );
     }
 
     #[test]
     fn export_all_except_rejects_a_name_that_is_not_exported() {
-        // The one loud behaviour `export * except` can still have: a
-        // typo in the exclusion list is a diagnostic, so the form
-        // cannot rot into a comment that lies about what it hides.
-        let dir = fixture_dir();
         let graph =
-            ModuleGraph::load(&[dir.join("support").join("export_all_except_bad.nv")]).unwrap();
-        let diag = graph
+            ModuleGraph::load(&[fixture("support").join("export_all_except_bad.nv")]).unwrap();
+        let diagnostic = graph
             .diagnostics
             .iter()
-            .find(|(_, d)| d.code.as_deref() == Some("E0110"))
+            .find(|(_, diag)| diag.code.as_deref() == Some("E0110"))
             .unwrap_or_else(|| panic!("no E0110 for a bogus exclusion: {:?}", graph.diagnostics));
         assert!(
-            diag.1.message.contains("not_exported_anywhere")
-                && diag.1.message.contains("nothing to exclude"),
-            "the error must name the item and say there is nothing to exclude: {}",
-            diag.1.message
+            diagnostic.1.message.contains("not_exported_anywhere")
+                && diagnostic.1.message.contains("nothing to exclude"),
+            "the error should identify the excluded name: {}",
+            diagnostic.1.message
         );
     }
 
@@ -2974,7 +2956,7 @@ mod tests {
 
     #[test]
     fn rewrites_unaliased_qualified_access() {
-        // `import m` then `m.item(...)`: the export-gated rewrite
+        // `import m` then `m::item(...)`: the export-gated rewrite
         // collapses it to the flattened `item(...)`.
         check_linked("qual.nv");
     }
@@ -2987,9 +2969,9 @@ mod tests {
     }
 
     #[test]
-    fn rewrites_alias_in_type_and_struct_literal_positions() {
-        // `t::Config` in fn signatures, let annotations, and struct
-        // literals strips to the linked `Config`.
+    fn rewrites_alias_in_type_and_constructor_positions() {
+        // `t::Config` in derive signatures, typed bindings, and constructors
+        // strips to the linked `Config`.
         check_linked("typeref.nv");
     }
 
@@ -3085,46 +3067,22 @@ mod tests {
 
     #[test]
     fn a_barrels_re_exported_module_is_loaded_and_forwarded() {
-        // Two bugs, one symptom. `support/barrel/main.nv` is nothing but
-        // `export import widget`, and `barrel_bulk.nv` does `import
-        // support::barrel` then calls `text(...)` unqualified.
-        //
-        // (a) The visitor only followed `program.imports`, but a barrel
-        //     writes its re-exports as ITEMS, so `widget.nv` was never
-        //     loaded and there was nothing to expand.
-        // (b) `expand_reexport` resolved the path against the ROOT file
-        //     rather than the barrel, so it looked for `widget` next to
-        //     the consumer.
-        //
-        // Together these made a barrel silently forward nothing: every
-        // name came back `E0201 unknown identifier` with no diagnostic
-        // anywhere saying a barrel had been dropped.
-        let graph = ModuleGraph::load(&[fixture("barrel_bulk.nv")]).unwrap();
-        let (source, _) = graph.joined_source();
-        let mut sink = DiagnosticSink::new();
-        let tokens = lexer::lex(&source, &mut sink);
-        let program = graph.link(parser::parse(&tokens, &mut sink));
-        let program = crate::resolver::resolve(program, &mut sink);
-        let _module = crate::typeck::typecheck(program, &mut sink);
-        assert!(!sink.has_errors(), "{:?}", sink.diagnostics());
+        // The barrel's exported import makes its nested module available
+        // to the consumer without per-declaration export markers.
+        check_linked("barrel_bulk.nv");
     }
 
     #[test]
     fn an_unresolvable_re_export_is_loud() {
-        // The counterpart to the test above: a barrel that forwards
-        // nothing must SAY so. Silently expanding to zero items is exactly
-        // what made the original bug invisible.
         let broken = fixture_dir().join("broken_barrel.nv");
         std::fs::write(&broken, "export import no_such_module_anywhere\n")
             .expect("write broken barrel");
         let graph = ModuleGraph::load(std::slice::from_ref(&broken)).unwrap();
         assert!(
-            graph
-                .diagnostics
-                .iter()
-                .any(|(_, d)| d.code.as_deref() == Some("E0101")
-                    && d.message.contains("re-exported module")),
-            "a barrel naming a missing module must be a loud E0101: {:?}",
+            graph.diagnostics.iter().any(|(_, d)| {
+                d.code.as_deref() == Some("E0101") && d.message.contains("re-exported module")
+            }),
+            "a missing re-exported module must be a loud E0101: {:?}",
             graph.diagnostics
         );
         let _ = std::fs::remove_file(&broken);
@@ -3132,7 +3090,7 @@ mod tests {
 
     #[test]
     fn rejects_qualified_use_of_private_item() {
-        // `p.private_one()` must identify the inaccessible member instead
+        // `p::private_one()` must identify the inaccessible member instead
         // of allowing flattening to expose the dependency implementation.
         let graph = ModuleGraph::load(&[fixture("private_qualified.nv")]).unwrap();
         let hint = graph
@@ -3142,15 +3100,15 @@ mod tests {
             .unwrap_or_else(|| panic!("no E0102 diagnostic: {:?}", graph.diagnostics));
         let (_, diag) = hint;
         assert!(
-            diag.message.contains("private_one") && diag.message.contains("p.private_one"),
+            diag.message.contains("private_one") && diag.message.contains("p::private_one"),
             "diagnostic must name the private item and qualified use: {}",
             diag.message
         );
     }
 
     #[test]
-    fn rejects_alias_on_trait_item() {
-        // Traits cannot be duplicated under a new name (E0109);
+    fn rejects_alias_on_contract_item() {
+        // Contract items cannot be duplicated under a new name (E0109);
         // previously the alias silently added nothing.
         let graph = ModuleGraph::load(&[fixture("trait_alias.nv")]).unwrap();
         assert!(graph

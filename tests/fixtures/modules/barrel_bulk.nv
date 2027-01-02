@@ -1,4 +1,4 @@
 import support::barrel
 
-main():
+shift main():
     println(text("hi"))

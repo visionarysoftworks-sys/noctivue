@@ -1,5 +1,5 @@
-export struct Widget:
+archetype Widget:
     value: String
 
-export fn text(c: String) -> String:
+derive text(c: String) -> String:
     c
