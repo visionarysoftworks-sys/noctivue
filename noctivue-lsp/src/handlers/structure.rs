@@ -842,7 +842,7 @@ mod tests {
 
     #[test]
     fn comment_runs_fold_consecutive_lines_only() {
-        let text = "// one\n// two\nfn f():\n    1\n\n// three\n";
+        let text = "// one\n// two\nderive f():\n    1\n\n// three\n";
         let ranges = comment_runs(text);
         assert_eq!(ranges.len(), 1);
         assert_eq!((ranges[0].start_line, ranges[0].end_line), (0, 1));
@@ -872,7 +872,7 @@ mod tests {
 
     #[test]
     fn selection_chain_falls_back_to_the_line() {
-        let text = "fn f():\n    1\n";
+        let text = "derive f():\n    1\n";
         let chain = selection_ranges(text, &[Position::new(0, 0)]).remove(0);
         // Position 0 is inside the function span, so the chain is anchored
         // at the whole file and ends innermost.

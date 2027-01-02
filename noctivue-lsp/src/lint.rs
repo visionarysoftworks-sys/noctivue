@@ -75,15 +75,15 @@ mod tests {
     }
 
     const MATCH_SRC: &str = concat!(
-        "enum Color:\n",
+        "state Color:\n",
         "    Red\n",
         "    Green\n",
         "\n",
-        "fn describe(c: Color) -> String:\n",
-        "    match c:\n",
+        "derive describe(c: Color) -> String:\n",
+        "    route c:\n",
         "        Red:\n",
         "            \"red\"\n",
-        "        _:\n",
+        "        otherwise:\n",
         "            \"other\"\n",
     );
 
@@ -100,10 +100,11 @@ mod tests {
         assert_eq!(
             warning_range(MATCH_SRC, l001),
             Range::new(Position::new(6, 8), Position::new(6, 11)),
-            "the fix span is the bare `Red` on the arm"
+            "the fix span is the bare `Red` on the route row"
         );
+        assert_eq!(l001.fix.as_ref().unwrap().replacement, "Color.Red");
 
-        let import_src = "import unused_mod\n\nmain():\n    print(\"hi\")\n";
+        let import_src = "import unused_mod\n\nshift main():\n    print(\"hi\")\n";
         let warnings = lint(&uri(), import_src);
         let l002 = warnings
             .iter()
@@ -121,7 +122,7 @@ mod tests {
     /// and warning severity.
     #[test]
     fn warnings_become_sourced_warning_diagnostics() {
-        let import_src = "import unused_mod\n\nmain():\n    print(\"hi\")\n";
+        let import_src = "import unused_mod\n\nshift main():\n    print(\"hi\")\n";
         let warnings = lint(&uri(), import_src);
         let l002 = warnings
             .iter()

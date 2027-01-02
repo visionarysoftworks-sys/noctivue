@@ -294,18 +294,23 @@ mod tests {
         );
     }
 
-    /// The walker reaches statements nested in match arms and if blocks.
+    /// The walker reaches statements nested in route arms and task blocks.
     #[test]
     fn visitor_reaches_nested_statements() {
         struct Counter {
-            matches: usize,
+            routes: usize,
             lets: usize,
             task_groups: usize,
         }
         impl AstVisitor for Counter {
+            fn expr(&mut self, expr: &Expr) {
+                if matches!(expr, Expr::Route(_)) {
+                    self.routes += 1;
+                }
+            }
+
             fn stmt(&mut self, stmt: &Stmt) {
                 match stmt {
-                    Stmt::Match(_) => self.matches += 1,
                     Stmt::Let(_) => self.lets += 1,
                     Stmt::TaskGroup(_) => self.task_groups += 1,
                     _ => {}
@@ -313,15 +318,15 @@ mod tests {
             }
         }
         let program = compiler::analysis::parse_resolved(
-            "main():\n    let x: Int = 1\n    task_group:\n        let inside: Int = 4\n    match x:\n        1:\n            let y: Int = 2\n        _:\n            let z: Int = 3\n",
+            "shift main():\n    let x: Int <- 1\n    task_group:\n        let inside: Int <- 4\n    route x:\n        1:\n            let y: Int <- 2\n        otherwise:\n            let z: Int <- 3\n",
         );
         let mut counter = Counter {
-            matches: 0,
+            routes: 0,
             lets: 0,
             task_groups: 0,
         };
         visit_program(&program, &mut counter);
-        assert_eq!(counter.matches, 1);
+        assert_eq!(counter.routes, 1);
         assert_eq!(counter.lets, 4);
         assert_eq!(counter.task_groups, 1);
     }

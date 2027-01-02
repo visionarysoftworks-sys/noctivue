@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use compiler::analysis::doc_comment_for;
 use compiler::ast::{
-    Block, Expr, FunctionBody, FunctionDecl, ImportDecl, Item, MatchStmt, Pattern, Program, Stmt,
-    TypeExpr,
+    Block, Expr, FunctionBody, FunctionDecl, ImportDecl, Item, MatchBody, Pattern, Program,
+    RouteExpr, Stmt, TypeExpr,
 };
 
 /// One lint rule's identity and default state.
@@ -34,9 +34,9 @@ pub struct Rule {
 pub const RULES: &[Rule] = &[
     Rule {
         code: "L-001",
-        name: "match-arm-binding",
+        name: "route-row-binding",
         default_on: true,
-        description: "a non-final bare-ident match arm naming a visible enum variant is a catch-all binding, not a variant test",
+        description: "a non-final bare-ident route row naming a visible state variant is a catch-all binding, not a variant test",
     },
     Rule {
         code: "L-002",
@@ -145,7 +145,7 @@ pub struct Fix {
     /// Replacement text.
     pub replacement: String,
 }
-fn warn_l001(name: &str, line: usize, span_start: usize) -> Warning {
+fn warn_l001(name: &str, replacement: &str, line: usize, span_start: usize) -> Warning {
     Warning {
         rule: "L-001",
         line,
@@ -154,12 +154,12 @@ fn warn_l001(name: &str, line: usize, span_start: usize) -> Warning {
         ),
         details: vec![
             "  = note: arms below this one are unreachable".to_string(),
-            format!("  = help: match the variant with `{name}():` (or `{name}(x):` for payloads)"),
+            format!("  = help: qualify the variant in this route row as `{replacement}:`"),
         ],
         fix: Some(Fix {
             start: span_start,
             end: span_start + name.len(),
-            replacement: format!("{name}()"),
+            replacement: replacement.to_string(),
         }),
     }
 }
@@ -190,21 +190,24 @@ fn warn_l003(kind: &str, name: &str, line: usize) -> Warning {
     }
 }
 
-/// Visible enum variant names: top-level `Item::Enum` variants plus
-/// the four prelude constructors.
-fn collect_variant_names(program: &Program) -> HashSet<String> {
-    let mut set: HashSet<String> = ["Some", "Ok", "Err", "None"]
+/// Visible state variant names and their declaring states, plus the
+/// four prelude constructors.
+fn collect_variant_names(program: &Program) -> HashMap<String, Vec<String>> {
+    let mut variants: HashMap<String, Vec<String>> = ["Some", "Ok", "Err", "None"]
         .iter()
-        .map(|s| s.to_string())
+        .map(|name| (name.to_string(), Vec::new()))
         .collect();
     for item in &program.items {
         if let Item::Enum(e) = item {
             for v in &e.variants {
-                set.insert(v.name.clone());
+                variants
+                    .entry(v.name.clone())
+                    .or_default()
+                    .push(e.name.clone());
             }
         }
     }
-    set
+    variants
 }
 
 fn line_of(source: &str, offset: usize) -> usize {
@@ -222,7 +225,12 @@ fn check_program(
     }
 }
 
-fn check_item(item: &Item, variants: &HashSet<String>, source: &str, out: &mut Vec<Warning>) {
+fn check_item(
+    item: &Item,
+    variants: &HashMap<String, Vec<String>>,
+    source: &str,
+    out: &mut Vec<Warning>,
+) {
     match item {
         Item::Function(f) => check_function(f, variants, source, out),
         Item::UiPulse(f) => check_function(f, variants, source, out),
@@ -237,6 +245,8 @@ fn check_item(item: &Item, variants: &HashSet<String>, source: &str, out: &mut V
             }
         }
         Item::Mod(m) => check_stmts(&m.items, variants, source, out),
+        Item::Const(decl) => check_expr(&decl.value, variants, source, out),
+        Item::Static(decl) => check_expr(&decl.value, variants, source, out),
         Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
             check_item(inner, variants, source, out)
         }
@@ -254,59 +264,220 @@ fn check_item(item: &Item, variants: &HashSet<String>, source: &str, out: &mut V
 
 fn check_function(
     f: &FunctionDecl,
-    variants: &HashSet<String>,
+    variants: &HashMap<String, Vec<String>>,
     source: &str,
     out: &mut Vec<Warning>,
 ) {
-    if let FunctionBody::Block(b) = &f.body {
-        check_block(b, variants, source, out);
+    match &f.body {
+        FunctionBody::Block(b) => check_block(b, variants, source, out),
+        FunctionBody::Expr(expr) => check_expr(expr, variants, source, out),
     }
 }
 
-fn check_block(block: &Block, variants: &HashSet<String>, source: &str, out: &mut Vec<Warning>) {
+fn check_block(
+    block: &Block,
+    variants: &HashMap<String, Vec<String>>,
+    source: &str,
+    out: &mut Vec<Warning>,
+) {
     check_stmts(&block.stmts, variants, source, out);
 }
 
-fn check_stmts(stmts: &[Stmt], variants: &HashSet<String>, source: &str, out: &mut Vec<Warning>) {
+fn check_stmts(
+    stmts: &[Stmt],
+    variants: &HashMap<String, Vec<String>>,
+    source: &str,
+    out: &mut Vec<Warning>,
+) {
     for stmt in stmts {
         match stmt {
-            Stmt::Match(m) => check_match(m, variants, source, out),
+            Stmt::Let(decl) => check_expr(&decl.value, variants, source, out),
+            Stmt::Var(decl) => check_expr(&decl.value, variants, source, out),
+            Stmt::State(decl) => check_expr(&decl.value, variants, source, out),
+            Stmt::Assign(decl) => {
+                check_expr(&decl.target, variants, source, out);
+                check_expr(&decl.value, variants, source, out);
+            }
+            Stmt::Expr(expr) => check_expr(expr, variants, source, out),
+            Stmt::Return(decl) => {
+                if let Some(value) = &decl.value {
+                    check_expr(value, variants, source, out);
+                }
+            }
+            Stmt::Break(decl) => {
+                if let Some(value) = &decl.value {
+                    check_expr(value, variants, source, out);
+                }
+            }
+            Stmt::Defer(decl) => check_expr(&decl.value, variants, source, out),
+            Stmt::Match(decl) => {
+                check_expr(&decl.scrutinee, variants, source, out);
+                for arm in &decl.arms {
+                    if let Some(guard) = &arm.guard {
+                        check_expr(guard, variants, source, out);
+                    }
+                    match &arm.body {
+                        MatchBody::Block(block) => check_block(block, variants, source, out),
+                        MatchBody::Expr(expr) => check_expr(expr, variants, source, out),
+                    }
+                }
+            }
             Stmt::If(i) => {
+                check_expr(&i.condition, variants, source, out);
                 check_block(&i.then_block, variants, source, out);
-                for (_, b) in &i.else_if_clauses {
+                for (condition, b) in &i.else_if_clauses {
+                    check_expr(condition, variants, source, out);
                     check_block(b, variants, source, out);
                 }
                 if let Some(b) = &i.else_block {
                     check_block(b, variants, source, out);
                 }
             }
-            Stmt::While(w) => check_block(&w.body, variants, source, out),
+            Stmt::While(w) => {
+                check_expr(&w.condition, variants, source, out);
+                check_block(&w.body, variants, source, out);
+            }
             Stmt::Loop(l) => check_block(&l.body, variants, source, out),
-            Stmt::For(f) => check_block(&f.body, variants, source, out),
+            Stmt::For(f) => {
+                check_expr(&f.iterable, variants, source, out);
+                check_block(&f.body, variants, source, out);
+            }
+            Stmt::UiFor(f) => {
+                check_expr(&f.iterable, variants, source, out);
+                check_expr(&f.key, variants, source, out);
+                check_block(&f.body, variants, source, out);
+            }
+            Stmt::TaskGroup(block) | Stmt::Unsafe(block) => {
+                check_block(block, variants, source, out)
+            }
             Stmt::Function(f) => check_function(f, variants, source, out),
             Stmt::Task(t) => check_block(&t.body, variants, source, out),
+            Stmt::UiEvent(handler) => {
+                for capture in &handler.copy_captures {
+                    check_expr(&capture.expression, variants, source, out);
+                }
+                check_block(&handler.body, variants, source, out);
+            }
+            Stmt::UiField(field) => check_expr(&field.value, variants, source, out),
+            Stmt::Decl(decl) => check_expr(&decl.value, variants, source, out),
             _ => {}
         }
     }
 }
 
-fn check_match(m: &MatchStmt, variants: &HashSet<String>, source: &str, out: &mut Vec<Warning>) {
-    let last = m.arms.len().saturating_sub(1);
-    for (i, arm) in m.arms.iter().enumerate() {
-        // Non-final bare-Ident arm naming a visible variant: the trap.
-        // (`_` parses as Wildcard, never Ident; trailing arms are out
-        // by position — including the `Some(v):`/`None:` idiom.)
-        if i < last {
-            if let Pattern::Ident(name, span) = &arm.pattern {
-                if name != "_" && variants.contains(name) {
-                    out.push(warn_l001(name, line_of(source, span.start), span.start));
+fn check_expr(
+    expr: &Expr,
+    variants: &HashMap<String, Vec<String>>,
+    source: &str,
+    out: &mut Vec<Warning>,
+) {
+    match expr {
+        Expr::Call(call) => {
+            check_expr(&call.callee, variants, source, out);
+            for arg in &call.args {
+                check_expr(&arg.value, variants, source, out);
+            }
+            if let Some(block) = &call.trailing_block {
+                check_block(block, variants, source, out);
+            }
+        }
+        Expr::Member(member) => check_expr(&member.object, variants, source, out),
+        Expr::Index(index) => {
+            check_expr(&index.object, variants, source, out);
+            check_expr(&index.index, variants, source, out);
+        }
+        Expr::BinOp(binary) => {
+            check_expr(&binary.left, variants, source, out);
+            check_expr(&binary.right, variants, source, out);
+        }
+        Expr::UnaryOp(unary) => check_expr(&unary.operand, variants, source, out),
+        Expr::Cast(cast) => check_expr(&cast.expression, variants, source, out),
+        Expr::Try(try_expr) => check_expr(&try_expr.expr, variants, source, out),
+        Expr::Range(range) => {
+            check_expr(&range.start, variants, source, out);
+            check_expr(&range.end, variants, source, out);
+        }
+        Expr::StringInterp(interp) => {
+            for part in &interp.parts {
+                if let compiler::ast::InterpPart::Expr(expr) = part {
+                    check_expr(expr, variants, source, out);
                 }
             }
         }
-        // Nested matches hide in arm bodies (block form only —
-        // expression bodies contain no statements by construction).
-        if let compiler::ast::MatchBody::Block(b) = &arm.body {
-            check_block(b, variants, source, out);
+        Expr::StructLit(lit) => {
+            for field in &lit.fields {
+                match field {
+                    compiler::ast::StructField::Named(_, value)
+                    | compiler::ast::StructField::Spread(value) => {
+                        check_expr(value, variants, source, out)
+                    }
+                }
+            }
+        }
+        Expr::ListLit(list) => {
+            for element in &list.elements {
+                check_expr(element, variants, source, out);
+            }
+        }
+        Expr::Tuple(elements, _) => {
+            for element in elements {
+                check_expr(element, variants, source, out);
+            }
+        }
+        Expr::Closure(closure) => check_expr(&closure.body, variants, source, out),
+        Expr::If(decl) => {
+            check_expr(&decl.condition, variants, source, out);
+            check_block(&decl.then_block, variants, source, out);
+            for (condition, block) in &decl.else_if_clauses {
+                check_expr(condition, variants, source, out);
+                check_block(block, variants, source, out);
+            }
+            if let Some(block) = &decl.else_block {
+                check_block(block, variants, source, out);
+            }
+        }
+        Expr::Route(route) => check_route(route, variants, source, out),
+        Expr::Spread(spread) => check_expr(&spread.expr, variants, source, out),
+        Expr::Literal(_, _) | Expr::Ident(_, _) => {}
+    }
+}
+
+fn check_route(
+    route: &RouteExpr,
+    variants: &HashMap<String, Vec<String>>,
+    source: &str,
+    out: &mut Vec<Warning>,
+) {
+    check_expr(&route.scrutinee, variants, source, out);
+    let last = route.arms.len().saturating_sub(1);
+    for (i, arm) in route.arms.iter().enumerate() {
+        // A bare identifier naming a visible variant binds every value;
+        // use a qualified variant path for a test instead.
+        if i < last {
+            if let Pattern::Ident(name, span) = &arm.pattern {
+                if let Some(owners) = variants.get(name) {
+                    let replacement = match owners.as_slice() {
+                        [owner] => Some(format!("{owner}.{name}")),
+                        [] => Some(format!("{name}()")),
+                        _ => None,
+                    };
+                    if let Some(replacement) = replacement {
+                        out.push(warn_l001(
+                            name,
+                            &replacement,
+                            line_of(source, span.start),
+                            span.start,
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(guard) = &arm.guard {
+            check_expr(guard, variants, source, out);
+        }
+        match &arm.body {
+            MatchBody::Block(block) => check_block(block, variants, source, out),
+            MatchBody::Expr(expr) => check_expr(expr, variants, source, out),
         }
     }
 }
