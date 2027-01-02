@@ -81,13 +81,13 @@ fn nv_string_literal(s: &str) -> String {
 
 #[test]
 fn sleep_zero_returns_unit_value() {
-    let out = run_vm_value("fn main():\n    sleep_builtin(0)\n    \"slept\"\n");
+    let out = run_vm_value("shift main():\n    sleep_builtin(0)\n    \"slept\"\n");
     assert_eq!(out, Ok("slept".to_string()));
 }
 
 #[test]
 fn sleep_negative_traps_loudly() {
-    let out = run_vm_value("fn main():\n    sleep_builtin(0 - 1)\n");
+    let out = run_vm_value("shift main():\n    sleep_builtin(0 - 1)\n");
     let err = out.expect_err("negative sleep must trap");
     assert!(
         err.contains("non-negative"),
@@ -101,7 +101,17 @@ fn fs_write_then_read_round_trip() {
     let path = temp_path(&tag);
     let lit = nv_string_literal(&path);
     let source = format!(
-        "fn main() -> String:\n    match fs_write_text({lit}, \"hello-vm\"):\n        Ok(_):\n            match fs_read_text({lit}):\n                Ok(body):\n                    return body\n                Err(e):\n                    return \"read:{{e}}\"\n        Err(e):\n            return \"write:{{e}}\"\n"
+        r#"shift main() -> String:
+    route fs_write_text({lit}, "hello-vm"):
+        Result.Ok(value: _):
+            route fs_read_text({lit}):
+                Result.Ok(value: body):
+                    return body
+                Result.Err(error: e):
+                    return "read:{{e}}"
+        Result.Err(error: e):
+            return "write:{{e}}"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("hello-vm".to_string()));
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("noctivue-vm-hostio-{tag}")));
@@ -113,7 +123,13 @@ fn fs_read_missing_is_err_not_trap() {
     let path = temp_path(&tag);
     let lit = nv_string_literal(&format!("{path}-absent"));
     let source = format!(
-        "fn main() -> String:\n    match fs_read_text({lit}):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(_):\n            return \"is-err\"\n"
+        r#"shift main() -> String:
+    route fs_read_text({lit}):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: _):
+            return "is-err"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("is-err".to_string()));
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("noctivue-vm-hostio-{tag}")));
@@ -125,7 +141,17 @@ fn fs_write_bytes_round_trip_preserves_non_text_bytes() {
     let path = temp_path(&tag);
     let lit = nv_string_literal(&path);
     let source = format!(
-        "fn main() -> String:\n    match fs_write_bytes({lit}, [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes({lit}):\n                Ok(bytes):\n                    return \"{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}\"\n                Err(e):\n                    return \"read:{{e}}\"\n        Err(e):\n            return \"write:{{e}}\"\n"
+        r#"shift main() -> String:
+    route fs_write_bytes({lit}, [0, 127, 128, 255]):
+        Result.Ok(value: _):
+            route fs_read_bytes({lit}):
+                Result.Ok(value: bytes):
+                    return "{{bytes.length}}:{{bytes[0]}}:{{bytes[1]}}:{{bytes[2]}}:{{bytes[3]}}"
+                Result.Err(error: e):
+                    return "read:{{e}}"
+        Result.Err(error: e):
+            return "write:{{e}}"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("4:0:127:128:255".to_string()));
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("noctivue-vm-hostio-{tag}")));
@@ -137,7 +163,13 @@ fn fs_write_bytes_rejects_values_outside_the_byte_range() {
     let path = temp_path(&tag);
     let lit = nv_string_literal(&path);
     let source = format!(
-        "fn main() -> String:\n    match fs_write_bytes({lit}, [256]):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(e):\n            return e\n"
+        r#"shift main() -> String:
+    route fs_write_bytes({lit}, [256]):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: e):
+            return e
+"#
     );
     let error = run_vm_value(&source).expect("out-of-range byte must return Err");
     assert!(error.contains("index 0"), "unexpected error: {error}");
@@ -152,7 +184,7 @@ fn fs_exists_true_and_false() {
     std::fs::write(&path, b"x").expect("seed temp file");
     let lit = nv_string_literal(&path);
     let source = format!(
-        "fn main():\n    let here = fs_exists({lit})\n    let gone = fs_exists({lit} + \"-absent\")\n    \"{{here}}-{{gone}}\"\n"
+        "shift main():\n    let here: fs_exists({lit})\n    let gone: fs_exists({lit} + \"-absent\")\n    \"{{here}}-{{gone}}\"\n"
     );
     // Interpolation renders bools as `true`/`false`.
     assert_eq!(run_vm_value(&source), Ok("true-false".to_string()));
@@ -169,7 +201,13 @@ fn fs_list_dir_sorted_names_and_kinds() {
     std::fs::create_dir_all(dir.join("beta-dir")).expect("seed directory");
     let lit = nv_string_literal(&dir.to_string_lossy().replace('\\', "/"));
     let source = format!(
-        "fn main() -> String:\n    match fs_list_dir_builtin({lit}):\n        Ok(_):\n            return \"directory-ok\"\n        Err(_):\n            return \"listing-failed\"\n"
+        r#"shift main() -> String:
+    route fs_list_dir_builtin({lit}):
+        Result.Ok(value: _):
+            return "directory-ok"
+        Result.Err(error: _):
+            return "listing-failed"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("directory-ok".to_string()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -188,7 +226,17 @@ fn fs_list_dir_rejects_missing_and_non_directory() {
         file.to_string_lossy().replace('\\', "/")
     ));
     let source = format!(
-        "fn main() -> String:\n    match fs_list_dir_builtin({lit}):\n        Ok(_):\n            return \"file-listed\"\n        Err(_):\n            match fs_list_dir_builtin({missing}):\n                Ok(_):\n                    return \"missing-listed\"\n                Err(_):\n                    return \"listing-rejected\"\n"
+        r#"shift main() -> String:
+    route fs_list_dir_builtin({lit}):
+        Result.Ok(value: _):
+            return "file-listed"
+        Result.Err(error: _):
+            route fs_list_dir_builtin({missing}):
+                Result.Ok(value: _):
+                    return "missing-listed"
+                Result.Err(error: _):
+                    return "listing-rejected"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("listing-rejected".to_string()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -201,12 +249,24 @@ fn fs_modified_millis_ok_and_missing() {
     std::fs::write(&path, b"x").expect("seed temp file");
     let lit = nv_string_literal(&path);
     let source = format!(
-        "fn main() -> Bool:\n    match fs_modified_millis_builtin({lit}):\n        Ok(ms):\n            return ms > 0\n        Err(_):\n            return false\n"
+        r#"shift main() -> Bool:
+    route fs_modified_millis_builtin({lit}):
+        Result.Ok(value: ms):
+            return ms > 0
+        Result.Err(error: _):
+            return false
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("true".to_string()));
     let lit_missing = nv_string_literal(&format!("{path}-absent"));
     let source = format!(
-        "fn main() -> String:\n    match fs_modified_millis_builtin({lit_missing}):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(_):\n            return \"is-err\"\n"
+        r#"shift main() -> String:
+    route fs_modified_millis_builtin({lit_missing}):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: _):
+            return "is-err"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("is-err".to_string()));
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("noctivue-vm-hostio-{tag}")));
@@ -217,11 +277,24 @@ fn env_set_get_round_trip_and_missing() {
     let tag = unique_tag();
     let var = format!("NOCTIVUE_VM_HOSTIO_{tag}");
     let source = format!(
-        "fn main() -> String:\n    env_set_builtin(\"{var}\", \"v42\")\n    match env_get_builtin(\"{var}\"):\n        Some(v):\n            return v\n        None:\n            return \"missing\"\n"
+        r#"shift main() -> String:
+    env_set_builtin("{var}", "v42")
+    route env_get_builtin("{var}"):
+        Option.Some(value: v):
+            return v
+        Option.None:
+            return "missing"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("v42".to_string()));
     let source = format!(
-        "fn main() -> String:\n    match env_get_builtin(\"{var}_absent\"):\n        Some(_):\n            return \"unexpected\"\n        None:\n            return \"is-none\"\n"
+        r#"shift main() -> String:
+    route env_get_builtin("{var}_absent"):
+        Option.Some(value: _):
+            return "unexpected"
+        Option.None:
+            return "is-none"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("is-none".to_string()));
     unsafe { std::env::remove_var(&var) };
@@ -234,11 +307,23 @@ fn config_get_ok_missing_key_missing_file() {
     std::fs::write(&path, "# comment\n\nhost = example.com\nport=8080\n").expect("seed config");
     let lit = nv_string_literal(&path);
     let source = format!(
-        "fn main() -> String:\n    match config_get_builtin({lit}, \"port\"):\n        Ok(v):\n            return v\n        Err(e):\n            return \"err:{{e}}\"\n"
+        r#"shift main() -> String:
+    route config_get_builtin({lit}, "port"):
+        Result.Ok(value: v):
+            return v
+        Result.Err(error: e):
+            return "err:{{e}}"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("8080".to_string()));
     let source = format!(
-        "fn main() -> String:\n    match config_get_builtin({lit}, \"nope\"):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(e):\n            return e\n"
+        r#"shift main() -> String:
+    route config_get_builtin({lit}, "nope"):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: e):
+            return e
+"#
     );
     assert_eq!(
         run_vm_value(&source),
@@ -246,7 +331,13 @@ fn config_get_ok_missing_key_missing_file() {
     );
     let lit_missing = nv_string_literal(&format!("{path}-absent"));
     let source = format!(
-        "fn main() -> String:\n    match config_get_builtin({lit_missing}, \"k\"):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(_):\n            return \"is-err\"\n"
+        r#"shift main() -> String:
+    route config_get_builtin({lit_missing}, "k"):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: _):
+            return "is-err"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("is-err".to_string()));
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("noctivue-vm-hostio-{tag}")));
@@ -270,7 +361,13 @@ fn dotenv_load_counts_and_process_wins() {
     // Only A is newly set (B is preset so the process wins; the
     // malformed line warns and skips) — count is 1 either way.
     let source = format!(
-        "fn main() -> Int:\n    match dotenv_load_builtin({lit}):\n        Ok(n):\n            return n\n        Err(_):\n            return 0 - 99\n"
+        r#"shift main() -> Int:
+    route dotenv_load_builtin({lit}):
+        Result.Ok(value: n):
+            return n
+        Result.Err(error: _):
+            return 0 - 99
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("1".to_string()));
     assert_eq!(std::env::var(&var_a).as_deref(), Ok("hello"));
@@ -282,7 +379,13 @@ fn dotenv_load_counts_and_process_wins() {
         env_path.to_string_lossy().replace('\\', "\\\\")
     ));
     let source = format!(
-        "fn main() -> String:\n    match dotenv_load_builtin({lit_missing}):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(_):\n            return \"is-err\"\n"
+        r#"shift main() -> String:
+    route dotenv_load_builtin({lit_missing}):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: _):
+            return "is-err"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("is-err".to_string()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -292,9 +395,11 @@ fn dotenv_load_counts_and_process_wins() {
 fn log_emit_and_io_writes_return_unit() {
     // Observable in full at the CLI level (stderr/stdout pipes); here
     // the contract is "no trap, Unit value threads through".
-    let out = run_vm_value("fn main():\n    log_emit_builtin(\"info\", \"unit-ok\")\n    \"ok\"\n");
+    let out =
+        run_vm_value("shift main():\n    log_emit_builtin(\"info\", \"unit-ok\")\n    \"ok\"\n");
     assert_eq!(out, Ok("ok".to_string()));
-    let out = run_vm_value("fn main():\n    io_write(\"w\")\n    io_writeln(\"ln\")\n    \"ok\"\n");
+    let out =
+        run_vm_value("shift main():\n    io_write(\"w\")\n    io_writeln(\"ln\")\n    \"ok\"\n");
     assert_eq!(out, Ok("ok".to_string()));
 }
 
@@ -302,14 +407,46 @@ fn log_emit_and_io_writes_return_unit() {
 fn db_memory_round_trip() {
     // One row comes back as one JSON-array string; every level
     // returns a String either way so arm types agree.
-    let source = "fn main() -> String:\n    match db_open_builtin(\":memory:\"):\n        Ok(id):\n            match db_exec_builtin(id, \"CREATE TABLE t (name TEXT, age INT)\", \"[]\"):\n                Ok(_):\n                    match db_exec_builtin(id, \"INSERT INTO t VALUES (?, ?)\", \"[\\\"Alice\\\", 30]\"):\n                        Ok(_):\n                            match db_query_builtin(id, \"SELECT name, age FROM t\", \"[]\"):\n                                Ok(rows):\n                                    match db_close_builtin(id):\n                                        Ok(_):\n                                            return rows[0]\n                                        Err(_):\n                                            return \"close-failed\"\n                                Err(_):\n                                    return \"query-failed\"\n                        Err(_):\n                            return \"insert-failed\"\n                Err(_):\n                    return \"create-failed\"\n        Err(_):\n            return \"open-failed\"\n";
+    let source = r#"shift main() -> String:
+    route db_open_builtin(":memory:"):
+        Result.Ok(value: id):
+            route db_exec_builtin(id, "CREATE TABLE t (name TEXT, age INT)", "[]"):
+                Result.Ok(value: _):
+                    route db_exec_builtin(id, "INSERT INTO t VALUES (?, ?)", "[\"Alice\", 30]"):
+                        Result.Ok(value: _):
+                            route db_query_builtin(id, "SELECT name, age FROM t", "[]"):
+                                Result.Ok(value: rows):
+                                    route db_close_builtin(id):
+                                        Result.Ok(value: _):
+                                            return rows[0]
+                                        Result.Err(error: _):
+                                            return "close-failed"
+                                Result.Err(error: _):
+                                    return "query-failed"
+                        Result.Err(error: _):
+                            return "insert-failed"
+                Result.Err(error: _):
+                    return "create-failed"
+        Result.Err(error: _):
+            return "open-failed"
+"#;
     assert_eq!(run_vm_value(source), Ok("[\"Alice\", 30]".to_string()));
 }
 
 #[test]
 fn db_error_shapes_are_results() {
     // Bad SQL.
-    let source = "fn main() -> String:\n    match db_open_builtin(\":memory:\"):\n        Ok(id):\n            match db_exec_builtin(id, \"NOT SQL AT ALL\", \"[]\"):\n                Ok(_):\n                    return \"unexpected-ok\"\n                Err(_):\n                    return \"is-err\"\n        Err(_):\n            return \"open-failed\"\n";
+    let source = r#"shift main() -> String:
+    route db_open_builtin(":memory:"):
+        Result.Ok(value: id):
+            route db_exec_builtin(id, "NOT SQL AT ALL", "[]"):
+                Result.Ok(value: _):
+                    return "unexpected-ok"
+                Result.Err(error: _):
+                    return "is-err"
+        Result.Err(error: _):
+            return "open-failed"
+"#;
     assert_eq!(run_vm_value(source), Ok("is-err".to_string()));
     // Unknown handle on every op (999 is never issued: handles start at 1).
     for (op, tail) in [
@@ -318,17 +455,47 @@ fn db_error_shapes_are_results() {
         ("db_close_builtin(999)", "close"),
     ] {
         let source = format!(
-            "fn main() -> String:\n    match {op}:\n        Ok(_):\n            return \"unexpected-ok-{tail}\"\n        Err(e):\n            return e\n"
+            r#"shift main() -> String:
+    route {op}:
+        Result.Ok(value: _):
+            return "unexpected-ok-{tail}"
+        Result.Err(error: e):
+            return e
+"#
         );
         let out = run_vm_value(&source).expect("must be a value, not a trap");
         assert!(out.contains("unknown database handle"), "{tail}: {out}");
     }
     // Malformed params JSON.
-    let source = "fn main() -> String:\n    match db_open_builtin(\":memory:\"):\n        Ok(id):\n            match db_exec_builtin(id, \"SELECT 1\", \"not-json\"):\n                Ok(_):\n                    return \"unexpected-ok\"\n                Err(e):\n                    return e\n        Err(_):\n            return \"open-failed\"\n";
+    let source = r#"shift main() -> String:
+    route db_open_builtin(":memory:"):
+        Result.Ok(value: id):
+            route db_exec_builtin(id, "SELECT 1", "not-json"):
+                Result.Ok(value: _):
+                    return "unexpected-ok"
+                Result.Err(error: e):
+                    return e
+        Result.Err(error: _):
+            return "open-failed"
+"#;
     let out = run_vm_value(source).expect("must be a value, not a trap");
     assert!(out.contains("JSON array"), "params shape: {out}");
     // Double close: the second close names the handle.
-    let source = "fn main() -> String:\n    match db_open_builtin(\":memory:\"):\n        Ok(id):\n            match db_close_builtin(id):\n                Ok(_):\n                    match db_close_builtin(id):\n                        Ok(_):\n                            return \"unexpected-ok\"\n                        Err(e):\n                            return e\n                Err(_):\n                    return \"first-close-failed\"\n        Err(_):\n            return \"open-failed\"\n";
+    let source = r#"shift main() -> String:
+    route db_open_builtin(":memory:"):
+        Result.Ok(value: id):
+            route db_close_builtin(id):
+                Result.Ok(value: _):
+                    route db_close_builtin(id):
+                        Result.Ok(value: _):
+                            return "unexpected-ok"
+                        Result.Err(error: e):
+                            return e
+                Result.Err(error: _):
+                    return "first-close-failed"
+        Result.Err(error: _):
+            return "open-failed"
+"#;
     let out = run_vm_value(source).expect("must be a value, not a trap");
     assert!(
         out.contains("unknown database handle"),
@@ -354,7 +521,13 @@ fn http_send_against_local_server() {
     });
     std::thread::sleep(std::time::Duration::from_millis(20));
     let source = format!(
-        "fn main() -> String:\n    match http_send_builtin(\"GET\", \"http://127.0.0.1:{port}/x\", [], \"\"):\n        Ok(body):\n            return body\n        Err(e):\n            return \"err:{{e}}\"\n"
+        r#"shift main() -> String:
+    route http_send_builtin("GET", "http://127.0.0.1:{port}/x", [], ""):
+        Result.Ok(value: body):
+            return body
+        Result.Err(error: e):
+            return "err:{{e}}"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("hello".to_string()));
     served.join().ok();
@@ -363,17 +536,35 @@ fn http_send_against_local_server() {
 #[test]
 fn http_send_refusals_are_results() {
     // https:// has no TLS stack — loud Err naming http://.
-    let source = "fn main() -> String:\n    match http_send_builtin(\"GET\", \"https://127.0.0.1:9/\", [], \"\"):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(e):\n            return e\n";
+    let source = r#"shift main() -> String:
+    route http_send_builtin("GET", "https://127.0.0.1:9/", [], ""):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: e):
+            return e
+"#;
     let out = run_vm_value(source).expect("must be a value, not a trap");
     assert!(out.contains("http://"), "tls refusal: {out}");
     // Nothing listens on port 9 (discard) — connection failure Err.
-    let source = "fn main() -> String:\n    match http_send_builtin(\"GET\", \"http://127.0.0.1:9/\", [], \"\"):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(e):\n            return e\n";
+    let source = r#"shift main() -> String:
+    route http_send_builtin("GET", "http://127.0.0.1:9/", [], ""):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: e):
+            return e
+"#;
     let out = run_vm_value(source).expect("must be a value, not a trap");
     assert!(out.contains("connection failed"), "refused port: {out}");
     // Wrong shapes — the builtin's own Err, never a trap (typeck
     // rejects this statically, so it runs through HIR recovery like
     // the interpreter's own shape-error unit test does).
-    let source = "fn main() -> String:\n    match http_send_builtin(42, \"http://x\", [], \"\"):\n        Ok(_):\n            return \"unexpected-ok\"\n        Err(_):\n            return \"is-err\"\n";
+    let source = r#"shift main() -> String:
+    route http_send_builtin(42, "http://x", [], ""):
+        Result.Ok(value: _):
+            return "unexpected-ok"
+        Result.Err(error: _):
+            return "is-err"
+"#;
     assert_eq!(run_vm_value_lenient(source), Ok("is-err".to_string()));
 }
 
@@ -381,10 +572,19 @@ fn http_send_refusals_are_results() {
 fn http_server_listen_register_shutdown_cycle() {
     // Ephemeral port (0): listen → register → shutdown → Unit threads.
     // Serve-after-shutdown hits an unknown handle and returns at once.
-    let source = "fn main() -> String:\n    match http_server_listen(0):\n        Ok(srv):\n            http_server_register_route(srv, \"GET\", \"/hi\", \"h\")\n            http_server_shutdown(srv)\n            http_server_serve_loop(srv)\n            return \"served\"\n        Err(_):\n            return \"listen-failed\"\n";
+    let source = r#"shift main() -> String:
+    route http_server_listen(0):
+        Result.Ok(value: srv):
+            http_server_register_route(srv, "GET", "/hi", "h")
+            http_server_shutdown(srv)
+            http_server_serve_loop(srv)
+            return "served"
+        Result.Err(error: _):
+            return "listen-failed"
+"#;
     assert_eq!(run_vm_value(source), Ok("served".to_string()));
     // Unknown handles are silent Units everywhere (never errors).
-    let source = "fn main():\n    http_server_register_route(999, \"GET\", \"/\", \"h\")\n    http_server_shutdown(999)\n    http_server_serve_loop(999)\n    \"ok\"\n";
+    let source = "shift main():\n    http_server_register_route(999, \"GET\", \"/\", \"h\")\n    http_server_shutdown(999)\n    http_server_serve_loop(999)\n    \"ok\"\n";
     assert_eq!(run_vm_value(source), Ok("ok".to_string()));
     // Double listen on one fixed port: the second bind fails as Err
     // (same `0.0.0.0:port` twice — the OS rejects the duplicate; a
@@ -394,7 +594,20 @@ fn http_server_listen_register_shutdown_cycle() {
     let port = probe.local_addr().expect("local addr").port();
     drop(probe);
     let source = format!(
-        "fn main() -> String:\n    match http_server_listen({port}):\n        Ok(srv1):\n            match http_server_listen({port}):\n                Ok(srv2):\n                    http_server_shutdown(srv1)\n                    http_server_shutdown(srv2)\n                    return \"unexpected-ok\"\n                Err(_):\n                    http_server_shutdown(srv1)\n                    return \"is-err\"\n        Err(_):\n            return \"first-failed\"\n"
+        r#"shift main() -> String:
+    route http_server_listen({port}):
+        Result.Ok(value: srv1):
+            route http_server_listen({port}):
+                Result.Ok(value: srv2):
+                    http_server_shutdown(srv1)
+                    http_server_shutdown(srv2)
+                    return "unexpected-ok"
+                Result.Err(error: _):
+                    http_server_shutdown(srv1)
+                    return "is-err"
+        Result.Err(error: _):
+            return "first-failed"
+"#
     );
     assert_eq!(run_vm_value(&source), Ok("is-err".to_string()));
 }
