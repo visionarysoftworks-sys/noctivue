@@ -1385,7 +1385,7 @@ fn incremental_did_change_applies_ranged_edits() {
         &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
             "textDocument":{"uri":URI,"version":2},
             "contentChanges":[
-                {"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":6}},"text":"add2"},
+                {"range":{"start":{"line":0,"character":7},"end":{"line":0,"character":10}},"text":"add2"},
                 {"range":{"start":{"line":4,"character":12},"end":{"line":4,"character":15}},"text":"add2"}
             ]
         }})
