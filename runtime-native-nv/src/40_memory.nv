@@ -648,6 +648,120 @@ export extern "C" fn noctivue_rt_unowned_load(handle: Int) -> Int:
         fail("noctivue: ", "unowned_load: target has been released", 1 as Int32)
     noctivue_rt_arc_load(target)
 
+// Closure handles. Header: [function, environment, environment_bytes, next, strong].
+fn closure_head() -> Int:
+    globals() + 288
+
+fn closure_find(handle: Int) -> Int:
+    var record = rd(closure_head())
+    while record != 0:
+        if record == handle:
+            return record
+        record = rd(record + 24)
+    0
+
+export extern "C" fn noctivue_rt_closure_new(function_ptr: Int, environment_ptr: Int, environment_bytes: Int) -> Int:
+    if environment_bytes < 0 || (environment_bytes & 15) != 0 || (environment_bytes != 0 && environment_ptr == 0):
+        fail("noctivue: ", "closure_new: malformed capture environment", 1 as Int32)
+    var i = 0
+    while i < environment_bytes:
+        let kind = rd(environment_ptr + i)
+        let value = rd(environment_ptr + i + 8)
+        if kind == 1:
+            noctivue_rt_closure_retain(value)
+        else:
+            if kind == 2:
+                noctivue_rt_weak_retain(value)
+            else:
+                if kind == 3:
+                    noctivue_rt_unowned_retain(value)
+                else:
+                    if kind == 4:
+                        noctivue_rt_arc_retain(value)
+                    else:
+                        if kind != 0:
+                            fail("noctivue: ", "closure_new: invalid capture ownership tag", 1 as Int32)
+        i += 16
+    let record = mem_new(40)
+    wr(record, function_ptr)
+    wr(record + 8, environment_ptr)
+    wr(record + 16, environment_bytes)
+    wr(record + 24, rd(closure_head()))
+    wr(record + 32, 1)
+    wr(closure_head(), record)
+    record
+
+export extern "C" fn noctivue_rt_closure_retain(handle: Int):
+    let record = closure_find(handle)
+    if record == 0:
+        fail("noctivue: ", "closure_retain: invalid closure handle", 1 as Int32)
+    let count = rd(record + 32)
+    if count == 9223372036854775807:
+        fail("noctivue: ", "closure_retain: handle count overflow", 1 as Int32)
+    wr(record + 32, count + 1)
+
+export extern "C" fn noctivue_rt_closure_func(handle: Int) -> Int:
+    if handle == 0:
+        return 0
+    let record = closure_find(handle)
+    if record == 0:
+        fail("noctivue: ", "closure_func: invalid closure handle", 1 as Int32)
+    rd(record)
+
+export extern "C" fn noctivue_rt_closure_env(handle: Int) -> Int:
+    if handle == 0:
+        return 0
+    let record = closure_find(handle)
+    if record == 0:
+        fail("noctivue: ", "closure_env: invalid closure handle", 1 as Int32)
+    rd(record + 8)
+
+export extern "C" fn noctivue_rt_closure_release(handle: Int):
+    if handle == 0:
+        return
+    let record = closure_find(handle)
+    if record == 0:
+        fail("noctivue: ", "closure_release: invalid closure handle", 1 as Int32)
+    let count = rd(record + 32)
+    if count > 1:
+        wr(record + 32, count - 1)
+        return
+    let environment_ptr = rd(record + 8)
+    let environment_bytes = rd(record + 16)
+    if environment_ptr != 0:
+        if environment_bytes < 0 || (environment_bytes & 15) != 0:
+            fail("noctivue: ", "closure_release: malformed capture environment", 1 as Int32)
+        var i = 0
+        while i < environment_bytes:
+            let kind = rd(environment_ptr + i)
+            let value = rd(environment_ptr + i + 8)
+            if kind == 1:
+                noctivue_rt_closure_release(value)
+            else:
+                if kind == 2:
+                    noctivue_rt_weak_release(value)
+                else:
+                    if kind == 3:
+                        noctivue_rt_unowned_release(value)
+                    else:
+                        if kind == 4:
+                            noctivue_rt_arc_release(value)
+                        else:
+                            if kind != 0:
+                                fail("noctivue: ", "closure_release: invalid capture ownership tag", 1 as Int32)
+            i += 16
+        noctivue_rt_free_bytes(environment_ptr)
+    var previous = closure_head()
+    var current = rd(previous)
+    while current != 0:
+        if current == record:
+            wr(previous, rd(current + 24))
+            mem_free(record)
+            return
+        previous = current
+        current = rd(current + 24)
+    fail("noctivue: ", "closure_release: invalid closure handle", 1 as Int32)
+
 // Static table: (count, capacity, entries of (id, value)).
 fn static_table() -> Int:
     let g = globals()

@@ -501,7 +501,7 @@ fn noctivue_profile_emits_only_supported_runtime_imports() {
 }
 
 #[test]
-fn noctivue_profile_rejects_closures_before_codegen() {
+fn noctivue_profile_accepts_closures() {
     let source = r#"
 main():
     let base = 40
@@ -513,18 +513,27 @@ main():
         target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
         ..BackendOptions::default()
     };
-    let error =
+    let bytes =
         compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
-            .expect_err("closures must be rejected until the runtime supports them");
-    let message = error.to_string();
-    assert!(
-        message.contains("noctivue_rt_closure_new"),
-        "unexpected diagnostic: {message}"
-    );
-    assert!(
-        message.contains("not implemented by the Noctivue-native runtime"),
-        "expected a clear unsupported-feature diagnostic: {message}"
-    );
+            .expect("closures should compile in the Noctivue profile");
+    let file = object::File::parse(bytes.as_slice()).expect("parse emitted COFF object");
+    let names = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok())
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in [
+        "noctivue_rt_closure_new",
+        "noctivue_rt_closure_retain",
+        "noctivue_rt_closure_func",
+        "noctivue_rt_closure_env",
+        "noctivue_rt_closure_release",
+    ] {
+        assert!(
+            names.contains(name),
+            "missing closure runtime import {name}"
+        );
+    }
 }
 
 #[test]
