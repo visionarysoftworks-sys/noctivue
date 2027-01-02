@@ -198,16 +198,26 @@ fn collect_variant_names(program: &Program) -> HashMap<String, Vec<String>> {
         .map(|name| (name.to_string(), Vec::new()))
         .collect();
     for item in &program.items {
-        if let Item::Enum(e) = item {
-            for v in &e.variants {
-                variants
-                    .entry(v.name.clone())
-                    .or_default()
-                    .push(e.name.clone());
-            }
-        }
+        collect_item_variants(item, &mut variants);
     }
     variants
+}
+
+fn collect_item_variants(item: &Item, variants: &mut HashMap<String, Vec<String>>) {
+    match item {
+        Item::Enum(state) => {
+            for variant in &state.variants {
+                variants
+                    .entry(variant.name.clone())
+                    .or_default()
+                    .push(state.name.clone());
+            }
+        }
+        Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+            collect_item_variants(inner, variants);
+        }
+        _ => {}
+    }
 }
 
 fn line_of(source: &str, offset: usize) -> usize {
