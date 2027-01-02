@@ -1321,9 +1321,13 @@ impl<'a> Parser<'a> {
     fn parse_stmt_list_indented(&mut self) -> Vec<Stmt> {
         let mut stmts = Vec::new();
         loop {
-            self.skip_newlines_and_semis();
+            self.skip_newlines();
             match self.peek() {
                 Token::Dedent | Token::Eof => break,
+                Token::Semi => {
+                    self.reject_semicolon_outside_braces();
+                    self.advance();
+                }
                 _ => {
                     if let Some(s) = self.parse_stmt() {
                         stmts.push(s);
@@ -1366,10 +1370,11 @@ impl<'a> Parser<'a> {
     fn parse_inline_stmt_list(&mut self) -> Vec<Stmt> {
         let mut stmts = Vec::new();
         loop {
-            self.skip_newlines_and_semis();
+            self.skip_newlines();
             match self.peek() {
                 Token::Newline | Token::Eof | Token::Dedent => break,
                 Token::Semi => {
+                    self.reject_semicolon_outside_braces();
                     self.advance();
                 }
                 _ => {
@@ -1379,6 +1384,7 @@ impl<'a> Parser<'a> {
                         break;
                     }
                     if *self.peek() == Token::Semi {
+                        self.reject_semicolon_outside_braces();
                         self.advance();
                     } else {
                         break;
@@ -1387,6 +1393,17 @@ impl<'a> Parser<'a> {
             }
         }
         stmts
+    }
+
+    fn reject_semicolon_outside_braces(&mut self) {
+        self.sink.emit(
+            Diagnostic::error("semicolon-separated statements require an explicit brace block")
+                .with_span(
+                    self.current_span(),
+                    "put the statements on separate lines or use `{ ... }`",
+                )
+                .with_code("E0103"),
+        );
     }
 
     // ─────────────────────────────────────────────────────────────────────────

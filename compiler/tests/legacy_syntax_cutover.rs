@@ -101,3 +101,25 @@ fn replaced_statement_syntax_is_rejected() {
         assert_legacy_error(source, expected);
     }
 }
+
+#[test]
+fn semicolons_require_explicit_brace_blocks() {
+    assert_legacy_error(
+        "shift main():\n    let first: 1; let second: 2\n",
+        "explicit brace block",
+    );
+    assert_legacy_error(
+        "shift main(): let first: 1; let second: 2\n",
+        "explicit brace block",
+    );
+
+    let source = "shift main(): { let first: 1; let second: 2 }";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let _ = parser::parse(&tokens, &mut sink);
+    assert!(
+        !sink.has_errors(),
+        "braced statements should accept semicolons: {:?}",
+        sink.diagnostics()
+    );
+}

@@ -154,7 +154,77 @@ shift main():
     return
 "#;
 
-const GOLDEN_OUT: &[u8] = GOLDEN_IN;
+const GOLDEN_OUT: &[u8] = br#"# kitchen sink for v2.
+import tank::engine
+import tank::Sprite as Sprite
+
+## User record.
+archetype User:
+    id: Int
+    name: String
+
+## Kinds.
+state Shape:
+    Circle(Float)
+    Rectangle(Float, Float)
+    Nothing()
+
+## Showable things.
+contract Show:
+    show(self: &Self) -> String
+
+extend User with Show:
+    show(self: &User) -> String:
+        "user"
+
+const MAX_USERS: Int <- 1000
+
+## Add with default step.
+derive add(a: Int, b: Int <- 1) -> Int:
+    a + b
+
+derive classify(n: Int) -> String:
+    route n: {
+        0: "zero"
+        x if x < 0: "negative"
+        otherwise: "positive"
+    }
+
+shift main():
+    # seed the RNG-ish
+    let total: 0
+    var count: Int <- 0
+    let u: User <- User { id: 7, name: "Al" }
+    let greeting: "hello"
+    let r: 1..10
+    let v: compute(u.id + 1) ?? 0
+    let w: try_parse("42")?
+    let neg: -total
+    let flag: !false && true || false
+    let mixed: 1 + 2 * 3 - 4 / 2
+    let grouped: (1 + 2) * 3
+    let items: [1, 2, 3]
+    let f: \(x: Int) => x * 2
+    let ch: 'z'
+    let pi: 3.14159
+    total: add(total, count)
+    count: count + 1
+    if total > 10:
+        println("big")
+    else if total > 5:
+        println("mid")
+    else:
+        println("small")
+    while count < 3:
+        count: count + 1
+    for i in r:
+        println(i)
+    loop:
+        break
+    engine("go", speed: 3)
+    text("done")
+    return
+"#;
 
 #[test]
 fn fmt_v2_kitchen_sink_golden() {
@@ -267,27 +337,30 @@ fn fmt_v2_preserves_unsafe_statement_ast() {
 
 #[test]
 fn fmt_v2_check_and_semicolons() {
-    // `;`-joined statements expand to one per line (D3) unless the
-    // density heuristic rejoins them (tiny, uncommented, fits).
+    // Semicolons are only legal inside explicit brace blocks.
+    let path = write_case("semis", b"shift main():\n    let a: 1; let b: 2\n");
+    let s = path.to_string_lossy().to_string();
+    let out = run_cli(&["fmt", "--v2", &s]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "formatter should refuse semicolons in an indented suite"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("parse error"));
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"shift main():\n    let a: 1; let b: 2\n".to_vec()
+    );
+    cleanup(&path);
+
+    // A trailing comment stays attached while the expanded block stays expanded.
     let out = fmt_v2_ok(
-        "semis",
-        b"shift main():\n    let a: 1; let b: 2\n    println(a + b)\n",
+        "commented",
+        b"shift main():\n    let a: 1 # first\n    let b: 2\n    println(a + b)\n",
     );
     assert_eq!(
         out,
-        b"shift main():\n    let a: 1; let b: 2; println(a + b)\n".to_vec()
-    );
-    // A trailing comment binds to its own node (consumed as its
-    // suffix before any later sibling looks), so it never orphans —
-    // and it does NOT pin neighboring statements: tiny uncommented
-    // neighbors still join under the density heuristic.
-    let out = fmt_v2_ok(
-        "semis_comment",
-        b"shift main():\n    let a: 1; # first\n    let b: 2\n    println(a + b)\n",
-    );
-    assert_eq!(
-        out,
-        b"shift main():\n    let a: 1  # first\n    let b: 2; println(a + b)\n".to_vec()
+        b"shift main():\n    let a: 1  # first\n    let b: 2\n    println(a + b)\n".to_vec()
     );
 
     // --check names dirty files without writing.
