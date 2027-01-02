@@ -136,7 +136,6 @@ shift main():
     let f: \[](x: Int) => x * 2
     let ch: 'z'
     let pi: 3.14159
-    state running = true
     total: add(total, count)
     count: count + 1
     if total > 10:

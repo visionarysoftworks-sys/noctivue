@@ -1070,7 +1070,6 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         && suffix.is_empty();
     match stmt {
         Stmt::Let(l) => {
-            joinable = false;
             lines.push(format!(
                 "{pad}let {}{}",
                 l.name,
