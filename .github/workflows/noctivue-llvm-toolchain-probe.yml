@@ -115,7 +115,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             $appSource = @(
+              'static mut COUNTER: Int = 40'
+              ''
               'main():'
+              '    COUNTER = COUNTER + 2'
+              '    let arc = heap_alloc_builtin(COUNTER)'
+              '    let retained = arc_retain_builtin(arc)'
+              '    if arc_load_builtin(retained) != 42:'
+              '        print("ARC payload mismatch")'
+              '    arc_release_builtin(retained)'
+              '    arc_release_builtin(arc)'
               '    let data = alloc_bytes_builtin(4)'
               '    let resized = realloc_bytes_builtin(data, 8)'
               '    free_bytes_builtin(resized)'

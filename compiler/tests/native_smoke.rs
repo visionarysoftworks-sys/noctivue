@@ -695,3 +695,44 @@ fn noctivue_profile_accepts_result_backed_byte_buffer_operations() {
         "missing ByteBuffer runtime import"
     );
 }
+
+#[test]
+fn noctivue_profile_accepts_static_and_arc_storage() {
+    let nir = lower_test_source(
+        "noctivue-static-arc",
+        r#"static mut COUNTER: Int = 40
+
+fn main() -> Int:
+    COUNTER = COUNTER + 2
+    let arc = heap_alloc_builtin(COUNTER)
+    let retained = arc_retain_builtin(arc)
+    let loaded = arc_load_builtin(retained)
+    arc_release_builtin(retained)
+    arc_release_builtin(arc)
+    loaded
+"#,
+    );
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
+        ..BackendOptions::default()
+    };
+    let bytes =
+        compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+            .expect("static and ARC storage should compile in the Noctivue profile");
+    let file = object::File::parse(bytes.as_slice()).expect("parse emitted COFF object");
+    let names = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok())
+        .collect::<std::collections::BTreeSet<_>>();
+    for name in [
+        "noctivue_rt_static_load",
+        "noctivue_rt_static_store",
+        "noctivue_rt_arc_alloc",
+        "noctivue_rt_arc_retain",
+        "noctivue_rt_arc_load",
+        "noctivue_rt_arc_release",
+    ] {
+        assert!(names.contains(name), "missing static/ARC import {name}");
+    }
+}
