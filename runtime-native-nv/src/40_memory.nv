@@ -55,6 +55,34 @@ export extern "C" fn noctivue_rt_free_bytes(ptr: Int):
     unsafe:
         let ignored = HeapFree(GetProcessHeap(), 0 as UInt32, block)
 
+export extern "C" fn noctivue_rt_checked_sdiv(a: Int, b: Int) -> Int:
+    if b == 0:
+        trap("division by zero")
+    if a == (0 - 9223372036854775807) - 1 && b == 0 - 1:
+        trap("signed division overflow")
+    a / b
+
+export extern "C" fn noctivue_rt_checked_srem(a: Int, b: Int) -> Int:
+    if b == 0:
+        trap("remainder by zero")
+    if a == (0 - 9223372036854775807) - 1 && b == 0 - 1:
+        return 0
+    a % b
+
+export extern "C" fn noctivue_rt_checked_udiv(a: Int, b: Int) -> Int:
+    let ua = a as UInt64
+    let ub = b as UInt64
+    if ub == 0 as UInt64:
+        trap("unsigned division by zero")
+    (ua / ub) as Int
+
+export extern "C" fn noctivue_rt_checked_urem(a: Int, b: Int) -> Int:
+    let ua = a as UInt64
+    let ub = b as UInt64
+    if ub == 0 as UInt64:
+        trap("unsigned remainder by zero")
+    (ua % ub) as Int
+
 // ByteBuffer registry. Records and views live in process heap memory.
 // Record: [capacity, length, data, next, active_views].
 // View: [owner, start, length, next].

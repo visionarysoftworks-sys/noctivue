@@ -704,6 +704,8 @@ fn noctivue_profile_accepts_static_and_arc_storage() {
 
 fn main() -> Int:
     COUNTER = COUNTER + 2
+    let quotient = 100 / 4
+    let remainder = 100 % 3
     let arc = heap_alloc_builtin(COUNTER)
     let retained = arc_retain_builtin(arc)
     let loaded = arc_load_builtin(retained)
@@ -732,6 +734,8 @@ fn main() -> Int:
         "noctivue_rt_arc_retain",
         "noctivue_rt_arc_load",
         "noctivue_rt_arc_release",
+        "noctivue_rt_checked_sdiv",
+        "noctivue_rt_checked_srem",
     ] {
         assert!(names.contains(name), "missing static/ARC import {name}");
     }
