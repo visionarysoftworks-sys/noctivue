@@ -9,7 +9,7 @@
 //! is the machine-readable registry - codes, names, defaults and one-line
 //! descriptions - for the CLI, docs and editors.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use compiler::analysis::doc_comment_for;
