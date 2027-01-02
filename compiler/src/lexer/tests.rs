@@ -105,7 +105,11 @@ fn builtin_package_names_keep_hyphens_and_keyword_words() {
     // keywords in expression position, but not inside a built-in name.
     assert_eq!(
         meaningful("import @error-context"),
-        vec![Token::Import, Token::At, Token::Ident("error-context".into())]
+        vec![
+            Token::Import,
+            Token::At,
+            Token::Ident("error-context".into())
+        ]
     );
     assert_eq!(
         meaningful("import @async-core"),
@@ -134,14 +138,12 @@ fn all_core_keywords() {
         ("const", Const),
         ("continue", Continue),
         ("else", Else),
-        ("export", Export),
         ("for", For),
         ("if", If),
         ("import", Import),
         ("in", In),
         ("let", Let),
         ("loop", Loop),
-        ("match", Match),
         ("return", Return),
         ("var", Var),
         ("while", While),
@@ -160,17 +162,32 @@ fn bool_literals_from_keywords() {
 #[test]
 fn type_system_keywords() {
     use Token::*;
-    let pairs: &[(&str, Token)] = &[
-        ("enum", Enum),
-        ("fn", Fn),
-        ("impl", Impl),
-        ("struct", Struct),
-        ("trait", Trait),
-        ("type", Type),
-        ("unsafe", Unsafe),
-    ];
+    let pairs: &[(&str, Token)] = &[("type", Type), ("unsafe", Unsafe)];
     for (src, expected) in pairs {
         assert_eq!(meaningful(src), vec![expected.clone()], "keyword `{src}`");
+    }
+}
+
+#[test]
+fn legacy_syntax_words_remain_distinguishable_for_diagnostics() {
+    use Token::*;
+    let pairs: &[(&str, Token)] = &[
+        ("enum", Enum),
+        ("export", Export),
+        ("extern", Extern),
+        ("fn", Fn),
+        ("impl", Impl),
+        ("match", Match),
+        ("struct", Struct),
+        ("task", Task),
+        ("trait", Trait),
+    ];
+    for (src, expected) in pairs {
+        assert_eq!(
+            meaningful(src),
+            vec![expected.clone()],
+            "legacy word `{src}`"
+        );
     }
 }
 
@@ -183,7 +200,6 @@ fn memory_keywords() {
         ("managed", Managed),
         ("weak", Weak),
         ("unowned", Unowned),
-        ("task", Task),
     ];
     for (src, expected) in pairs {
         assert_eq!(meaningful(src), vec![expected.clone()], "keyword `{src}`");

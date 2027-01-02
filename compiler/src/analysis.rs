@@ -2195,13 +2195,9 @@ pub fn get_completions(resolved: &Program) -> Vec<CompletionItem> {
     // highlighter. Contextual forms are suggestions, not reserved identifiers.
     for kw in crate::lexer::meta::keywords()
         .iter()
+        .filter(|keyword| keyword.group != crate::lexer::meta::KeywordGroup::Legacy)
         .map(|keyword| keyword.text)
-        .filter(|keyword| {
-            !matches!(
-                *keyword,
-                "enum" | "fn" | "impl" | "match" | "struct" | "trait" | "type" | "use" | "where"
-            )
-        })
+        .filter(|keyword| !matches!(*keyword, "type" | "use" | "where"))
         .chain(
             crate::lexer::meta::contextual_forms()
                 .iter()
@@ -3397,7 +3393,8 @@ mod tests {
             assert!(labels.contains(form), "missing completion for {form}");
         }
         for removed in [
-            "enum", "fn", "impl", "match", "struct", "trait", "type", "use", "where",
+            "enum", "export", "extern", "fn", "impl", "match", "struct", "task", "trait", "type",
+            "use", "where",
         ] {
             assert!(
                 !labels.contains(removed),

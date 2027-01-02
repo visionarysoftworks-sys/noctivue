@@ -106,10 +106,6 @@
     },
     {
       "name": "keyword.control.noctivue",
-      "match": "\\bexport\\b"
-    },
-    {
-      "name": "keyword.control.noctivue",
       "match": "\\bfor\\b"
     },
     {
@@ -131,10 +127,6 @@
     {
       "name": "keyword.control.noctivue",
       "match": "\\bloop\\b"
-    },
-    {
-      "name": "keyword.control.noctivue",
-      "match": "\\bmatch\\b"
     },
     {
       "name": "keyword.control.noctivue",
@@ -167,26 +159,6 @@
     {
       "name": "keyword.other.noctivue",
       "match": "\\bderive\\b"
-    },
-    {
-      "name": "keyword.other.noctivue",
-      "match": "\\benum\\b"
-    },
-    {
-      "name": "keyword.other.noctivue",
-      "match": "\\bfn\\b"
-    },
-    {
-      "name": "keyword.other.noctivue",
-      "match": "\\bimpl\\b"
-    },
-    {
-      "name": "keyword.other.noctivue",
-      "match": "\\bstruct\\b"
-    },
-    {
-      "name": "keyword.other.noctivue",
-      "match": "\\btrait\\b"
     },
     {
       "name": "keyword.other.noctivue",
@@ -226,10 +198,6 @@
     },
     {
       "name": "keyword.other.reserved.noctivue",
-      "match": "\\bextern\\b"
-    },
-    {
-      "name": "keyword.other.reserved.noctivue",
       "match": "\\bmacro\\b"
     },
     {
@@ -254,15 +222,47 @@
     },
     {
       "name": "keyword.other.reserved.noctivue",
-      "match": "\\btask\\b"
-    },
-    {
-      "name": "keyword.other.reserved.noctivue",
       "match": "\\bwhere\\b"
     },
     {
       "name": "keyword.other.reserved.noctivue",
       "match": "\\byield\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\benum\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\bexport\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\bextern\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\bfn\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\bimpl\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\bmatch\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\bstruct\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\btask\\b"
+    },
+    {
+      "name": "invalid.illegal.legacy.noctivue",
+      "match": "\\btrait\\b"
     },
     {
       "name": "constant.language.noctivue",

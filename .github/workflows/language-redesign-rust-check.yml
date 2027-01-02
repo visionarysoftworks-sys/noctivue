@@ -37,3 +37,72 @@ jobs:
 
       - name: Test compiler unit suite
         run: cargo test -p compiler --lib --quiet
+
+      - name: Verify generated VS Code grammar
+        run: |
+          cargo run -p compiler --bin gen_syntax_highlighting --quiet
+          git diff --exit-code -- editors/vscode/syntaxes/noctivue.tmLanguage.json
+
+  vscode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Install extension dependencies
+        run: npm ci
+
+      - name: Type check and lint extension
+        run: |
+          npm run check
+          npm run lint
+          npm run audit-theme
+
+      - name: Test VS Code extension
+        run: xvfb-run -a npm test
+
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Noctivue CLI for examples
+        run: cargo build -p noct-cli --bin noct
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install website dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Type check website
+        working-directory: website
+        run: npm run typecheck
+
+      - name: Check documentation examples
+        working-directory: website
+        env:
+          NOCT_BIN: ../target/debug/noct
+        run: npm run check-examples docs
+
+      - name: Build website
+        working-directory: website
+        run: npm run build

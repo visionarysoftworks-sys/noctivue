@@ -32,11 +32,9 @@ The following forms are the language baseline:
 
 ## Working toolchain
 
-Compiler, formatter, language-server, editor, and website checks are run at
-their respective phase gates. Legacy `fn`, `struct`, `enum`, `match`, `trait`,
-`impl`, and `export` are removed from the redesigned language baseline. The
-compatibility parser still accepts some legacy forms; removing them is gated
-on the completed converter and repository-wide migration.
+The parser rejects removed legacy forms with migration diagnostics. Existing
+applications, libraries, and packages remain to be converted in controlled
+batches after compiler, formatter/LSP, editor, and website checks pass.
 The approved UI DSL has parser/type-checker validation and formatter, language
 server, and editor support. Unbound `surface` declarations can be type-checked
 as library content but have no runtime representation. Runtime lowering for

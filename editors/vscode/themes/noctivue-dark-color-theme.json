@@ -157,6 +157,16 @@
       }
     },
     {
+      "name": "Removed legacy syntax",
+      "scope": [
+        "invalid.illegal.legacy.noctivue"
+      ],
+      "settings": {
+        "foreground": "#ff5c77",
+        "fontStyle": "bold underline"
+      }
+    },
+    {
       "name": "Redesign declaration keywords",
       "scope": [
         "keyword.declaration.noctivue"

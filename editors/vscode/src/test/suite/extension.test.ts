@@ -61,7 +61,7 @@ suite('Noctivue extension', () => {
       'noctivue.tmLanguage.json'
     );
     const grammar = JSON.parse(fs.readFileSync(grammarPath, 'utf8')) as {
-      patterns: Array<{ match?: string }>;
+      patterns: Array<{ match?: string; name?: string }>;
     };
     const matches = grammar.patterns.map((pattern) => pattern.match).filter(Boolean);
     for (const word of [
@@ -77,6 +77,24 @@ suite('Noctivue extension', () => {
       'task_group',
     ]) {
       assert.ok(matches.some((match) => match?.includes(`\\b${word}\\b`)), `${word} is not highlighted`);
+    }
+    for (const word of [
+      'enum',
+      'export',
+      'extern',
+      'fn',
+      'impl',
+      'match',
+      'struct',
+      'task',
+      'trait',
+    ]) {
+      const pattern = grammar.patterns.find((entry) => entry.match === `\\b${word}\\b`);
+      assert.strictEqual(
+        pattern?.name,
+        'invalid.illegal.legacy.noctivue',
+        `${word} should be highlighted as removed syntax`
+      );
     }
 
     const themePath = path.join(

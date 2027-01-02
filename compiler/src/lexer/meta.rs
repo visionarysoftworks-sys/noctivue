@@ -11,7 +11,7 @@
 
 use super::token::Token;
 
-/// The spec group a keyword belongs to (LANGUAGE_SPEC.md section 7).
+/// The syntax category used by language tooling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeywordGroup {
     /// Section 7.1 core keywords.
@@ -22,6 +22,8 @@ pub enum KeywordGroup {
     Memory,
     /// Section 7.4 reserved-for-future-use keywords.
     Reserved,
+    /// Recognized only so the parser can diagnose removed source forms.
+    Legacy,
     /// Literal words (`true`, `false`) - lexed as `BoolLit`, not keywords.
     Literal,
 }
@@ -30,7 +32,7 @@ pub enum KeywordGroup {
 pub struct Keyword {
     /// The exact source spelling.
     pub text: &'static str,
-    /// The spec group (drives scopes and hover categories).
+    /// The category that drives scopes and language completion.
     pub group: KeywordGroup,
 }
 
@@ -42,6 +44,7 @@ impl Keyword {
             KeywordGroup::Type => "keyword.other.noctivue",
             KeywordGroup::Memory => "keyword.other.memory.noctivue",
             KeywordGroup::Reserved => "keyword.other.reserved.noctivue",
+            KeywordGroup::Legacy => "invalid.illegal.legacy.noctivue",
             KeywordGroup::Literal => "constant.language.noctivue",
         }
     }
@@ -77,7 +80,9 @@ pub fn contextual_forms() -> &'static [ContextualForm] {
     CONTEXTUAL_FORMS
 }
 
-/// Every keyword and literal word, grouped per LANGUAGE_SPEC.md section 7.
+/// Every word token recognized by the lexer. Removed spellings remain grouped
+/// separately so diagnostics can identify them without presenting them as
+/// valid syntax to completion or editor highlighting.
 const KEYWORD_TABLE: &[Keyword] = &[
     // 7.1 Core keywords.
     Keyword { text: "as", group: KeywordGroup::Core },
@@ -87,14 +92,12 @@ const KEYWORD_TABLE: &[Keyword] = &[
     Keyword { text: "const", group: KeywordGroup::Core },
     Keyword { text: "continue", group: KeywordGroup::Core },
     Keyword { text: "else", group: KeywordGroup::Core },
-    Keyword { text: "export", group: KeywordGroup::Core },
     Keyword { text: "for", group: KeywordGroup::Core },
     Keyword { text: "if", group: KeywordGroup::Core },
     Keyword { text: "import", group: KeywordGroup::Core },
     Keyword { text: "in", group: KeywordGroup::Core },
     Keyword { text: "let", group: KeywordGroup::Core },
     Keyword { text: "loop", group: KeywordGroup::Core },
-    Keyword { text: "match", group: KeywordGroup::Core },
     Keyword { text: "mod", group: KeywordGroup::Core },
     Keyword { text: "null", group: KeywordGroup::Core },
     Keyword { text: "return", group: KeywordGroup::Core },
@@ -104,11 +107,6 @@ const KEYWORD_TABLE: &[Keyword] = &[
     Keyword { text: "while", group: KeywordGroup::Core },
     // 7.2 Type/system keywords.
     Keyword { text: "derive", group: KeywordGroup::Type },
-    Keyword { text: "enum", group: KeywordGroup::Type },
-    Keyword { text: "fn", group: KeywordGroup::Type },
-    Keyword { text: "impl", group: KeywordGroup::Type },
-    Keyword { text: "struct", group: KeywordGroup::Type },
-    Keyword { text: "trait", group: KeywordGroup::Type },
     Keyword { text: "type", group: KeywordGroup::Type },
     Keyword { text: "unsafe", group: KeywordGroup::Type },
     // 7.3 Memory/concurrency keywords.
@@ -120,16 +118,24 @@ const KEYWORD_TABLE: &[Keyword] = &[
     // 7.4 Reserved-for-future-use keywords.
     Keyword { text: "actor", group: KeywordGroup::Reserved },
     Keyword { text: "defer", group: KeywordGroup::Reserved },
-    Keyword { text: "extern", group: KeywordGroup::Reserved },
     Keyword { text: "macro", group: KeywordGroup::Reserved },
     Keyword { text: "native", group: KeywordGroup::Reserved },
     Keyword { text: "operator", group: KeywordGroup::Reserved },
     Keyword { text: "protocol", group: KeywordGroup::Reserved },
     Keyword { text: "reflect", group: KeywordGroup::Reserved },
     Keyword { text: "static", group: KeywordGroup::Reserved },
-    Keyword { text: "task", group: KeywordGroup::Reserved },
     Keyword { text: "where", group: KeywordGroup::Reserved },
     Keyword { text: "yield", group: KeywordGroup::Reserved },
+    // Removed syntax words stay tokenized for focused parser migration errors.
+    Keyword { text: "enum", group: KeywordGroup::Legacy },
+    Keyword { text: "export", group: KeywordGroup::Legacy },
+    Keyword { text: "extern", group: KeywordGroup::Legacy },
+    Keyword { text: "fn", group: KeywordGroup::Legacy },
+    Keyword { text: "impl", group: KeywordGroup::Legacy },
+    Keyword { text: "match", group: KeywordGroup::Legacy },
+    Keyword { text: "struct", group: KeywordGroup::Legacy },
+    Keyword { text: "task", group: KeywordGroup::Legacy },
+    Keyword { text: "trait", group: KeywordGroup::Legacy },
     // Boolean literal words (lexed as BoolLit).
     Keyword { text: "true", group: KeywordGroup::Literal },
     Keyword { text: "false", group: KeywordGroup::Literal },
@@ -189,7 +195,30 @@ mod tests {
                 "keyword {:?} lexed as {token:?}",
                 kw.text
             );
-            assert_eq!(len, kw.text.len(), "keyword {:?} not fully consumed", kw.text);
+            assert_eq!(
+                len,
+                kw.text.len(),
+                "keyword {:?} not fully consumed",
+                kw.text
+            );
+        }
+    }
+
+    #[test]
+    fn removed_syntax_words_are_marked_legacy() {
+        for spelling in [
+            "enum", "export", "extern", "fn", "impl", "match", "struct", "task", "trait",
+        ] {
+            let keyword = keywords()
+                .iter()
+                .find(|keyword| keyword.text == spelling)
+                .expect("legacy spelling remains lexed for diagnostics");
+            assert_eq!(keyword.group, KeywordGroup::Legacy, "{spelling}");
+            assert_eq!(
+                keyword.textmate_scope(),
+                "invalid.illegal.legacy.noctivue",
+                "{spelling}"
+            );
         }
     }
 
