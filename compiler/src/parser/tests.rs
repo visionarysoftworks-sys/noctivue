@@ -1,4 +1,4 @@
-//! Parser unit tests — fixture parsing and BareDecl node emission.
+//! Parser unit tests for redesigned syntax and legacy diagnostics.
 
 use crate::ast::*;
 use crate::diagnostics::DiagnosticSink;
@@ -1138,7 +1138,7 @@ fn if_else_call_condition() {
 #[test]
 fn parse_dashboard_nonui_fixture() {
     let src = include_str!("../../../tests/fixtures/dashboard_nonui.nv");
-    assert_legacy_source_rejected(src);
+    parse_clean(src);
 }
 
 #[test]
