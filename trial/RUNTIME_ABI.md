@@ -26,6 +26,7 @@ boundaries as pointers to these records.
 | `noctivue_rt_alloc_bytes` | `(i64) -> i64` | Return zeroed, individually freeable byte storage aligned to 8 bytes. |
 | `noctivue_rt_realloc_bytes` | `(i64, i64) -> i64` | Resize byte storage created by `noctivue_rt_alloc_bytes`, preserving its prefix. |
 | `noctivue_rt_free_bytes` | `(i64) -> ()` | Release byte storage created by `noctivue_rt_alloc_bytes`; null is a no-op. |
+| `noctivue_rt_closure_new` | `(i64, i64, i64) -> i64` | Create an owned closure handle for a function pointer and capture environment. |
 | `noctivue_rt_byte_buffer_op` | `(i64, i64, i64, i64) -> i64` | Dispatch checked ByteBuffer operations; opcode and argument layout are defined below. |
 | `noctivue_rt_arc_alloc` | `(i64) -> i64` | Allocate an ARC header holding one machine-word payload with a strong count of one. |
 | `noctivue_rt_arc_retain` | `(i64) -> ()` | Add one strong reference to a live ARC handle; invalid handles terminate the process. |
