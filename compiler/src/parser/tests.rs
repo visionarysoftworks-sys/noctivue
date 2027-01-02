@@ -1052,49 +1052,58 @@ fn call_with_named_arg() {
 #[test]
 fn parse_structs_fixture() {
     let src = include_str!("../../../tests/fixtures/structs/basic.nv");
-    assert_legacy_source_rejected(src);
+    assert_eq!(parse_clean(src).items.len(), 6);
 }
 
 #[test]
 fn parse_functions_fixture() {
     let src = include_str!("../../../tests/fixtures/functions/basic.nv");
-    assert_legacy_source_rejected(src);
+    assert_eq!(parse_clean(src).items.len(), 7);
 }
 
 #[test]
 fn parse_enums_fixture() {
     let src = include_str!("../../../tests/fixtures/enums_match/basic.nv");
-    assert_legacy_source_rejected(src);
+    assert_eq!(parse_clean(src).items.len(), 7);
 }
 
 #[test]
 fn parse_result_option_fixture() {
     let src = include_str!("../../../tests/fixtures/result_option/basic.nv");
-    assert_legacy_source_rejected(src);
+    assert_eq!(parse_clean(src).items.len(), 6);
 }
 
-// ─── 7. Legacy ambiguous-declaration fixtures are rejected ──────────────────
+// ─── 7. Explicit declaration fixtures need no resolver inference ────────────
 
 #[test]
-fn ambiguous_struct_minimal_is_rejected() {
+fn explicit_archetype_fixture_parses() {
     let src = include_str!("../../../tests/fixtures/ambiguous_decls/struct_minimal.nv");
-    assert_legacy_source_rejected(src);
+    assert!(matches!(
+        visibility_inner(&parse_clean(src).items[0]),
+        Item::Struct(_)
+    ));
 }
 
 #[test]
-fn ambiguous_function_minimal_is_rejected() {
+fn explicit_derive_fixture_parses() {
     let src = include_str!("../../../tests/fixtures/ambiguous_decls/function_minimal.nv");
-    assert_legacy_source_rejected(src);
+    assert!(matches!(
+        visibility_inner(&parse_clean(src).items[0]),
+        Item::Function(_)
+    ));
 }
 
 #[test]
-fn ambiguous_cycle_fixtures_are_rejected_as_legacy_syntax() {
+fn recursive_derive_fixtures_parse_without_classification() {
     for src in [
         include_str!("../../../tests/fixtures/ambiguous_decls/cycle_self.nv"),
         include_str!("../../../tests/fixtures/ambiguous_decls/cycle_direct.nv"),
         include_str!("../../../tests/fixtures/ambiguous_decls/cycle_indirect.nv"),
     ] {
-        assert_legacy_source_rejected(src);
+        assert!(parse_clean(src)
+            .items
+            .iter()
+            .all(|item| matches!(visibility_inner(item), Item::Function(_))));
     }
 }
 

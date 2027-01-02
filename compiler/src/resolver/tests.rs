@@ -1,13 +1,4 @@
-//! Resolver unit tests — BareDecl classification + cycle detection.
-//!
-//! Tests cover all fixture files referenced in the Phase 0/1 spec:
-//! - Struct classification (body = exclusively field decls)
-//! - Function classification (return type present, or body has non-field stmts)
-//! - Empty body → struct (vacuous rule)
-//! - Cycle detection: self (A→A), direct (A→B→A), indirect (A→B→C→A)
-//! - Component vs function transitive resolution
-//! - structs/basic.nv, functions/basic.nv, enums_match/basic.nv,
-//!   result_option/basic.nv
+//! Resolver unit tests for redesigned explicit declarations and fixtures.
 
 use std::path::Path;
 
@@ -41,19 +32,22 @@ fn resolve_fixture(relative_path: &str) -> (Program, DiagnosticSink) {
 // ─── helpers for item inspection ─────────────────────────────────────────────
 
 fn is_struct(item: &Item) -> bool {
-    matches!(item, Item::Struct(_))
+    matches!(visible_item(item), Item::Struct(_))
 }
 
 fn is_function(item: &Item) -> bool {
-    matches!(item, Item::Function(_))
-}
-
-fn is_bare_decl(item: &Item) -> bool {
-    matches!(item, Item::BareDecl(_))
+    matches!(visible_item(item), Item::Function(_))
 }
 
 fn is_enum(item: &Item) -> bool {
-    matches!(item, Item::Enum(_))
+    matches!(visible_item(item), Item::Enum(_))
+}
+
+fn visible_item(mut item: &Item) -> &Item {
+    while let Item::Public(inner) | Item::Private(inner) | Item::Export(inner) = item {
+        item = inner;
+    }
+    item
 }
 
 fn item_name(item: &Item) -> &str {
@@ -96,7 +90,7 @@ fn has_e0010(sink: &DiagnosticSink) -> bool {
         .any(|d| d.code.as_deref() == Some("E0010"))
 }
 
-// ─── 1. struct_minimal.nv → Item::Struct ─────────────────────────────────────
+// ─── 1. archetype fixture → Item::Struct ────────────────────────────────────
 
 #[test]
 fn resolver_struct_minimal_classified_as_struct() {
@@ -115,7 +109,7 @@ fn resolver_struct_minimal_classified_as_struct() {
     assert_eq!(item_name(&prog.items[0]), "Item");
 }
 
-// ─── 2. function_minimal.nv → Item::Function ─────────────────────────────────
+// ─── 2. derive fixture → Item::Function ────────────────────────────────────
 
 #[test]
 fn resolver_function_minimal_classified_as_function() {
@@ -134,7 +128,7 @@ fn resolver_function_minimal_classified_as_function() {
     assert_eq!(item_name(&prog.items[0]), "identity");
 }
 
-// ─── 3. function_no_return_type.nv → all four classified as Item::Function ───
+// ─── 3. Inferred-result derives remain explicit functions ───────────────────
 
 #[test]
 fn resolver_function_no_return_type_all_classified_as_function() {
@@ -158,82 +152,26 @@ fn resolver_function_no_return_type_all_classified_as_function() {
         let item = find_item(&prog.items, name);
         assert!(
             is_function(item),
-            "`{name}` should be classified as Function, got {item:?}"
+            "`{name}` should remain a Function, got {item:?}"
         );
     }
 }
 
-// ─── 4. empty_body.nv → Item::Struct (vacuous rule) ──────────────────────────
+// ─── 5-7. Explicit recursive functions do not need classification ───────────
 
 #[test]
-fn resolver_empty_body_classified_as_struct() {
-    let (prog, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/empty_body.nv");
-    assert!(
-        !sink.has_errors(),
-        "unexpected errors: {:?}",
-        sink.diagnostics()
-    );
-    assert_eq!(prog.items.len(), 1);
-    assert!(
-        is_struct(&prog.items[0]),
-        "expected Item::Struct, got {:?}",
-        prog.items[0]
-    );
-    assert_eq!(item_name(&prog.items[0]), "Empty");
+fn resolver_recursive_functions_are_explicit() {
+    for fixture in ["cycle_self.nv", "cycle_direct.nv", "cycle_indirect.nv"] {
+        let (program, sink) = resolve_fixture(&format!("tests/fixtures/ambiguous_decls/{fixture}"));
+        assert!(!sink.has_errors(), "diagnostics: {:?}", sink.diagnostics());
+        assert!(
+            !has_e0010(&sink) && program.items.iter().all(is_function),
+            "explicit functions should not enter bare-declaration classification"
+        );
+    }
 }
 
-// ─── 5. cycle_self.nv → E0010 emitted ────────────────────────────────────────
-
-#[test]
-fn resolver_cycle_self_emits_e0010() {
-    let (_, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/cycle_self.nv");
-    assert!(
-        sink.has_errors(),
-        "expected diagnostic errors for self-cycle"
-    );
-    assert!(
-        has_e0010(&sink),
-        "expected E0010 for self-cycle, diagnostics: {:?}",
-        sink.diagnostics()
-    );
-}
-
-// ─── 6. cycle_direct.nv → E0010 emitted ──────────────────────────────────────
-
-#[test]
-fn resolver_cycle_direct_emits_e0010() {
-    let (_, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/cycle_direct.nv");
-    assert!(
-        sink.has_errors(),
-        "expected diagnostic errors for direct cycle"
-    );
-    assert!(
-        has_e0010(&sink),
-        "expected E0010 for direct cycle, diagnostics: {:?}",
-        sink.diagnostics()
-    );
-}
-
-// ─── 7. cycle_indirect.nv → E0010 emitted ────────────────────────────────────
-
-#[test]
-fn resolver_cycle_indirect_emits_e0010() {
-    let (_, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/cycle_indirect.nv");
-    assert!(
-        sink.has_errors(),
-        "expected diagnostic errors for indirect cycle"
-    );
-    assert!(
-        has_e0010(&sink),
-        "expected E0010 for indirect cycle, diagnostics: {:?}",
-        sink.diagnostics()
-    );
-}
-
-// ─── 8. component_vs_function.nv ─────────────────────────────────────────────
-//   Splash  → component (BareDecl kept)
-//   loading_screen → Function
-//   Screen  → Struct
+// ─── 8. Explicit declarations replace component/function inference ──────────
 
 #[test]
 fn resolver_component_vs_function() {
@@ -258,15 +196,15 @@ fn resolver_component_vs_function() {
         "`Screen` should be Struct, got {screen:?}"
     );
 
-    // Splash: body is a call to a function → component (BareDecl kept)
+    // Splash remains a function because its declaration says `derive`.
     let splash = find_item(&prog.items, "Splash");
     assert!(
-        is_bare_decl(splash),
-        "`Splash` should be kept as BareDecl (component), got {splash:?}"
+        is_function(splash),
+        "`Splash` should be a Function, got {splash:?}"
     );
 }
 
-// ─── 9. structs/basic.nv → all top-level items are Struct ────────────────────
+// ─── 9. archetypes/basic.nv → all top-level items are Struct ────────────────
 
 #[test]
 fn resolver_structs_basic_all_struct() {
@@ -278,8 +216,6 @@ fn resolver_structs_basic_all_struct() {
     );
 
     for item in &prog.items {
-        // explicit `struct` items are already Struct at parse time;
-        // bare colon-block items should also be classified as Struct.
         assert!(
             is_struct(item),
             "expected all items to be Struct, got `{}` as {item:?}",
@@ -292,7 +228,7 @@ fn resolver_structs_basic_all_struct() {
     );
 }
 
-// ─── 10. functions/basic.nv → all top-level items are Function ───────────────
+// ─── 10. functions/basic.nv → all top-level items are Function ─────────────
 
 #[test]
 fn resolver_functions_basic_all_function() {
@@ -316,7 +252,7 @@ fn resolver_functions_basic_all_function() {
     );
 }
 
-// ─── 11. enums_match/basic.nv → parses and resolves without errors ───────────
+// ─── 11. states/basic.nv → parses and resolves without errors ──────────────
 
 #[test]
 fn resolver_enums_match_basic_no_errors() {
@@ -326,8 +262,6 @@ fn resolver_enums_match_basic_no_errors() {
         "unexpected errors in enums_match/basic.nv: {:?}",
         sink.diagnostics()
     );
-    // The file has enums and explicit `fn` declarations — all should resolve
-    // cleanly. Enums are always explicit (not BareDecl), so they pass through.
     assert!(
         !prog.items.is_empty(),
         "expected items in enums_match/basic.nv"
@@ -341,7 +275,7 @@ fn resolver_enums_match_basic_no_errors() {
     }
 }
 
-// ─── 12. result_option/basic.nv → parses and resolves without errors ─────────
+// ─── 12. result_option/basic.nv → resolves redesigned declarations ──────────
 
 #[test]
 fn resolver_result_option_basic_no_errors() {

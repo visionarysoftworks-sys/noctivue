@@ -1,47 +1,41 @@
 // tests/fixtures/enums_match/basic.nv
-// Tests: enum declarations, match statements, exhaustiveness, ADTs
-// (TYPE_SYSTEM.md §4, SYNTAX.md §10)
+// Tests: state declarations, exhaustive routes, and algebraic data types.
 
-// Simple enum.
-enum Direction:
+state Direction:
     North
     South
     East
     West
 
-// Enum with tuple-style payload (ADT).
-enum Shape:
+state Shape:
     Circle(radius: Float)
     Rectangle(width: Float, height: Float)
     Triangle(base: Float, height: Float)
 
-// match must be exhaustive — all variants covered (TYPE_SYSTEM.md §4).
-fn area(shape: Shape) -> Float:
-    match shape:
-        Circle(radius):      3.14159 * radius * radius
-        Rectangle(w, h):     w * h
-        Triangle(b, h):      0.5 * b * h
+derive area(shape: Shape) -> Float:
+    route shape:
+        Shape.Circle(radius: radius): 3.14159 * radius * radius
+        Shape.Rectangle(width: w, height: h): w * h
+        Shape.Triangle(base: b, height: h): 0.5 * b * h
 
-// match with a wildcard catch-all arm.
-fn direction_label(d: Direction) -> String:
-    match d:
-        North(): "up"
-        South(): "down"
-        _:     "sideways"
+derive direction_label(d: Direction) -> String:
+    route d:
+        Direction.North: "up"
+        Direction.South: "down"
+        Direction.East: "right"
+        otherwise: "left"
 
-// match with a guard condition.
-fn classify_number(n: Int) -> String:
-    match n:
-        0:               "zero"
-        x if x < 0:     "negative"
-        _:               "positive"
+derive classify_number(n: Int) -> String:
+    route n:
+        0: "zero"
+        x if x < 0: "negative"
+        otherwise: "positive"
 
-// Nested enum — Option<T> style.
-enum Maybe:
-    Just(Int)
+state Maybe:
+    Just(value: Int)
     Nothing
 
-fn unwrap_or(m: Maybe, default: Int) -> Int:
-    match m:
-        Just(v):  v
-        Nothing():  default
+derive unwrap_or(m: Maybe, default: Int) -> Int:
+    route m:
+        Maybe.Just(value: v): v
+        Maybe.Nothing: default

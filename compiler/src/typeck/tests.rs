@@ -1650,8 +1650,8 @@ fn typeck_enums_match_shape_variants_have_fields() {
 }
 
 #[test]
-fn typeck_rejects_misspelled_enum_variant_patterns() {
-    let source = "enum Direction:\n    North\n    South\n\nmain():\n    let direction: Direction = North\n    match direction:\n        Nroth: print(\"wrong\")\n        _: print(\"other\")\n";
+fn typeck_rejects_misspelled_state_variant_patterns() {
+    let source = "state Direction:\n    North\n    South\n\nshift main():\n    let direction: Direction <- Direction.North\n    route direction:\n        Direction.Nroth: print(\"wrong\")\n        otherwise: print(\"other\")\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -1660,10 +1660,10 @@ fn typeck_rejects_misspelled_enum_variant_patterns() {
 
     assert!(
         sink.has_errors(),
-        "misspelled variant should not become a catch-all binding"
+        "misspelled state variant should not become a catch-all binding"
     );
     assert!(
-        format!("{:#?}", sink.diagnostics()).contains("unknown variant `Nroth`"),
+        format!("{:#?}", sink.diagnostics()).contains("unknown variant `Direction.Nroth`"),
         "expected explicit unknown-variant diagnostic: {:#?}",
         sink.diagnostics()
     );
