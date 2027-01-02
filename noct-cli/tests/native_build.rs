@@ -1790,6 +1790,22 @@ fn differential_three_way_division_by_zero_trap_class() {
 }
 
 #[test]
+fn differential_three_way_signed_division_overflow_wraps() {
+    let (run, run_vm, native) = check_three_way(
+        "diff3_div_overflow",
+        "main():\n    let min = -9223372036854775807 - 1\n    let quotient = min / -1\n    print(\"{quotient}\")\n",
+    );
+    for (label, output) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
+        assert_eq!(output.status.code(), Some(0), "[{label}] exit status");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "-9223372036854775808",
+            "[{label}] signed division overflow must wrap"
+        );
+    }
+}
+
+#[test]
 fn native_build_supports_if_else_now() {
     // Was the Step-1 contract check ("if is rejected"); `if`/`else` moved
     // INTO scope with Step 2 (Branch/CondBranch/Phi). Keep this as a

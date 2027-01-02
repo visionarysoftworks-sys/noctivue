@@ -6386,7 +6386,10 @@ impl Interpreter {
                     if b == 0 {
                         Err(RuntimeError::Panic("division by zero".to_string()))
                     } else {
-                        Ok(normalize_fixed_numeric(Value::Int(a / b), &left.ty))
+                        Ok(normalize_fixed_numeric(
+                            Value::Int(a.wrapping_div(b)),
+                            &left.ty,
+                        ))
                     }
                 }
                 (Value::Float(a), Value::Float(b)) => {

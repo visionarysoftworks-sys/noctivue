@@ -3496,7 +3496,7 @@ impl Vm {
                 if b == 0 {
                     return Err(VmError::DivisionByZero);
                 }
-                Ok(VmValue::Int(a / b))
+                Ok(VmValue::Int(a.wrapping_div(b)))
             }
             (VmValue::Float(a), VmValue::Float(b)) => Ok(VmValue::Float(a / b)),
             _ => Err(VmError::TypeMismatch("div".to_string())),

@@ -850,9 +850,8 @@ pub extern "C" fn noctivue_rt_div_by_zero() -> ! {
 /// through here keeps the zero-check + message + exit code in one
 /// place, owned by Rust source.
 ///
-/// Overflow (`i64::MIN / -1`): Rust's `/` wraps in release, panics in
-/// debug — same profile-dependent behavior as the VM's own `a / b`, so
-/// native and VM agree under any given profile. Not silent either way.
+/// Overflow (`i64::MIN / -1`) wraps to `i64::MIN`, consistently across
+/// interpreter, VM, and native backends.
 #[no_mangle]
 pub extern "C" fn noctivue_rt_checked_sdiv(a: i64, b: i64) -> i64 {
     if b == 0 {
