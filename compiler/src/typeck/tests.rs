@@ -637,15 +637,15 @@ enum UiError:
 surface View:
     button(label: "Unit"):
         on tap [](_event):
-            let ignored = 1
+            let ignored: 1
     button(label: "Fallible"):
         on tap [](_event):
             return Ok(no_op())
     button(label: "Failure"):
         on tap [](_event):
             return Err(UiError.Failed)
-fn no_op() -> Unit:
-    let ignored = 1
+derive no_op() -> Unit:
+    let ignored: 1
 "#,
     );
     assert!(
@@ -955,7 +955,7 @@ bind CounterView(Counter, theme: Theme.Native):
 #[test]
 fn ui_theme_tokens_are_typed_provider_references() {
     let source = r#"import @ui
-fn spacing() -> Space:
+derive spacing() -> Space:
     Space.Large
 "#;
     let mut sink = DiagnosticSink::new();
@@ -989,7 +989,7 @@ fn spacing() -> Space:
 #[test]
 fn ui_theme_tokens_require_the_ui_provider_import() {
     let sink = typecheck_source(
-        r#"fn spacing() -> Space:
+        r#"derive spacing() -> Space:
     Space.Large
 "#,
     );
@@ -1006,7 +1006,7 @@ fn ui_theme_tokens_require_the_ui_provider_import() {
 fn ui_theme_token_members_are_validated() {
     let sink = typecheck_source(
         r#"import @ui
-fn spacing() -> Space:
+derive spacing() -> Space:
     Space.Huge
 "#,
     );
@@ -2256,16 +2256,16 @@ fn typeck_task_registers_int_handle_and_checks() {
 
 #[test]
 fn typeck_static_defer_fixed_array_and_pointer_arithmetic() {
-    let src = r#"static mut LIMIT: Int = 1
+    let src = r#"static LIMIT: Int <- 1
 
-fn main():
-    var xs: [Int; 3] = [1, 2, 3]
+shift main():
+    var xs: [Int; 3] <- [1, 2, 3]
     defer xs[0]
-    var x: Int = 1
+    var x: Int <- 1
     unsafe:
-        let p: *mut Int = &raw mut x
-        let q: *mut Int = p + 1
-        let d: Int = p - p
+        let p: *mut Int <- &raw mut x
+        let q: *mut Int <- p + 1
+        let d: Int <- p - p
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
@@ -2278,14 +2278,14 @@ fn main():
 
 #[test]
 fn typeck_constants_allow_forward_references_and_check_declared_types() {
-    let src = r#"const DOUBLE: Int = BASE * 2
-const BASE: Int = 4
+    let src = r#"const DOUBLE: Int <- BASE * 2
+const BASE: Int <- 4
 
-fn read_double() -> Int:
+derive read_double() -> Int:
     DOUBLE
 
-main():
-    let value = read_double()
+shift main():
+    let value: read_double()
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
@@ -2303,7 +2303,7 @@ main():
         ["BASE", "DOUBLE"]
     );
 
-    let src = "const WRONG: Int = \"not an integer\"\n";
+    let src = "const WRONG: Int <- \"not an integer\"\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2321,9 +2321,9 @@ main():
 
 #[test]
 fn typeck_rejects_nonconstant_and_cyclic_initializers() {
-    let src = r#"const FIRST: Int = SECOND
-const SECOND: Int = FIRST
-const SIDE_EFFECT: Unit = print("not constant")
+    let src = r#"const FIRST: Int <- SECOND
+const SECOND: Int <- FIRST
+const SIDE_EFFECT: Unit <- print("not constant")
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
@@ -2350,8 +2350,8 @@ const SIDE_EFFECT: Unit = print("not constant")
 }
 
 #[test]
-fn typeck_rejects_assignment_to_immutable_static() {
-    let src = "static LIMIT: Int = 1\n\nfn main():\n    LIMIT = 2\n";
+fn typeck_rejects_assignment_to_immutable_constant() {
+    let src = "const LIMIT: Int <- 1\n\nshift main():\n    LIMIT: 2\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -2360,9 +2360,9 @@ fn typeck_rejects_assignment_to_immutable_static() {
     assert!(
         sink.diagnostics().iter().any(|diagnostic| {
             diagnostic.code.as_deref() == Some("E0200")
-                && diagnostic.message.contains("immutable static `LIMIT`")
+                && diagnostic.message.contains("immutable constant `LIMIT`")
         }),
-        "assignment to immutable static should be rejected: {:?}",
+        "assignment to immutable constant should be rejected: {:?}",
         sink.diagnostics()
     );
 }
@@ -2370,28 +2370,28 @@ fn typeck_rejects_assignment_to_immutable_static() {
 #[test]
 fn typeck_enforces_let_immutability_and_allows_var_deep_writes() {
     let src = r#"
-struct Point:
+archetype Point:
     x: Int
     y: Int
 
-fn main():
-    let a = 1
-    a = 2
-    a += 1
-    let p = Point { x: 1, y: 2 }
-    p.x = 3
-    var q = Point { x: 1, y: 2 }
-    q.x = 3
-    let xs = [1, 2]
-    xs[0] = 5
+shift main():
+    let a: 1
+    a: 2
+    a: a + 1
+    let p: Point(x: 1, y: 2)
+    p.x: 3
+    var q: Point <- Point(x: 1, y: 2)
+    q.x: 3
+    let xs: [1, 2]
+    xs[0]: 5
     xs.push(3)
-    var ys = [1, 2]
-    ys[0] = 5
+    var ys: [1, 2]
+    ys[0]: 5
     ys.push(3)
-    let zs = [[1], [2]]
-    zs[0][0] = 9
-    var ws = [[1], [2]]
-    ws[0][0] = 9
+    let zs: [[1], [2]]
+    zs[0][0]: 9
+    var ws: [[1], [2]]
+    ws[0][0]: 9
 "#;
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
@@ -2403,7 +2403,7 @@ fn main():
         .iter()
         .filter(|d| d.code.as_deref() == Some("E0200"))
         .collect();
-    // a =, a +=, p.x =, xs[0] =, xs.push(, zs[0][0] =
+    // a (twice), p.x, xs[0], xs.push, zs[0][0]
     assert_eq!(
         errors.len(),
         6,
