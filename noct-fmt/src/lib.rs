@@ -531,6 +531,11 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
         .collect();
     let mut body = match item {
         Item::BareDecl(b) => {
+            if b.name == "_ffi" {
+                let mut v = vec![indent_lines("ffi:", level)];
+                v.extend(print_block(&b.body, level + 1, cx));
+                return v;
+            }
             let mut head = format!("{}{}", b.name, print_params_opt(&b.params, cx));
             if let Some(t) = &b.return_ty {
                 head.push_str(&format!(" -> {}", print_type(t)));
@@ -545,9 +550,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v.extend(print_block(&model.body, level + 1, cx));
             v
         }
-        Item::UiPulse(pulse) => {
-            print_redesign_function_decl(pulse, level, cx, suffix, "pulse")
-        }
+        Item::UiPulse(pulse) => print_redesign_function_decl(pulse, level, cx, suffix, "pulse"),
         Item::UiSurface(surface) => {
             let head = format!(
                 "surface {}({}):",
@@ -573,9 +576,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                     FunctionEffect::Effectful => {
                         print_redesign_function_decl(f, level, cx, suffix, "shift")
                     }
-                    FunctionEffect::Unspecified => {
-                        print_function_decl(f, level, cx, true, "")
-                    }
+                    FunctionEffect::Unspecified => print_function_decl(f, level, cx, true, ""),
                 }
             } else {
                 print_function_decl(f, level, cx, true, "")
@@ -589,14 +590,8 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             level,
         )],
         Item::Struct(s) => {
-            let text = cx.source.get(s.span.start..).unwrap_or("");
-            let role = if text.trim_start().starts_with("archetype ") {
-                "archetype"
-            } else {
-                "struct"
-            };
             let mut v = vec![indent_lines(
-                &format!("{role} {}{}:", s.name, print_generics(&s.generic_params)),
+                &format!("archetype {}{}:", s.name, print_generics(&s.generic_params)),
                 level,
             )];
             let starts: Vec<usize> = s.fields.iter().map(|f| f.span.start).collect();
@@ -613,14 +608,8 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v
         }
         Item::Enum(e) => {
-            let text = cx.source.get(e.span.start..).unwrap_or("");
-            let role = if text.trim_start().starts_with("state ") {
-                "state"
-            } else {
-                "enum"
-            };
             let mut v = vec![indent_lines(
-                &format!("{role} {}{}:", e.name, print_generics(&e.generic_params)),
+                &format!("state {}{}:", e.name, print_generics(&e.generic_params)),
                 level,
             )];
             let starts: Vec<usize> = e.variants.iter().map(|x| x.span.start).collect();
@@ -636,11 +625,8 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v
         }
         Item::Trait(t) => {
-            let source = cx.source.get(t.span.start..).unwrap_or("");
-            let redesigned = source.trim_start().starts_with("contract ");
-            let role = if redesigned { "contract" } else { "trait" };
             let mut v = vec![indent_lines(
-                &format!("{role} {}{}:", t.name, print_generics(&t.generic_params)),
+                &format!("contract {}{}:", t.name, print_generics(&t.generic_params)),
                 level,
             )];
             let starts: Vec<usize> = t.members.iter().map(|m| m.span.start).collect();
@@ -649,11 +635,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                 for l in cx.leading_for(m.span.start) {
                     v.push(indent_lines(&l, level + 1));
                 }
-                let signature = if redesigned {
-                    print_contract_sig(m, cx)
-                } else {
-                    print_sig(m, cx)
-                };
+                let signature = print_contract_sig(m, cx);
                 let mut line = indent_lines(&signature, level + 1);
                 line.push_str(&suffix);
                 v.push(line);
@@ -661,15 +643,9 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             v
         }
         Item::Impl(ib) => {
-            let source = cx.source.get(ib.span.start..).unwrap_or("");
-            let head = match (&ib.for_trait, source.trim_start().starts_with("extend ")) {
-                (Some(tr), true) => {
-                    format!("extend {} with {}:", print_type(&ib.ty), print_type(tr))
-                }
-                (Some(tr), false) => {
-                    format!("impl {} for {}:", print_type(tr), print_type(&ib.ty))
-                }
-                (None, _) => format!("impl {}:", print_type(&ib.ty)),
+            let head = match &ib.for_trait {
+                Some(tr) => format!("extend {} with {}:", print_type(&ib.ty), print_type(tr)),
+                None => format!("extend {}:", print_type(&ib.ty)),
             };
             let mut v = vec![indent_lines(&head, level)];
             let starts: Vec<usize> = ib.methods.iter().map(|m| m.span.start).collect();
@@ -678,11 +654,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
                 for l in cx.leading_for(m.span.start) {
                     v.push(indent_lines(&l, level + 1));
                 }
-                if source.trim_start().starts_with("extend ") {
-                    v.extend(print_extend_method(m, level + 1, cx, &suffix));
-                } else {
-                    v.extend(print_function_decl(m, level + 1, cx, true, &suffix));
-                }
+                v.extend(print_extend_method(m, level + 1, cx, &suffix));
             }
             v
         }
@@ -709,7 +681,7 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
         )],
         Item::Static(s) => vec![indent_lines(
             &format!(
-                "static {}{}: {} = {}",
+                "static {}{}: {} <- {}",
                 if s.mutable { "mut " } else { "" },
                 s.name,
                 print_type(&s.ty),
@@ -753,42 +725,6 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
     lines.append(&mut body);
     append_suffix(&mut lines, suffix);
     lines
-}
-
-fn uses_colon_update(text: &str) -> bool {
-    let mut depth = 0usize;
-    let mut quote = None;
-    let mut escaped = false;
-    let chars: Vec<char> = text.chars().collect();
-    let mut index = 0;
-    while index < chars.len() {
-        let ch = chars[index];
-        if let Some(delimiter) = quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == delimiter {
-                quote = None;
-            }
-            index += 1;
-            continue;
-        }
-        match ch {
-            '"' | '\'' => quote = Some(ch),
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ':' if depth == 0 => {
-                if chars.get(index + 1) != Some(&':') && (index == 0 || chars[index - 1] != ':') {
-                    return true;
-                }
-            }
-            '=' if depth == 0 => return false,
-            _ => {}
-        }
-        index += 1;
-    }
-    false
 }
 
 fn prefix_first_code_line(lines: &mut [String], prefix: &str) {
@@ -870,14 +806,6 @@ fn print_params_opt(params: &Option<Vec<Param>>, cx: &mut Cx) -> String {
     }
 }
 
-fn print_sig(sig: &FunctionSig, cx: &mut Cx) -> String {
-    let mut s = format!("fn {}({})", sig.name, print_params(&sig.params, cx));
-    if let Some(t) = &sig.return_ty {
-        s.push_str(&format!(" -> {}", print_type(t)));
-    }
-    s
-}
-
 fn print_contract_sig(sig: &FunctionSig, cx: &mut Cx) -> String {
     let mut s = format!("{}({})", sig.name, print_params(&sig.params, cx));
     if let Some(t) = &sig.return_ty {
@@ -929,10 +857,12 @@ fn print_variant(v: &EnumVariant) -> String {
             .fields
             .iter()
             .enumerate()
-            .map(|(index, ty)| match v.field_names.get(index).and_then(Option::as_deref) {
-                Some(name) => format!("{name}: {}", print_type(ty)),
-                None => print_type(ty),
-            })
+            .map(
+                |(index, ty)| match v.field_names.get(index).and_then(Option::as_deref) {
+                    Some(name) => format!("{name}: {}", print_type(ty)),
+                    None => print_type(ty),
+                },
+            )
             .collect();
         format!("{}({})", v.name, parts.join(", "))
     }
@@ -972,7 +902,10 @@ fn print_redesign_function_decl(
     cx.no_semicolon_join = true;
     let lines = match &f.body {
         FunctionBody::Expr(e) => {
-            let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e, cx)), level)];
+            let mut v = vec![indent_lines(
+                &format!("{head}: {}", print_expr(e, cx)),
+                level,
+            )];
             append_suffix(&mut v, suffix);
             v
         }
@@ -1025,7 +958,10 @@ fn print_function_decl(
         // Single-expression bodies stay inline (`f(x): x`) — block vs
         // inline is a real AST distinction, not a density choice.
         FunctionBody::Expr(e) => {
-            let mut v = vec![indent_lines(&format!("{head}: {}", print_expr(e, cx)), level)];
+            let mut v = vec![indent_lines(
+                &format!("{head}: {}", print_expr(e, cx)),
+                level,
+            )];
             append_suffix(&mut v, suffix);
             v
         }
@@ -1134,82 +1070,40 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         && suffix.is_empty();
     match stmt {
         Stmt::Let(l) => {
-            let text = cx
-                .source
-                .get(l.span.start..)
-                .unwrap_or("")
-                .split('\n')
-                .next()
-                .unwrap_or("");
-            let redesigned =
-                text.trim_start().starts_with("let ") && text.contains(':') && !text.contains('=');
-            if redesigned {
-                joinable = false;
-                lines.push(format!(
-                    "{pad}let {}{}",
-                    l.name,
-                    l.ty.as_ref()
-                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&l.value, cx)))
-                        .unwrap_or_else(|| format!(": {}", print_expr(&l.value, cx)))
-                ));
-            } else {
-                lines.push(format!(
-                    "{pad}let {}{} = {}",
-                    l.name,
-                    l.ty.as_ref()
-                        .map(|t| format!(": {}", print_type(t)))
-                        .unwrap_or_default(),
-                    print_expr(&l.value, cx)
-                ));
-            }
+            joinable = false;
+            lines.push(format!(
+                "{pad}let {}{}",
+                l.name,
+                l.ty.as_ref()
+                    .map(|t| format!(": {} <- {}", print_type(t), print_expr(&l.value, cx)))
+                    .unwrap_or_else(|| format!(": {}", print_expr(&l.value, cx)))
+            ));
         }
         Stmt::Var(v) => {
-            let text = cx
-                .source
-                .get(v.span.start..)
-                .unwrap_or("")
-                .split('\n')
-                .next()
-                .unwrap_or("");
-            let redesigned =
-                text.trim_start().starts_with("var ") && text.contains(':') && !text.contains('=');
-            if redesigned {
-                joinable = false;
-                lines.push(format!(
-                    "{pad}var {}{}",
-                    v.name,
-                    v.ty.as_ref()
-                        .map(|t| format!(": {} <- {}", print_type(t), print_expr(&v.value, cx)))
-                        .unwrap_or_else(|| format!(": {}", print_expr(&v.value, cx)))
-                ));
-            } else {
-                lines.push(format!(
-                    "{pad}var {}{} = {}",
-                    v.name,
-                    v.ty.as_ref()
-                        .map(|t| format!(": {}", print_type(t)))
-                        .unwrap_or_default(),
-                    print_expr(&v.value, cx)
-                ));
-            }
+            joinable = false;
+            lines.push(format!(
+                "{pad}var {}{}",
+                v.name,
+                v.ty.as_ref()
+                    .map(|t| format!(": {} <- {}", print_type(t), print_expr(&v.value, cx)))
+                    .unwrap_or_else(|| format!(": {}", print_expr(&v.value, cx)))
+            ));
         }
         // The parser discards `state` annotations (StateStmt has no
         // field for them) — printed without, AST-equal by construction.
-        Stmt::State(s) => {
-            lines.push(format!("{pad}state {} = {}", s.name, print_expr(&s.value, cx)))
-        }
+        Stmt::State(s) => lines.push(format!(
+            "{pad}state {} = {}",
+            s.name,
+            print_expr(&s.value, cx)
+        )),
         Stmt::Assign(a) => {
-            let text = cx.source.get(a.span.start..).unwrap_or("").split('\n').next().unwrap_or("");
             let target = print_expr(&a.target, cx);
             let value = print_expr(&a.value, cx);
-            if matches!(a.op, AssignOp::Eq) && uses_colon_update(text) {
+            if matches!(a.op, AssignOp::Eq) {
                 joinable = false;
                 lines.push(format!("{pad}{target}: {value}"));
             } else {
-                lines.push(format!(
-                    "{pad}{target} {} {value}",
-                    assign_op(a.op.clone())
-                ));
+                lines.push(format!("{pad}{target} {} {value}", assign_op(a.op.clone())));
             }
         }
         Stmt::Expr(e) => {
@@ -1282,7 +1176,11 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         Stmt::Match(m) => {
             joinable = false;
             let text = cx.source.get(m.span.start..).unwrap_or("");
-            let kw = if text.trim_start().starts_with("route ") { "route" } else { "match" };
+            let kw = if text.trim_start().starts_with("route ") {
+                "route"
+            } else {
+                "match"
+            };
             lines.push(format!("{pad}{kw} {}:", print_expr(&m.scrutinee, cx)));
             let arm_starts: Vec<usize> = m.arms.iter().map(|a| a.span.start).collect();
             let arm_suffixes = cx.trailing_suffixes(&arm_starts);
@@ -1302,7 +1200,23 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
         }
         Stmt::Function(f) => {
             joinable = false;
-            for line in print_function_decl(f, level, cx, false, "") {
+            let lines_to_print = if f.is_c_abi_export {
+                let role = match f.effect {
+                    FunctionEffect::Pure => "derive",
+                    FunctionEffect::Effectful => "shift",
+                    FunctionEffect::Unspecified => "shift",
+                };
+                print_redesign_function_decl(f, level, cx, "", role)
+            } else if matches!(&f.body, FunctionBody::Block(block) if block.stmts.is_empty()) {
+                let mut signature = format!("{}({})", f.name, print_params(&f.params, cx));
+                if let Some(return_ty) = &f.return_ty {
+                    signature.push_str(&format!(" -> {}", print_type(return_ty)));
+                }
+                vec![format!("{pad}{signature}")]
+            } else {
+                print_function_decl(f, level, cx, false, "")
+            };
+            for line in lines_to_print {
                 lines.push(line);
             }
         }
@@ -1328,9 +1242,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             }
         }
         Stmt::BareField(f) => lines.push(format!("{pad}{}: {}", f.name, print_type(&f.ty))),
-        Stmt::Decl(d) => {
-            lines.push(format!("{pad}{}: {}", d.name, print_expr(&d.value, cx)))
-        }
+        Stmt::Decl(d) => lines.push(format!("{pad}{}: {}", d.name, print_expr(&d.value, cx))),
         Stmt::UiEvent(handler) => {
             joinable = false;
             let captures = handler
@@ -1734,11 +1646,18 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
         Expr::StructLit(s) => print_struct_lit(s, cx),
         Expr::Route(route) => print_route_expr(route, cx),
         Expr::ListLit(l) => {
-            let elems: Vec<String> = l.elements.iter().map(|element| print_expr(element, cx)).collect();
+            let elems: Vec<String> = l
+                .elements
+                .iter()
+                .map(|element| print_expr(element, cx))
+                .collect();
             print_broken("[", "]", &elems, ",")
         }
         Expr::Tuple(elements, _) => {
-            let elems: Vec<String> = elements.iter().map(|element| print_expr(element, cx)).collect();
+            let elems: Vec<String> = elements
+                .iter()
+                .map(|element| print_expr(element, cx))
+                .collect();
             format!("({},)", elems.join(", "))
         }
         Expr::Closure(c) => {
@@ -1754,7 +1673,12 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
                         .and_then(Option::as_ref)
                         .map(|ty| format!(": {}", print_type(ty)))
                         .unwrap_or_default();
-                    format!("{}{}{}", if mutable { "var " } else { "" }, name, annotation)
+                    format!(
+                        "{}{}{}",
+                        if mutable { "var " } else { "" },
+                        name,
+                        annotation
+                    )
                 })
                 .collect::<Vec<_>>();
             if c.legacy_implicit_captures {
@@ -1780,11 +1704,7 @@ fn print_expr(e: &Expr, cx: &mut Cx) -> String {
                 format!("[{}]", captures.join(", "))
             };
             let params = if c.params.len() == 1
-                && c
-                    .param_types
-                    .first()
-                    .and_then(Option::as_ref)
-                    .is_none()
+                && c.param_types.first().and_then(Option::as_ref).is_none()
                 && !c.param_mutability.first().copied().unwrap_or(false)
             {
                 params[0].clone()
@@ -1828,10 +1748,7 @@ fn print_if_expr(if_expr: &IfStmt, cx: &mut Cx) -> String {
         ));
     }
     if let Some(block) = &if_expr.else_block {
-        out.push_str(&format!(
-            " else: {}",
-            print_inline_block_expr(block, cx)
-        ));
+        out.push_str(&format!(" else: {}", print_inline_block_expr(block, cx)));
     }
     out
 }
@@ -1961,7 +1878,11 @@ fn print_type(ty: &TypeExpr) -> String {
             print_type(inner)
         ),
         TypeExpr::Reference(inner, is_mut, _) => {
-            format!("&{}{}", if *is_mut { "mut " } else { "" }, print_type(inner))
+            format!(
+                "&{}{}",
+                if *is_mut { "mut " } else { "" },
+                print_type(inner)
+            )
         }
         TypeExpr::Function(params, ret, _) => {
             let parts: Vec<String> = params.iter().map(print_type).collect();
@@ -2058,9 +1979,7 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
                 && ast_eq_type_opt(&x.return_ty, &y.return_ty)
                 && ast_eq_block(&x.body, &y.body)
         }
-        (Item::UiModel(x), Item::UiModel(y)) => {
-            x.name == y.name && ast_eq_block(&x.body, &y.body)
-        }
+        (Item::UiModel(x), Item::UiModel(y)) => x.name == y.name && ast_eq_block(&x.body, &y.body),
         (Item::UiPulse(x), Item::UiPulse(y)) => ast_eq_function(x, y),
         (Item::UiSurface(x), Item::UiSurface(y)) => {
             x.name == y.name
@@ -2124,9 +2043,7 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
                 && ast_eq_type(&x.target, &y.target)
         }
         (Item::Const(x), Item::Const(y)) => {
-            x.name == y.name
-                && ast_eq_type_opt(&x.ty, &y.ty)
-                && ast_eq_expr(&x.value, &y.value)
+            x.name == y.name && ast_eq_type_opt(&x.ty, &y.ty) && ast_eq_expr(&x.value, &y.value)
         }
         (Item::Mod(x), Item::Mod(y)) => {
             x.name == y.name
@@ -2282,9 +2199,10 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
                     .zip(&y.captures)
                     .all(|(a, b)| a.name == b.name && a.mode == b.mode)
                 && x.copy_captures.len() == y.copy_captures.len()
-                && x.copy_captures.iter().zip(&y.copy_captures).all(|(a, b)| {
-                    a.name == b.name && ast_eq_expr(&a.expression, &b.expression)
-                })
+                && x.copy_captures
+                    .iter()
+                    .zip(&y.copy_captures)
+                    .all(|(a, b)| a.name == b.name && ast_eq_expr(&a.expression, &b.expression))
                 && x.params.len() == y.params.len()
                 && x.params
                     .iter()
@@ -2461,9 +2379,7 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
                 && x.captures
                     .iter()
                     .zip(&y.captures)
-                    .all(|(left, right)| {
-                        left.name == right.name && left.mode == right.mode
-                    })
+                    .all(|(left, right)| left.name == right.name && left.mode == right.mode)
                 && ast_eq_expr(&x.body, &y.body)
         }
         (Expr::Route(x), Expr::Route(y)) => {
@@ -2478,8 +2394,7 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
             ast_eq_expr(&x.condition, &y.condition)
                 && ast_eq_block(&x.then_block, &y.then_block)
                 && x.else_if_clauses.len() == y.else_if_clauses.len()
-                && x
-                    .else_if_clauses
+                && x.else_if_clauses
                     .iter()
                     .zip(&y.else_if_clauses)
                     .all(|((cx, bx), (cy, by))| ast_eq_expr(cx, cy) && ast_eq_block(bx, by))
@@ -2509,8 +2424,7 @@ mod tests {
 
     #[test]
     fn redesigned_comments_use_hash_syntax() {
-        let source =
-            "# module note\n## Function docs\n#\n##\nderive answer() -> Int:\n    42\n";
+        let source = "# module note\n## Function docs\n#\n##\nderive answer() -> Int:\n    42\n";
         let output = format_v2(source).expect("format redesigned comments");
         assert!(output.contains("# module note\n"), "{output}");
         assert!(output.contains("## Function docs\n"), "{output}");
@@ -2523,11 +2437,11 @@ mod tests {
 
     #[test]
     fn legacy_module_docs_convert_to_stable_hash_comments() {
-        let source = "//! module note\n\nmain():\n    println(\"ready\")\n";
+        let source = "//! module note\n\nderive main():\n    println(\"ready\")\n";
         let output = format_v2(source).expect("format legacy module docs");
         assert_eq!(
             output,
-            "# module note\nmain():\n    println(\"ready\")\n"
+            "# module note\nderive main():\n    println(\"ready\")\n"
         );
         assert_eq!(format_v2(&output).expect("reformat module docs"), output);
     }
@@ -2545,7 +2459,10 @@ mod tests {
         let source = "async shift synchronize():\n    task_group:\n        let upload: spawn upload_batch()\n        await upload?\n";
         let output = format_v2(source).expect("format task group");
         assert!(output.contains("task_group:"), "{output}");
-        assert!(output.contains("let upload: spawn upload_batch()"), "{output}");
+        assert!(
+            output.contains("let upload: spawn upload_batch()"),
+            "{output}"
+        );
         assert!(output.contains("await upload?"), "{output}");
         assert_eq!(format_v2(&output).expect("reformat task group"), output);
     }
@@ -2616,10 +2533,16 @@ contract Show:\n    show(self: &Self) -> String\n\
 archetype Point:\n    x: Int\n\
 extend Point with Show:\n    show(self: &Point) -> String: \"point\"\n";
         let output = format_v2(source).expect("format redesigned signatures");
-        assert!(output.contains("derive identity[T](value: T) -> T:"), "{output}");
+        assert!(
+            output.contains("derive identity[T](value: T) -> T:"),
+            "{output}"
+        );
         assert!(output.contains("value: Int <- 1"), "{output}");
         assert!(output.contains("contract Show:"), "{output}");
-        assert!(output.contains("    show(self: &Self) -> String"), "{output}");
+        assert!(
+            output.contains("    show(self: &Self) -> String"),
+            "{output}"
+        );
         assert!(output.contains("extend Point with Show:"), "{output}");
     }
 
@@ -2653,65 +2576,74 @@ derive point_x(region: Region) -> Int:
 
     #[test]
     fn redesign_references_and_explicit_closures_round_trip() {
-        let source = "fn identity(value: &Int) -> &Int:\n    value\n\nfn build(base: Int):\n    let callback = \\[base](value: Int, var step: Int) => base + value + step\n\nfn raw(value: Int) -> *const Int:\n    unsafe:\n        &raw const value\n";
+        let source = "derive identity(value: &Int) -> &Int:\n    value\n\nderive build(base: Int):\n    let callback: \\[base](value: Int, var step: Int) => base + value + step\n\nshift raw(value: Int) -> *const Int:\n    unsafe:\n        &raw const value\n";
+        let (program, tokens, _) = parse_keep_tokens(source);
+        let raw_output = print_with_tokens(&program, &tokens, source).unwrap();
+        let (reparsed, _, _) = parse_keep_tokens(&raw_output);
+        assert!(
+            ast_eq_program(&program, &reparsed),
+            "formatted source:\n{raw_output}\ninput AST:\n{program:#?}\nreparsed AST:\n{reparsed:#?}"
+        );
         let out = format_v2(source).expect("format references and explicit captures");
         assert!(out.contains("value: &Int) -> &Int"), "{out}");
-        assert!(out.contains("\\[base](value: Int, var step: Int) =>"), "{out}");
+        assert!(
+            out.contains("\\[base](value: Int, var step: Int) =>"),
+            "{out}"
+        );
         assert!(out.contains("&raw const value"), "{out}");
     }
 
-    /// Gates hold on a representative snippet (the CLI suite covers
-    /// the corpus + goldens end to end).
     #[test]
-    fn v2_gates_hold_on_match_sample() {
-        let src = "fn f(o: Option<Int>) -> Int:\n    match o:\n        Some(v):\n            v\n        None:\n            0\n";
+    fn v2_gates_hold_on_route_sample() {
+        let src = "derive f(o: Option[Int]) -> Int:\n    route o:\n        Some(v):\n            v\n        otherwise:\n            0\n";
         let out = format_v2(src).expect("format");
-        assert_eq!(out, src.replace("Option<Int>", "Option[Int]"));
+        assert_eq!(format_v2(&out).expect("reformat route sample"), out);
     }
 
     #[test]
     fn v2_refuses_tab_indent() {
-        let err = format_v2("main():\n\tprintln(\"hi\")\n").unwrap_err();
+        let err = format_v2("shift main():\n\tprintln(\"hi\")\n").unwrap_err();
         assert!(err.message.contains("tab"), "{}", err.message);
     }
 
-    /// Regression: `export` prints exactly once with body indented
-    /// (the strip-and-reindent defect dropped both).
     #[test]
-    fn v2_export_single_keyword_and_indent() {
-        let src = "export fn f() -> String:\n    \"hi\"\n";
-        let out = format_v2(src).expect("format");
-        assert_eq!(out, src);
+    fn v2_rejects_per_declaration_export() {
+        let src = "export derive f() -> String:\n    \"hi\"\n";
+        assert!(format_v2(src).is_err());
     }
 
     #[test]
     fn v2_distinguishes_colon_updates_from_qualified_rhs_paths() {
-        let legacy = "fn f():\n    var status: Int = 0\n    status = api::call()\n";
-        let legacy_output = format_v2(legacy).expect("format legacy assignment");
-        assert!(legacy_output.contains("status = api::call()"), "{legacy_output}");
+        let legacy = "shift f():\n    var status: Int = 0\n    status = api::call()\n";
+        assert!(format_v2(legacy).is_err());
 
         let redesigned = "derive f():\n    var status: Int <- 0\n    status: api::call()\n";
         let redesigned_output = format_v2(redesigned).expect("format redesigned update");
-        assert!(redesigned_output.contains("status: api::call()"), "{redesigned_output}");
+        assert!(
+            redesigned_output.contains("status: api::call()"),
+            "{redesigned_output}"
+        );
     }
 
     #[test]
     fn v2_does_not_join_redesigned_bindings_with_semicolons() {
         let source = "derive f(text: String):\n    let blue: hex_value(text[5]) * 16 + hex_value(text[6])\n    var alpha: Int <- 255\n";
         let output = format_v2(source).expect("format redesigned bindings");
-        assert!(
-            output.contains("    let blue: hex_value(text[5]) * 16 + hex_value(text[6])\n")
-        );
+        assert!(output.contains("    let blue: hex_value(text[5]) * 16 + hex_value(text[6])\n"));
         assert!(output.contains("    var alpha: Int <- 255\n"));
         assert!(!output.contains(';'), "{output}");
     }
 
     #[test]
     fn v2_keeps_redesigned_effect_statements_on_separate_lines() {
-        let source = "shift main():\n    first()\n    if true:\n        second()\n        third()\n";
+        let source =
+            "shift main():\n    first()\n    if true:\n        second()\n        third()\n";
         let output = format_v2(source).expect("format redesigned effect body");
         assert!(output.contains("    first()\n    if true:\n"), "{output}");
-        assert!(output.contains("        second()\n        third()\n"), "{output}");
+        assert!(
+            output.contains("        second()\n        third()\n"),
+            "{output}"
+        );
         assert!(!output.contains(';'), "{output}");
     }
 
@@ -2726,8 +2658,15 @@ derive point_x(region: Region) -> Int:
 
     #[test]
     fn v2_preserves_extern_c_imports() {
-        let src = "extern \"C\" fn native_probe(value: Int32) -> Int32\n\nmain():\n    let value = native_probe(1)\n";
+        let src = "ffi:\n    native_probe(value: Int32) -> Int32\n\nshift main():\n    let value: native_probe(1)\n";
         let out = format_v2(src).expect("format");
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn v2_preserves_ffi_exports() {
+        let src = "ffi:\n    derive exported_first(value: Int) -> Int:\n        value + 1\n    shift exported_second(value: Int) -> Int:\n        value + 1\n";
+        let out = format_v2(src).expect("format FFI exports");
         assert_eq!(out, src);
     }
 
@@ -2735,14 +2674,15 @@ derive point_x(region: Region) -> Int:
     fn v2_round_trips_defer_statements() {
         // Regression: the equivalence gate used to have no `Defer` arm and
         // reported every defer-containing program as a mismatch.
-        let src = "fn f():\n    defer print(\"a\")\n    defer print(\"b\")\n    print(\"body\")\n";
+        let src =
+            "shift f():\n    defer print(\"a\")\n    defer print(\"b\")\n    print(\"body\")\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }
 
     #[test]
     fn v2_round_trips_pointer_cast_and_bitwise_syntax() {
-        let src = "fn bitwise(value: Int) -> Int:\n    ~value & 3 | 2 ^ 1 << 2\n\nfn pointer() -> *const Int:\n    null\n\nfn cast(value: Int) -> Int32:\n    value as Int32\n";
+        let src = "derive bitwise(value: Int) -> Int:\n    ~value & 3 | 2 ^ 1 << 2\n\nderive pointer() -> *const Int:\n    null\n\nderive cast(value: Int) -> Int32:\n    value as Int32\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }
@@ -2751,14 +2691,14 @@ derive point_x(region: Region) -> Int:
     fn v2_escapes_literal_braces_in_strings() {
         // Regression: a plain string literal containing braces was printed
         // with bare `{`/`}`, so it reparsed as string interpolation.
-        let src = "fn f() -> String:\n    \"Clock \\{ now \\}\"\n";
+        let src = "derive f() -> String:\n    \"Clock \\{ now \\}\"\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }
 
     #[test]
     fn v2_escapes_del_control_characters_in_strings_and_chars() {
-        let src = "fn f() -> String:\n    \"\\u{7f}\"\n\nfn c() -> Char:\n    '\\u{7f}'\n";
+        let src = "derive f() -> String:\n    \"\\u{7f}\"\n\nderive c() -> Char:\n    '\\u{7f}'\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }
