@@ -762,6 +762,158 @@ export extern "C" fn noctivue_rt_closure_release(handle: Int):
         current = rd(current + 24)
     fail("noctivue: ", "closure_release: invalid closure handle", 1 as Int32)
 
+// Ordered map/set registry. Map: [key_kind, comparator, count, next, entries].
+// Entry: [key, value, next]. Maps preserve insertion order.
+fn ordered_head() -> Int:
+    globals() + 296
+
+fn ordered_find(handle: Int) -> Int:
+    var map = rd(ordered_head())
+    while map != 0:
+        if map == handle:
+            return map
+        map = rd(map + 24)
+    0
+
+fn ordered_compare(map: Int, left: Int, right: Int) -> Int:
+    let kind = rd(map)
+    if kind == 0:
+        if left < right:
+            return 0 - 1
+        if left > right:
+            return 1
+        return 0
+    if kind == 1:
+        let ul = left as UInt64
+        let ur = right as UInt64
+        if ul < ur:
+            return 0 - 1
+        if ul > ur:
+            return 1
+        return 0
+    if kind == 2:
+        if left == right:
+            return 0
+        if left == 0:
+            return 0 - 1
+        return 1
+    if kind == 3:
+        if left < right:
+            return 0 - 1
+        if left > right:
+            return 1
+        return 0
+    if kind == 4:
+        return noctivue_rt_string_eq(left, right) - 1
+    if kind == 5:
+        0
+    else:
+        trap("ordered collection custom Ord comparator is not implemented")
+        0
+
+fn ordered_entry_find(map: Int, key: Int) -> Int:
+    var entry = rd(map + 32)
+    while entry != 0:
+        if ordered_compare(map, rd(entry), key) == 0:
+            return entry
+        entry = rd(entry + 16)
+    0
+
+export extern "C" fn noctivue_rt_ordered_map_op(op: Int, handle: Int, key: Int, value: Int, index: Int, comparator: Int, key_kind: Int) -> Int:
+    if op == 0:
+        if key_kind > 5:
+            trap("ordered collection key type has no Noctivue Ord implementation")
+        let map = mem_new(40)
+        wr(map, key_kind)
+        wr(map + 8, comparator)
+        wr(map + 16, 0)
+        wr(map + 24, rd(ordered_head()))
+        wr(map + 32, 0)
+        wr(ordered_head(), map)
+        return map
+
+    let map = ordered_find(handle)
+    if map == 0:
+        trap("ordered collection handle is released or invalid")
+
+    if op == 1:
+        return rd(map + 16)
+
+    if op == 2:
+        let entry = ordered_entry_find(map, key)
+        if entry != 0:
+            wr(entry + 8, value)
+            return 0
+        let entry = mem_new(24)
+        wr(entry, key)
+        wr(entry + 8, value)
+        wr(entry + 16, 0)
+        var tail = rd(map + 32)
+        if tail == 0:
+            wr(map + 32, entry)
+        else:
+            while rd(tail + 16) != 0:
+                tail = rd(tail + 16)
+            wr(tail + 16, entry)
+        wr(map + 16, rd(map + 16) + 1)
+        return 1
+
+    if op == 3:
+        if ordered_entry_find(map, key) != 0:
+            return 1
+        return 0
+
+    if op == 4:
+        let entry = ordered_entry_find(map, key)
+        if entry != 0:
+            return rd(entry + 8)
+        return value
+
+    if op == 5:
+        var previous = map + 32
+        var entry = rd(previous)
+        while entry != 0:
+            if ordered_compare(map, rd(entry), key) == 0:
+                wr(previous, rd(entry + 16))
+                mem_free(entry)
+                wr(map + 16, rd(map + 16) - 1)
+                return 1
+            previous = entry + 16
+            entry = rd(entry + 16)
+        return 0
+
+    if op == 6 || op == 7:
+        if index < 0 || index >= rd(map + 16):
+            trap("ordered collection index is out of bounds")
+        var entry = rd(map + 32)
+        var i = 0
+        while i < index:
+            entry = rd(entry + 16)
+            i += 1
+        if op == 6:
+            return rd(entry)
+        return rd(entry + 8)
+
+    if op == 8:
+        var previous = ordered_head()
+        var current = rd(previous)
+        while current != 0:
+            if current == map:
+                wr(previous, rd(current + 24))
+                var entry = rd(map + 32)
+                while entry != 0:
+                    let next = rd(entry + 16)
+                    mem_free(entry)
+                    entry = next
+                mem_free(map)
+                return 0
+            previous = current
+            current = rd(current + 24)
+        trap("ordered collection handle is released or invalid")
+
+    trap("invalid ordered collection operation")
+    0
+
 // Static table: (count, capacity, entries of (id, value)).
 fn static_table() -> Int:
     let g = globals()

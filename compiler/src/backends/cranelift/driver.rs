@@ -444,7 +444,6 @@ fn validate_noctivue_module(module: &NirModule) -> Result<(), CompileError> {
         for block in &function.blocks {
             for instruction in &block.instrs {
                 let unavailable = match instruction {
-                    Instr::OrderedCollection { .. } => Some(NOCTIVUE_RT_ORDERED_MAP_OP),
                     Instr::ProcessArgs { .. } => Some(NOCTIVUE_RT_ARGS),
                     Instr::FsRead { .. }
                     | Instr::FsWrite { .. }

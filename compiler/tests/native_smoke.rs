@@ -534,6 +534,42 @@ main():
             "missing closure runtime import {name}"
         );
     }
+
+}
+
+#[test]
+fn noctivue_profile_accepts_ordered_collections() {
+    let source = r#"
+main():
+    let map: OrderedMap[Int, Int] = ordered_map_new_builtin()
+    ordered_map_insert_builtin(map, 7, 70)
+    ordered_map_insert_builtin(map, 3, 30)
+    ordered_map_insert_builtin(map, 7, 71)
+    let length = ordered_map_len_builtin(map)
+    let first_key = ordered_map_key_at_builtin(map, 0)
+    let first_value = ordered_map_value_at_builtin(map, 0)
+    ordered_map_remove_builtin(map, 3)
+    ordered_map_release_builtin(map)
+    0
+"#;
+    let nir = lower_test_source("noctivue-ordered-map", source);
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
+        ..BackendOptions::default()
+    };
+    let bytes =
+        compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+            .expect("ordered collections should compile in the Noctivue profile");
+    let file = object::File::parse(bytes.as_slice()).expect("parse emitted COFF object");
+    let names = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        names.contains("noctivue_rt_ordered_map_op"),
+        "missing ordered collection runtime import"
+    );
 }
 
 #[test]
