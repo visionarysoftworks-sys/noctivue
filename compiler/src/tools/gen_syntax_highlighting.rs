@@ -98,18 +98,28 @@ fn main() {
     // 6. Operators and punctuation, longest first (guaranteed by the table).
     for op in meta::operators() {
         let escaped = regex::escape(op);
-        let scope = if [
-            "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!",
-        ]
-        .contains(op)
-        {
+        let scope = if ["=", "+=", "-=", "*=", "/=", "%="].contains(op) {
+            "invalid.illegal.legacy.noctivue"
+        } else if ["+", "-", "*", "/", "%"].contains(op) {
             "keyword.operator.arithmetic.noctivue"
-        } else if ["=", "+=", "-=", "*=", "/=", "%="].contains(op) {
-            "keyword.operator.assignment.noctivue"
+        } else if ["==", "!=", "<", "<=", ">", ">="].contains(op) {
+            "keyword.operator.comparison.noctivue"
+        } else if ["&&", "||", "!"].contains(op) {
+            "keyword.operator.logical.noctivue"
+        } else if *op == "<-" {
+            "keyword.operator.initialization.noctivue"
+        } else if *op == "|>" {
+            "keyword.operator.pipeline.noctivue"
+        } else if *op == "??" {
+            "keyword.operator.coalescing.noctivue"
+        } else if *op == "?" {
+            "keyword.operator.propagation.noctivue"
+        } else if *op == "=>" {
+            "keyword.operator.closure.noctivue"
+        } else if *op == "::" {
+            "keyword.operator.namespace.noctivue"
         } else if ["..", "..="].contains(op) {
             "keyword.operator.range.noctivue"
-        } else if ["?", "??"].contains(op) {
-            "keyword.operator.optional.noctivue"
         } else if *op == "->" {
             "keyword.operator.arrow.noctivue"
         } else {

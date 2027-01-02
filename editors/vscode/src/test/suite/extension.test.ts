@@ -78,6 +78,26 @@ suite('Noctivue extension', () => {
     ]) {
       assert.ok(matches.some((match) => match?.includes(`\\b${word}\\b`)), `${word} is not highlighted`);
     }
+    const redesignedScopes: Record<string, string> = {
+      derive: 'keyword.declaration.function.pure.noctivue',
+      alias: 'keyword.declaration.alias.noctivue',
+      archetype: 'keyword.declaration.type.product.noctivue',
+      contract: 'keyword.declaration.contract.noctivue',
+      extend: 'keyword.declaration.extension.noctivue',
+      ffi: 'keyword.declaration.ffi.noctivue',
+      layout: 'keyword.modifier.layout.noctivue',
+      otherwise: 'keyword.control.otherwise.noctivue',
+      private: 'keyword.modifier.visibility.noctivue',
+      route: 'keyword.control.route.noctivue',
+      shift: 'keyword.declaration.function.effect.noctivue',
+      state: 'keyword.declaration.type.sum.noctivue',
+      task_group: 'keyword.control.concurrent.noctivue'
+    };
+    for (const [word, scope] of Object.entries(redesignedScopes)) {
+      const pattern = grammar.patterns.find((entry) => entry.match === `\\b${word}\\b`);
+      assert.strictEqual(pattern?.name, scope, `${word} should have a role-specific syntax token`);
+    }
+
     for (const word of [
       'enum',
       'export',
@@ -95,6 +115,21 @@ suite('Noctivue extension', () => {
         'invalid.illegal.legacy.noctivue',
         `${word} should be highlighted as removed syntax`
       );
+    }
+
+    const operatorScopes: Array<[string, string]> = [
+      ['<\\-', 'keyword.operator.initialization.noctivue'],
+      ['\\|>', 'keyword.operator.pipeline.noctivue'],
+      ['\\?\\?', 'keyword.operator.coalescing.noctivue'],
+      ['\\?', 'keyword.operator.propagation.noctivue'],
+      ['=>', 'keyword.operator.closure.noctivue'],
+      ['::', 'keyword.operator.namespace.noctivue'],
+      ['=', 'invalid.illegal.legacy.noctivue'],
+      ['\\+=', 'invalid.illegal.legacy.noctivue']
+    ];
+    for (const [operator, scope] of operatorScopes) {
+      const pattern = grammar.patterns.find((entry) => entry.match === operator);
+      assert.strictEqual(pattern?.name, scope, `${operator} should have its own syntax token`);
     }
 
     const themePath = path.join(

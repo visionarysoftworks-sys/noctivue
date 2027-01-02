@@ -41,6 +41,9 @@ impl Keyword {
     pub fn textmate_scope(&self) -> &'static str {
         match self.group {
             KeywordGroup::Core => "keyword.control.noctivue",
+            KeywordGroup::Type if self.text == "derive" => {
+                "keyword.declaration.function.pure.noctivue"
+            }
             KeywordGroup::Type => "keyword.other.noctivue",
             KeywordGroup::Memory => "keyword.other.memory.noctivue",
             KeywordGroup::Reserved => "keyword.other.reserved.noctivue",
@@ -60,18 +63,18 @@ pub struct ContextualForm {
 }
 
 const CONTEXTUAL_FORMS: &[ContextualForm] = &[
-    ContextualForm { text: "alias", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "archetype", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "contract", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "extend", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "ffi", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "layout", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "otherwise", textmate_scope: "keyword.control.noctivue" },
-    ContextualForm { text: "private", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "route", textmate_scope: "keyword.control.noctivue" },
-    ContextualForm { text: "shift", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "state", textmate_scope: "keyword.declaration.noctivue" },
-    ContextualForm { text: "task_group", textmate_scope: "keyword.control.noctivue" },
+    ContextualForm { text: "alias", textmate_scope: "keyword.declaration.alias.noctivue" },
+    ContextualForm { text: "archetype", textmate_scope: "keyword.declaration.type.product.noctivue" },
+    ContextualForm { text: "contract", textmate_scope: "keyword.declaration.contract.noctivue" },
+    ContextualForm { text: "extend", textmate_scope: "keyword.declaration.extension.noctivue" },
+    ContextualForm { text: "ffi", textmate_scope: "keyword.declaration.ffi.noctivue" },
+    ContextualForm { text: "layout", textmate_scope: "keyword.modifier.layout.noctivue" },
+    ContextualForm { text: "otherwise", textmate_scope: "keyword.control.otherwise.noctivue" },
+    ContextualForm { text: "private", textmate_scope: "keyword.modifier.visibility.noctivue" },
+    ContextualForm { text: "route", textmate_scope: "keyword.control.route.noctivue" },
+    ContextualForm { text: "shift", textmate_scope: "keyword.declaration.function.effect.noctivue" },
+    ContextualForm { text: "state", textmate_scope: "keyword.declaration.type.sum.noctivue" },
+    ContextualForm { text: "task_group", textmate_scope: "keyword.control.concurrent.noctivue" },
 ];
 
 /// Contextual language forms; unlike [`keywords`], these are not lexer
@@ -218,6 +221,40 @@ mod tests {
                 keyword.textmate_scope(),
                 "invalid.illegal.legacy.noctivue",
                 "{spelling}"
+            );
+        }
+
+        #[test]
+        fn redesigned_words_have_role_specific_scopes() {
+            let expected = [
+                ("alias", "keyword.declaration.alias.noctivue"),
+                ("archetype", "keyword.declaration.type.product.noctivue"),
+                ("contract", "keyword.declaration.contract.noctivue"),
+                ("extend", "keyword.declaration.extension.noctivue"),
+                ("ffi", "keyword.declaration.ffi.noctivue"),
+                ("layout", "keyword.modifier.layout.noctivue"),
+                ("otherwise", "keyword.control.otherwise.noctivue"),
+                ("private", "keyword.modifier.visibility.noctivue"),
+                ("route", "keyword.control.route.noctivue"),
+                ("shift", "keyword.declaration.function.effect.noctivue"),
+                ("state", "keyword.declaration.type.sum.noctivue"),
+                ("task_group", "keyword.control.concurrent.noctivue"),
+            ];
+            for (text, scope) in expected {
+                let form = contextual_forms()
+                    .iter()
+                    .find(|form| form.text == text)
+                    .expect("redesigned contextual spelling");
+                assert_eq!(form.textmate_scope, scope, "{text}");
+            }
+
+            let derive = keywords()
+                .iter()
+                .find(|keyword| keyword.text == "derive")
+                .expect("derive keyword");
+            assert_eq!(
+                derive.textmate_scope(),
+                "keyword.declaration.function.pure.noctivue"
             );
         }
     }

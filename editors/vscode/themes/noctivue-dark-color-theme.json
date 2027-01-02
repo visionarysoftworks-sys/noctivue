@@ -167,15 +167,6 @@
       }
     },
     {
-      "name": "Redesign declaration keywords",
-      "scope": [
-        "keyword.declaration.noctivue"
-      ],
-      "settings": {
-        "foreground": "#f472b6"
-      }
-    },
-    {
       "name": "Declaration and type keywords",
       "scope": [
         "keyword.other.noctivue"
@@ -201,6 +192,126 @@
       "settings": {
         "foreground": "#f78c6c",
         "fontStyle": "italic"
+      }
+    },
+    {
+      "name": "Pure function declaration",
+      "scope": [
+        "keyword.declaration.function.pure.noctivue"
+      ],
+      "settings": {
+        "foreground": "#a78bfa",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Effectful function declaration",
+      "scope": [
+        "keyword.declaration.function.effect.noctivue"
+      ],
+      "settings": {
+        "foreground": "#f472b6",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Product type declaration",
+      "scope": [
+        "keyword.declaration.type.product.noctivue"
+      ],
+      "settings": {
+        "foreground": "#2dd4bf",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Sum type declaration",
+      "scope": [
+        "keyword.declaration.type.sum.noctivue"
+      ],
+      "settings": {
+        "foreground": "#ffb454",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Contract declaration",
+      "scope": [
+        "keyword.declaration.contract.noctivue"
+      ],
+      "settings": {
+        "foreground": "#61afef",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Extension declaration",
+      "scope": [
+        "keyword.declaration.extension.noctivue"
+      ],
+      "settings": {
+        "foreground": "#e879f9",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Alias declaration",
+      "scope": [
+        "keyword.declaration.alias.noctivue"
+      ],
+      "settings": {
+        "foreground": "#9ece6a",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "FFI declaration",
+      "scope": [
+        "keyword.declaration.ffi.noctivue"
+      ],
+      "settings": {
+        "foreground": "#ff9e64",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Visibility and layout modifiers",
+      "scope": [
+        "keyword.modifier"
+      ],
+      "settings": {
+        "foreground": "#38bdf8",
+        "fontStyle": "italic"
+      }
+    },
+    {
+      "name": "Route control",
+      "scope": [
+        "keyword.control.route.noctivue"
+      ],
+      "settings": {
+        "foreground": "#c792ea",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Route fallback",
+      "scope": [
+        "keyword.control.otherwise.noctivue"
+      ],
+      "settings": {
+        "foreground": "#ff5c77",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Concurrency scope",
+      "scope": [
+        "keyword.control.concurrent.noctivue"
+      ],
+      "settings": {
+        "foreground": "#f78c6c",
+        "fontStyle": "bold"
       }
     },
     {
@@ -281,12 +392,62 @@
       "scope": [
         "keyword.operator.range.noctivue",
         "keyword.operator.arithmetic.noctivue",
-        "keyword.operator.assignment.noctivue",
-        "keyword.operator.optional.noctivue",
+        "keyword.operator.comparison.noctivue",
+        "keyword.operator.logical.noctivue",
         "keyword.operator.arrow.noctivue"
       ],
       "settings": {
         "foreground": "#56b6c2"
+      }
+    },
+    {
+      "name": "Typed initialization operator",
+      "scope": [
+        "keyword.operator.initialization.noctivue"
+      ],
+      "settings": {
+        "foreground": "#e879f9",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Pipeline operator",
+      "scope": [
+        "keyword.operator.pipeline.noctivue"
+      ],
+      "settings": {
+        "foreground": "#2dd4bf",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Optional and propagation operators",
+      "scope": [
+        "keyword.operator.coalescing.noctivue",
+        "keyword.operator.propagation.noctivue"
+      ],
+      "settings": {
+        "foreground": "#ffb454",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Closure operator",
+      "scope": [
+        "keyword.operator.closure.noctivue"
+      ],
+      "settings": {
+        "foreground": "#61afef",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "name": "Namespace qualifier",
+      "scope": [
+        "keyword.operator.namespace.noctivue"
+      ],
+      "settings": {
+        "foreground": "#ffb454"
       }
     },
     {

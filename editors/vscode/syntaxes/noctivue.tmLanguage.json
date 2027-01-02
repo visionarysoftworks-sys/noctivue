@@ -157,7 +157,7 @@
       "match": "\\bwhile\\b"
     },
     {
-      "name": "keyword.other.noctivue",
+      "name": "keyword.declaration.function.pure.noctivue",
       "match": "\\bderive\\b"
     },
     {
@@ -273,51 +273,51 @@
       "match": "\\bfalse\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.declaration.alias.noctivue",
       "match": "\\balias\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.declaration.type.product.noctivue",
       "match": "\\barchetype\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.declaration.contract.noctivue",
       "match": "\\bcontract\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.declaration.extension.noctivue",
       "match": "\\bextend\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.declaration.ffi.noctivue",
       "match": "\\bffi\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.modifier.layout.noctivue",
       "match": "\\blayout\\b"
     },
     {
-      "name": "keyword.control.noctivue",
+      "name": "keyword.control.otherwise.noctivue",
       "match": "\\botherwise\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.modifier.visibility.noctivue",
       "match": "\\bprivate\\b"
     },
     {
-      "name": "keyword.control.noctivue",
+      "name": "keyword.control.route.noctivue",
       "match": "\\broute\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.declaration.function.effect.noctivue",
       "match": "\\bshift\\b"
     },
     {
-      "name": "keyword.declaration.noctivue",
+      "name": "keyword.declaration.type.sum.noctivue",
       "match": "\\bstate\\b"
     },
     {
-      "name": "keyword.control.noctivue",
+      "name": "keyword.control.concurrent.noctivue",
       "match": "\\btask_group\\b"
     },
     {
@@ -329,23 +329,23 @@
       "match": "\\.\\.="
     },
     {
-      "name": "punctuation.separator.noctivue",
+      "name": "keyword.operator.initialization.noctivue",
       "match": "\\.\\.\\."
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.comparison.noctivue",
       "match": "=="
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.comparison.noctivue",
       "match": "!="
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.comparison.noctivue",
       "match": "<="
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.comparison.noctivue",
       "match": ">="
     },
     {
@@ -357,31 +357,31 @@
       "match": ">>"
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.logical.noctivue",
       "match": "\\&\\&"
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.logical.noctivue",
       "match": "\\|\\|"
     },
     {
-      "name": "keyword.operator.assignment.noctivue",
+      "name": "invalid.illegal.legacy.noctivue",
       "match": "\\+="
     },
     {
-      "name": "keyword.operator.assignment.noctivue",
+      "name": "invalid.illegal.legacy.noctivue",
       "match": "\\-="
     },
     {
-      "name": "keyword.operator.assignment.noctivue",
+      "name": "invalid.illegal.legacy.noctivue",
       "match": "\\*="
     },
     {
-      "name": "keyword.operator.assignment.noctivue",
+      "name": "invalid.illegal.legacy.noctivue",
       "match": "/="
     },
     {
-      "name": "keyword.operator.assignment.noctivue",
+      "name": "invalid.illegal.legacy.noctivue",
       "match": "%="
     },
     {
@@ -389,19 +389,19 @@
       "match": "\\.\\."
     },
     {
-      "name": "keyword.operator.optional.noctivue",
+      "name": "keyword.operator.coalescing.noctivue",
       "match": "\\?\\?"
     },
     {
-      "name": "punctuation.separator.noctivue",
+      "name": "keyword.operator.initialization.noctivue",
       "match": "<\\-"
     },
     {
-      "name": "punctuation.separator.noctivue",
+      "name": "keyword.operator.pipeline.noctivue",
       "match": "\\|>"
     },
     {
-      "name": "punctuation.separator.noctivue",
+      "name": "keyword.operator.closure.noctivue",
       "match": "=>"
     },
     {
@@ -409,11 +409,11 @@
       "match": "\\->"
     },
     {
-      "name": "punctuation.separator.noctivue",
+      "name": "keyword.operator.namespace.noctivue",
       "match": "::"
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.comparison.noctivue",
       "match": "\\+"
     },
     {
@@ -433,23 +433,23 @@
       "match": "%"
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.comparison.noctivue",
       "match": "<"
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.comparison.noctivue",
       "match": ">"
     },
     {
-      "name": "keyword.operator.arithmetic.noctivue",
+      "name": "keyword.operator.logical.noctivue",
       "match": "!"
     },
     {
-      "name": "keyword.operator.assignment.noctivue",
+      "name": "invalid.illegal.legacy.noctivue",
       "match": "="
     },
     {
-      "name": "keyword.operator.optional.noctivue",
+      "name": "keyword.operator.propagation.noctivue",
       "match": "\\?"
     },
     {
