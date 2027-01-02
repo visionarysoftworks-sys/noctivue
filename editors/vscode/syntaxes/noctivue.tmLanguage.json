@@ -329,7 +329,7 @@
       "match": "\\.\\.="
     },
     {
-      "name": "keyword.operator.initialization.noctivue",
+      "name": "punctuation.separator.noctivue",
       "match": "\\.\\.\\."
     },
     {
