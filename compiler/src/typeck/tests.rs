@@ -1842,7 +1842,7 @@ fn typeck_double_parsed_uses_try() {
 #[test]
 fn typeck_e0200_emitted_on_mismatch() {
     let src = r#"
-fn wrong(x: Int) -> String:
+derive wrong(x: Int) -> String:
     x
 "#;
     let mut sink = DiagnosticSink::new();
@@ -1866,8 +1866,8 @@ fn wrong(x: Int) -> String:
 #[test]
 fn typeck_e0201_emitted_on_unknown_ident() {
     let src = r#"
-fn use_unknown() -> Int:
-    let x = does_not_exist
+derive use_unknown() -> Int:
+    let x: does_not_exist
     x
 "#;
     let mut sink = DiagnosticSink::new();
@@ -1885,7 +1885,7 @@ fn use_unknown() -> Int:
 
 #[test]
 fn typeck_e0201_suggests_a_unique_one_edit_local_name() {
-    let src = "fn main():\n    let value = 1\n    print(valu)\n";
+    let src = "shift main():\n    let value: 1\n    print(valu)\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -1907,7 +1907,7 @@ fn typeck_e0201_suggests_a_unique_one_edit_local_name() {
 
 #[test]
 fn typeck_e0201_omits_ambiguous_typo_suggestions() {
-    let src = "fn main():\n    let cat = 1\n    let car = 2\n    print(cab)\n";
+    let src = "shift main():\n    let cat: 1\n    let car: 2\n    print(cab)\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -1930,7 +1930,7 @@ fn typeck_e0201_omits_ambiguous_typo_suggestions() {
 #[test]
 fn typeck_e0203_try_on_int() {
     let src = r#"
-fn bad_try(x: Int) -> Int:
+shift bad_try(x: Int) -> Int:
     x?
 "#;
     let mut sink = DiagnosticSink::new();
@@ -1951,7 +1951,7 @@ fn bad_try(x: Int) -> Int:
 #[test]
 fn typeck_e0205_break_outside_loop() {
     let src = r#"
-main():
+shift main():
     break
 "#;
     let mut sink = DiagnosticSink::new();
@@ -1970,7 +1970,7 @@ main():
 #[test]
 fn typeck_break_inside_loop_no_error() {
     let src = r#"
-main():
+shift main():
     loop:
         break
 "#;
