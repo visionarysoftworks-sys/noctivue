@@ -2132,7 +2132,7 @@ fn differential_three_way_while_loop_with_break() {
 fn differential_three_way_sleep_ok() {
     let (_run, _run_vm, native) = check_three_way(
         "diff3_sleep_ok",
-        "fn main():\n    sleep_builtin(0)\n    sleep_builtin(5)\n    print(\"slept\")\n",
+        "fn main(world: World):\n    sleep_builtin(world, 0)\n    sleep_builtin(world, 5)\n    print(\"slept\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_sleep_ok] exit");
     assert_eq!(
@@ -2149,7 +2149,7 @@ fn differential_three_way_sleep_negative_traps() {
     // backend (`error: [E1002] panic:` / `VM error:` / `noctivue:`).
     let (run, run_vm, native) = check_three_way(
         "diff3_sleep_neg",
-        "fn main():\n    sleep_builtin(0 - 1)\n    print(\"unreached\")\n",
+        "fn main(world: World):\n    sleep_builtin(world, 0 - 1)\n    print(\"unreached\")\n",
     );
     assert_eq!(run.status.code(), Some(1), "[diff3_sleep_neg] run exit");
     for (label, out) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
@@ -2242,7 +2242,7 @@ fn differential_three_way_http_register_shutdown() {
     // are ignored, never errors) — identical on all three paths.
     let (_run, _run_vm, native) = check_three_way(
         "diff3_http_reg_shutdown",
-        "fn main():\n    http_server_register_route(1, \"GET\", \"/hi\", \"h\")\n    http_server_shutdown(1)\n    print(\"routes-ok\")\n",
+        "fn main(world: World):\n    http_server_register_route(world, 1, \"GET\", \"/hi\", \"h\")\n    http_server_shutdown(world, 1)\n    print(\"routes-ok\")\n",
     );
     assert_eq!(
         native.status.code(),
