@@ -15,6 +15,29 @@ use crate::resolver::resolve;
 use crate::typeck::typecheck;
 use std::path::{Path, PathBuf};
 
+fn unwrapped_item(mut item: &Item) -> &Item {
+    loop {
+        match item {
+            Item::Export(inner) | Item::Public(inner) | Item::Private(inner) => {
+                item = inner.as_ref();
+            }
+            _ => return item,
+        }
+    }
+}
+
+fn function_prefix(function: &crate::ast::FunctionDecl) -> &'static str {
+    if function.is_async {
+        "async shift"
+    } else {
+        match function.effect {
+            crate::ast::FunctionEffect::Pure => "derive",
+            crate::ast::FunctionEffect::Effectful => "shift",
+            crate::ast::FunctionEffect::Unspecified => "function",
+        }
+    }
+}
+
 /// Result of analyzing a single source file.
 #[derive(Debug, Clone)]
 pub struct AnalysisResult {
@@ -307,10 +330,7 @@ impl LinePosition {
 pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
     let mut defs = Vec::new();
     for item in &resolved.items {
-        let item = match item {
-            Item::Public(inner) | Item::Private(inner) => inner.as_ref(),
-            other => other,
-        };
+        let item = unwrapped_item(item);
         match item {
             Item::Struct(s) => defs.push(Definition {
                 name: s.name.clone(),
@@ -322,7 +342,7 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
                 name: f.name.clone(),
                 kind: DefinitionKind::Function,
                 span: f.span.clone(),
-                detail: format!("fn {}(...)", f.name),
+                detail: format!("{} {}(...)", function_prefix(f), f.name),
             }),
             // Pre-expansion only (the resolver consumes derives);
             // reachable via parse-only tooling.
@@ -579,10 +599,7 @@ pub fn find_item_span(program: &Program, name: &str) -> Option<(DefinitionKind, 
         // item for lookup purposes. Without this every cross-file lookup
         // (goto and hover alike) went blind on exactly the items a
         // dependency exists to provide.
-        let item = match item {
-            Item::Export(inner) => inner.as_ref(),
-            other => other,
-        };
+        let item = unwrapped_item(item);
         match item {
             Item::Struct(s) if s.name == name => {
                 return Some((
@@ -595,7 +612,7 @@ pub fn find_item_span(program: &Program, name: &str) -> Option<(DefinitionKind, 
                 return Some((
                     DefinitionKind::Function,
                     f.span.clone(),
-                    format!("fn {}(...)", f.name),
+                    format!("{} {}(...)", function_prefix(f), f.name),
                 ))
             }
             Item::Task(t) if t.name == name => {
@@ -878,7 +895,7 @@ pub fn find_trait_context(
 ) -> Option<(String, Option<String>)> {
     let offset = position_to_byte_offset(source, position);
     for item in &resolved.items {
-        match item {
+        match unwrapped_item(item) {
             Item::Trait(t) => {
                 if t.name == ident {
                     return Some((t.name.clone(), None));
@@ -909,7 +926,7 @@ pub fn find_trait_context(
     // Bare method name owned by exactly one trait (method use site).
     let mut owners = Vec::new();
     for item in &resolved.items {
-        if let Item::Trait(t) = item {
+        if let Item::Trait(t) = unwrapped_item(item) {
             if t.members.iter().any(|m| m.name == ident) {
                 owners.push(t.name.clone());
             }
@@ -931,7 +948,7 @@ pub fn collect_impl_spans(
 ) -> Vec<Span> {
     let mut out = Vec::new();
     for item in &program.items {
-        if let Item::Impl(b) = item {
+        if let Item::Impl(b) = unwrapped_item(item) {
             let matches = match &b.for_trait {
                 Some(crate::ast::TypeExpr::Named(name, _, _)) => name == trait_name,
                 _ => false,
@@ -1125,7 +1142,7 @@ pub fn find_definition_at(
     }
     // 2. Top-level items by name (usage → def, not just cursor-in-def).
     for item in &resolved.items {
-        let (name, kind, span, detail) = match item {
+        let (name, kind, span, detail) = match unwrapped_item(item) {
             Item::Struct(s) if s.name == ident => (
                 s.name.clone(),
                 DefinitionKind::Struct,
@@ -1136,7 +1153,7 @@ pub fn find_definition_at(
                 f.name.clone(),
                 DefinitionKind::Function,
                 f.span.clone(),
-                format!("fn {}(...)", f.name),
+                format!("{} {}(...)", function_prefix(f), f.name),
             ),
             Item::Enum(e) if e.name == ident => (
                 e.name.clone(),
@@ -1212,7 +1229,7 @@ fn find_struct_field_decl<'a>(
     field_name: &str,
 ) -> Option<(&'a str, &'a crate::ast::FieldDecl)> {
     for item in &resolved.items {
-        let (name, fields) = match item {
+        let (name, fields) = match unwrapped_item(item) {
             Item::Struct(s) if s.name == struct_name => (s.name.as_str(), &s.fields),
             _ => continue,
         };
@@ -1226,7 +1243,7 @@ fn find_struct_field_decl<'a>(
 /// Bare-variant lookup across all enums: `(enum_name, variant)`.
 fn find_variant_definition(resolved: &Program, source: &str, ident: &str) -> Option<Definition> {
     for item in &resolved.items {
-        if let Item::Enum(e) = item {
+        if let Item::Enum(e) = unwrapped_item(item) {
             if let Some(v) = e.variants.iter().find(|v| v.name == ident) {
                 let payload = if v.fields.is_empty() {
                     String::new()
@@ -1266,7 +1283,7 @@ fn find_member_def_at_cursor(
     ident: &str,
 ) -> Option<Definition> {
     for item in &resolved.items {
-        match item {
+        match unwrapped_item(item) {
             Item::Struct(s) => {
                 for f in &s.fields {
                     let ns = name_span_in(source, &f.span, &f.name);
@@ -1533,7 +1550,7 @@ fn find_enclosing_struct_literal(
     }
     let mut best: Option<(usize, String)> = None;
     for item in &resolved.items {
-        match item {
+        match unwrapped_item(item) {
             Item::Const(c) => in_expr(&c.value, offset, &mut best),
             Item::Function(f) => match &f.body {
                 FunctionBody::Block(b) => in_block(b, offset, &mut best),
@@ -1796,7 +1813,7 @@ fn find_local_definition_at(
 ) -> Option<Definition> {
     use crate::ast::{FunctionBody, Item};
     for item in &resolved.items {
-        match item {
+        match unwrapped_item(item) {
             Item::Function(f) if span_contains(&f.span, offset) => {
                 for p in &f.params {
                     if p.name == ident {
@@ -1928,7 +1945,7 @@ fn find_in_block(
                         name: f.name.clone(),
                         kind: DefinitionKind::Function,
                         span: name_span_in(source, &f.span, &f.name),
-                        detail: format!("fn {}(...)", f.name),
+                        detail: format!("{} {}(...)", function_prefix(f), f.name),
                     });
                 }
                 // Params + body visible only when cursor is inside.
@@ -2566,7 +2583,7 @@ fn get_hover_for_identifier(
     // Ranges are name-only (noctivue-analyzer P0): the editor highlights
     // the identifier, not the whole item block.
     for item in &resolved.items {
-        let (info, span) = match item {
+        let (info, span) = match unwrapped_item(item) {
             Item::Struct(s) if s.name == ident => {
                 let fields: Vec<String> = s
                     .fields
@@ -2596,7 +2613,13 @@ fn get_hover_for_identifier(
                     .unwrap_or_default();
                 (
                     HoverInfo {
-                        signature: format!("fn {}({}){}", f.name, params.join(", "), ret),
+                        signature: format!(
+                            "{} {}({}){}",
+                            function_prefix(f),
+                            f.name,
+                            params.join(", "),
+                            ret
+                        ),
                         ty: fn_type_of(typed, &f.name),
                         declared_in: file_label.to_string(),
                         docs: doc_comment_for(source, f.span.start),
@@ -2809,7 +2832,7 @@ fn hover_for_scope_local(
             // signature rendering lands.
             return Some(render_hover(
                 HoverInfo {
-                    signature: format!("fn {ident}(...)"),
+                    signature: format!("function {ident}(...)"),
                     ty: None,
                     declared_in: format!("{file_label} (local binding)"),
                     docs: None,
@@ -2830,7 +2853,7 @@ fn param_types(
 ) -> (Option<String>, Option<String>) {
     use crate::ast::{FunctionBody, Item};
     for item in &resolved.items {
-        match item {
+        match unwrapped_item(item) {
             Item::Function(f) if span_contains(&f.span, offset) => {
                 if let Some(p) = f.params.iter().find(|p| p.name == ident) {
                     let ast = Some(crate::ast::type_expr_to_string(&p.ty));
@@ -2988,7 +3011,7 @@ fn local_annotation(resolved: &Program, def: &Definition, ident: &str) -> Option
     }
     let def_start = def.span.start;
     for item in &resolved.items {
-        match item {
+        match unwrapped_item(item) {
             Item::Function(f) => {
                 if let FunctionBody::Block(b) = &f.body {
                     if let Some(t) = in_block(b, def_start, ident) {

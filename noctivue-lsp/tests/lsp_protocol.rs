@@ -59,7 +59,7 @@ impl Conn {
     }
 }
 
-const SRC: &str = "/// Adds two numbers.\nderive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    println(add(1, 2))\n";
+const SRC: &str = "## Adds two numbers.\nderive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    println(add(1, 2))\n";
 const URI: &str = "file:///c%3A/tmp/smoke.nv";
 
 #[test]
@@ -2540,7 +2540,7 @@ fn document_highlight_returns_every_whole_word_occurrence() {
         .collect();
     assert_eq!(
         starts,
-        vec![(0, 9), (1, 20), (2, 4)],
+        vec![(0, 13), (1, 21), (2, 4)],
         "occurrences drifted: {highlights:?}"
     );
     assert!(
