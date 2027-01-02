@@ -968,6 +968,18 @@ fn route_expression_parses_in_statement_position() {
     }
 }
 
+#[test]
+fn route_parses_module_qualified_variant_patterns() {
+    parse_clean(
+        r#"import dep as d
+derive f(choice: d::Choice) -> Int:
+    route choice:
+        d::Choice.Yes(value: n): n
+        otherwise: 0
+"#,
+    );
+}
+
 // ─── 5. Expressions ─────────────────────────────────────────────────────────
 
 #[test]

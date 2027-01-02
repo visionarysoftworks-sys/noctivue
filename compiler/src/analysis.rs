@@ -208,7 +208,10 @@ fn apply_graph_diagnostics(
     // Import-resolution and private-use diagnostics are computed while the
     // graph loads and already carry file-local spans.
     for diag in graph.diagnostics_for(&canonical) {
-        if !current.iter().any(|existing| same_diagnostic(existing, &diag)) {
+        if !current
+            .iter()
+            .any(|existing| same_diagnostic(existing, &diag))
+        {
             current.push(diag);
         }
     }
@@ -439,8 +442,7 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
             | Item::Private(_)
             | Item::ReExport(_)
             | Item::ExportAll(_)
-            | Item::ExportAllExcept(_) => {
-            }
+            | Item::ExportAllExcept(_) => {}
             Item::Impl(_) => {}
         }
     }
@@ -1373,8 +1375,8 @@ fn find_member_definition_at(
     })
 }
 
-/// Struct-literal label (`User { name: ... }`): the label before `:` maps
-/// to the struct's `FieldDecl`. Values after the colon resolve as normal
+/// Struct-constructor label (`User(name: ...)`): the label before `:` maps to
+/// the struct's `FieldDecl`. Values after the colon resolve as normal
 /// expressions (locals), never as fields.
 fn find_struct_label_definition_at(
     resolved: &Program,
@@ -1414,7 +1416,7 @@ fn find_struct_label_definition_at(
 /// `StructLit` containing `offset`; returns its type name.
 fn find_enclosing_struct_literal(
     resolved: &Program,
-    _source: &str,
+    source: &str,
     offset: usize,
 ) -> Option<String> {
     use crate::ast::{Expr, FunctionBody, Item, Stmt};
@@ -1559,7 +1561,25 @@ fn find_enclosing_struct_literal(
             _ => {}
         }
     }
-    best.map(|(_, n)| n)
+    if let Some((_, name)) = best {
+        return Some(name);
+    }
+
+    let open_paren = source.get(..offset)?.rfind('(')?;
+    let before_call = source[..open_paren].trim_end();
+    let type_start = before_call
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| !ch.is_alphanumeric() && *ch != '_')
+        .map_or(0, |(index, ch)| index + ch.len_utf8());
+    let type_name = &before_call[type_start..];
+    resolved
+        .items
+        .iter()
+        .find_map(|item| match unwrapped_item(item) {
+            Item::Struct(archetype) if archetype.name == type_name => Some(archetype.name.clone()),
+            _ => None,
+        })
 }
 
 /// End byte offset of the identifier token containing `offset`.
@@ -2378,41 +2398,43 @@ fn keyword_hover(name: &str) -> Option<HoverInfo> {
     // (signature, docs)
     let (signature, docs): (&str, &str) = match name {
         // ── Declarations ──
-        "fn" => ("fn name(params) -> Ret:",
-            "Declares a function. Parameters are comma-separated `name: Type` pairs; the return type follows `->`."),
-        "struct" => ("struct Name:\n    field: Type",
+        "derive" => ("derive name(params) -> Ret:",
+            "Declares a pure function, or derives a supported trait implementation for a type."),
+        "shift" => ("shift name(params) -> Ret:",
+            "Declares an effectful function. Use `derive` for pure computations."),
+        "archetype" => ("archetype Name:\n    field: Type",
             "Declares a record type with named fields. Values are built with struct literals (`Name { field: value }`)."),
-        "enum" => ("enum Name:\n    Variant(payload)",
-            "Declares an enumerated type. `match` over an enum must be exhaustive."),
-        "trait" => ("trait Name:\n    fn method(...) -> ...",
-            "Declares an interface of required methods, implemented with `impl Trait for Type`."),
-        "impl" => ("impl [Trait for] Type:",
+        "state" => ("state Name:\n    Variant(payload)",
+            "Declares a state type. `route` over a state must be exhaustive."),
+        "contract" => ("contract Name:\n    method(...) -> Ret",
+            "Declares required methods, implemented with `extend Type with Contract`."),
+        "extend" => ("extend Type with Contract:",
             "Implements methods for a type, or implements a trait for a type."),
-        "type" => ("type Name = ExistingType",
+        "alias" => ("alias Name: ExistingType",
             "Declares a type alias: a new name for an existing type."),
-        "const" => ("const NAME: Type = value",
+        "const" => ("const NAME: Type <- value",
             "Declares an immutable compile-time constant. Names use SCREAMING_CASE by convention."),
-        "derive" => ("derive Serialize|Deserialize for Type:",
-            "Derives JSON serialization for a struct (ADR-018). Expands at resolve time to `to_json_<Type>` / `from_json_<Type>` plus a marker impl; only `Serialize` and `Deserialize` for structs."),
         "mod" => ("mod name:",
-            "Declares a module. Items are module-private unless marked `export`."),
-        "export" => ("export ...",
-            "Re-exports an item so importing modules can use it."),
+            "Declares a module."),
+        "private" => ("private declaration",
+            "Keeps a top-level declaration private; declarations are public by default."),
+        "ffi" => ("ffi:",
+            "Declares foreign-function interface items with an explicit ABI boundary."),
         "import" => ("import path::Item",
             "Imports items from another module. `import path::Item` binds the item; `import path` binds the module namespace."),
-        "use" => ("use ...",
-            "Brings an imported path into scope."),
         // ── Bindings & control flow ──
-        "let" => ("let name[: Type] = value",
-            "Declares an immutable local binding. The type is inferred when omitted."),
-        "var" => ("var name[: Type] = value",
+        "let" => ("let name: value",
+            "Declares an immutable local binding. The type is inferred when omitted; use `let name: Type <- value` to annotate it."),
+        "var" => ("var name: Type <- value",
             "Declares a mutable local binding. Prefer `let` unless mutation is needed."),
         "if" => ("if condition:\n    ...\nelse:\n    ...",
             "Conditional branch. The condition must be `Bool`."),
         "else" => ("else:",
             "Fallback branch of an `if`, or of an `else if` chain."),
-        "match" => ("match scrutinee:\n    Pattern:\n        ...",
-            "Exhaustive pattern match over enums, `Option`, `Result`, and literals. A missing variant is a compile error; `_` is the catch-all."),
+        "route" => ("route value:\n    Pattern: expression\n    otherwise: expression",
+            "Exhaustive decision over states, `Option`, `Result`, and literals. A final `otherwise` row handles remaining cases."),
+        "otherwise" => ("otherwise: expression",
+            "Final fallback row in an exhaustive `route`."),
         "while" => ("while condition:",
             "Loops while the condition holds (`Bool`)."),
         "loop" => ("loop:",
@@ -2430,12 +2452,10 @@ fn keyword_hover(name: &str) -> Option<HoverInfo> {
         "as" => ("expr as Type",
             "Converts a value between compatible types."),
         // ── Async ──
-        "async" => ("async fn name(...) -> ...:",
+        "async" => ("async shift name(...) -> ...:",
             "Marks a function as asynchronous. Callers drive it with `await`."),
         "await" => ("await expr",
             "Suspends until an async operation completes, yielding its value."),
-        "task" => ("task ...",
-            "Introduces a unit of concurrent work under structured concurrency."),
         // ── Memory modes ──
         "owned" => ("owned",
             "Ownership annotation (native mode): this binding owns its value. Enforcement lands with M2 native compilation."),
@@ -3279,8 +3299,7 @@ fn collect_inlay_hints(
     use crate::hir::items::TypedStmtKind;
     for stmt in statements {
         match &stmt.kind {
-            TypedStmtKind::Let { name, ty, value }
-            | TypedStmtKind::Var { name, ty, value } => {
+            TypedStmtKind::Let { name, ty, value } | TypedStmtKind::Var { name, ty, value } => {
                 push_type_hint(stmt, name, ty, value, source, hints);
             }
             TypedStmtKind::If {
@@ -3326,11 +3345,11 @@ fn push_type_hint(
         return;
     };
     let name_end = stmt.span.start + relative + name.len();
-    // An explicit annotation (`let x: Int = ...`) needs no hint.
+    // Typed bindings use `<-`; the colon starts an inferred initializer.
     let value_start = value.span.start.max(name_end);
     if source
         .get(name_end..value_start)
-        .is_some_and(|between| between.contains(':'))
+        .is_some_and(|between| between.contains("<-"))
     {
         return;
     }
@@ -3353,7 +3372,7 @@ mod tests {
     /// Distinguishes concurrent tests' scratch directories.
     static NEXT_TMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-    const DEMO: &str = "fn greet(name: String) -> String:\n    name\n\nfn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    print(greet(\"World\"))\n    let user = greet(\"Bob\")\n    print(\"User 99: {user}\")\n";
+    const DEMO: &str = "derive greet(name: String) -> String:\n    name\n\nderive add(a: Int, b: Int) -> Int:\n    a + b\n\nshift main():\n    print(greet(\"World\"))\n    let user: greet(\"Bob\")\n    print(\"User 99: {user}\")\n";
 
     #[test]
     fn completions_include_contextual_redesign_forms() {
@@ -3418,7 +3437,7 @@ surface View:
         // `greet` call on line 7: `    print(greet("World"))` — col of `greet` is 10
         let text = hover_text_at(DEMO, 7, 11).expect("expected hover on greet call");
         assert!(
-            text.contains("fn greet(name: String) -> String"),
+            text.contains("derive greet(name: String) -> String"),
             "got: {text}"
         );
     }
@@ -3427,7 +3446,7 @@ surface View:
     fn hover_builtin_print_shows_signature_not_main() {
         // `print` call on line 7, col 4
         let text = hover_text_at(DEMO, 7, 5).expect("expected hover on print");
-        assert!(!text.contains("fn main"), "got fallback main: {text}");
+        assert!(!text.contains("shift main"), "got fallback main: {text}");
         assert!(text.contains("print"), "got: {text}");
     }
 
@@ -3450,9 +3469,9 @@ surface View:
     #[test]
     fn hover_definition_name_shows_signature() {
         // `add` definition on line 3, col 3
-        let text = hover_text_at(DEMO, 3, 4).expect("expected hover on add def");
+        let text = hover_text_at(DEMO, 3, 8).expect("expected hover on add def");
         assert!(
-            text.contains("fn add(a: Int, b: Int) -> Int"),
+            text.contains("derive add(a: Int, b: Int) -> Int"),
             "got: {text}"
         );
     }
@@ -3473,12 +3492,12 @@ surface View:
         assert!(text.contains("without"), "got: {text}");
     }
 
-    const DEMO_DOCS: &str = "/// Greets a person by name.\n///\n/// Returns the greeting string.\nfn greet(name: String) -> String:\n    name\n\nmain():\n    print(greet(\"World\"))\n";
+    const DEMO_DOCS: &str = "## Greets a person by name.\n##\n## Returns the greeting string.\nderive greet(name: String) -> String:\n    name\n\nshift main():\n    print(greet(\"World\"))\n";
 
     #[test]
     fn hover_shows_doc_comments() {
         // `greet` definition name on line 3
-        let text = hover_text_at(DEMO_DOCS, 3, 4).expect("expected hover on greet def");
+        let text = hover_text_at(DEMO_DOCS, 3, 8).expect("expected hover on greet def");
         assert!(text.contains("Greets a person by name."), "got: {text}");
         assert!(text.contains("Returns the greeting string."), "got: {text}");
         // ...and at the call site on line 7 too
@@ -3494,24 +3513,25 @@ surface View:
 
     #[test]
     fn hover_keyword_shows_template() {
-        // `fn` keyword on line 0
-        let text = hover_text_at(DEMO, 0, 1).expect("expected hover on fn keyword");
-        assert!(text.contains("fn name(params) -> Ret:"), "got: {text}");
+        // `derive` keyword on line 0
+        let text = hover_text_at(DEMO, 0, 1).expect("expected hover on derive keyword");
+        assert!(text.contains("derive name(params) -> Ret:"), "got: {text}");
         assert!(text.contains("Declared in keyword."), "got: {text}");
         // `let` keyword on line 8
         let text = hover_text_at(DEMO, 8, 5).expect("expected hover on let keyword");
-        assert!(text.contains("let name[: Type] = value"), "got: {text}");
+        assert!(text.contains("let name: value"), "got: {text}");
     }
 
     #[test]
     fn hover_reserved_word_shows_reserved_note() {
-        let a = analyze_file("test.nv", "actor:\n    x = 1\n");
+        let source = "shift main():\n    let x: actor\n";
+        let a = analyze_file("test.nv", source);
         let label = file_label_of(&a.file_path);
         let h = get_hover(
             &a.resolved,
             &a.typed,
-            "actor:\n    x = 1\n",
-            LinePosition::new(0, 2),
+            source,
+            LinePosition::new(1, 13),
             &label,
         );
         let text = h.expect("expected hover on reserved word").contents;
@@ -3524,11 +3544,11 @@ surface View:
 
     #[test]
     fn hover_prelude_literals() {
-        let src = "main():\n    x = None\n    y = true\n";
-        let text = hover_text_at(src, 1, 9).expect("expected hover on None");
+        let src = "shift main():\n    let x: None\n    let y: true\n";
+        let text = hover_text_at(src, 1, 12).expect("expected hover on None");
         assert!(text.contains("empty `Option`"), "got: {text}");
         assert!(text.contains("Declared in prelude."), "got: {text}");
-        let text = hover_text_at(src, 2, 9).expect("expected hover on true");
+        let text = hover_text_at(src, 2, 12).expect("expected hover on true");
         assert!(text.contains("Type: Bool"), "got: {text}");
     }
 
@@ -3557,18 +3577,16 @@ surface View:
         let app = base.join("app");
         std::fs::create_dir_all(app.join("lib")).expect("create app lib");
 
-        std::fs::write(
-            dep_lib.join("main.nv"),
-            "export fn helper() -> Int:\n    7\n",
-        )
-        .expect("write dep");
+        std::fs::write(dep_lib.join("main.nv"), "derive helper() -> Int:\n    7\n")
+            .expect("write dep");
         std::fs::write(
             app.join("nestpkg.nvpm"),
             "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
         )
         .expect("write manifest");
         let main_path = app.join("lib").join("main.nv");
-        let source = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
+        let source =
+            "import dep\n\nshift main():\n    let n: Int <- helper()\n    print(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("write main");
         let path = main_path.to_string_lossy().to_string();
 
@@ -3605,42 +3623,23 @@ surface View:
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// `import @ui` binds the local name `ui`, not `@ui`. The marker is kept
-    /// in the AST path so the resolver can find built-in packages, but source
-    /// code writes `ui.text(...)`. Single-file LSP analysis must suppress the
-    /// E0201 for that alias just like a normal import alias; otherwise every
-    /// built-in namespaced use is underlined even though `noct run` succeeds.
+    /// `import @ui` enables the typed UI syntax provider; it is not a module
+    /// namespace containing ordinary functions.
     #[test]
     fn a_builtin_package_import_produces_no_false_editor_diagnostics() {
-        let base = std::env::temp_dir().join(format!(
-            "noct-analysis-builtin-{}-{}",
-            std::process::id(),
-            NEXT_TMP_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&base).expect("create test project");
-        let main_path = base.join("main.nv");
-        let source = "import @ui\n\nmain():\n    let label: Widget = ui.text(ui.canvas.rect(0, 0, 10, 10), \"hello\")\n    println(label.text)\n";
-        std::fs::write(&main_path, source).expect("write main");
-        let path = main_path.to_string_lossy().to_string();
-
-        let result = analyze_file_with_roots(&path, source, &[]);
+        let source = "import @ui\nsurface View:\n    column(gap: Space.Small):\n        text(value: \"hello\")\n";
+        let result = analyze_file("test.nv", source);
         assert!(
             result.diagnostics.is_empty(),
-            "built-in alias `ui` must not produce editor diagnostics: {:#?}",
+            "the UI syntax provider must not produce editor diagnostics: {:#?}",
             result
                 .diagnostics
                 .iter()
                 .map(|d| (d.code.clone(), d.message.clone()))
                 .collect::<Vec<_>>()
         );
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// The linked pipeline must also see qualified paths (`ui::widget`,
-    /// `d::Point`, `ui::make_text_command`). Filtering only flat alias E0201s
-    /// left these red and cascaded unknown enum variants / unbound match
-    /// bindings because the single-file scrutinee type collapsed to `?`.
     #[test]
     fn qualified_imported_paths_produce_no_false_editor_diagnostics() {
         let base = std::env::temp_dir().join(format!(
@@ -3656,7 +3655,7 @@ surface View:
 
         std::fs::write(
             dep_lib.join("main.nv"),
-            "export struct Point:\n    x: Int\n    y: Int\n\nexport enum Choice:\n    Yes(Point)\n    No\n\nexport fn choose(flag: Bool) -> Choice:\n    if flag:\n        Yes(Point { x: 1, y: 2 })\n    else:\n        No\n",
+            "archetype Point:\n    x: Int\n    y: Int\n\nstate Choice:\n    Yes(point: Point)\n    No\n\nderive choose(flag: Bool) -> Choice:\n    route flag:\n        true: Choice.Yes(point: Point(x: 1, y: 2))\n        otherwise: Choice.No\n",
         )
         .expect("write dep");
         std::fs::write(
@@ -3665,7 +3664,7 @@ surface View:
         )
         .expect("write manifest");
         let main_path = app.join("lib").join("main.nv");
-        let source = "import dep as d\n\nfn point_x(point: d::Point) -> Int:\n    point.x\n\nfn choice_x(flag: Bool) -> Int:\n    match d::choose(flag):\n        Yes(point):\n            point_x(point)\n        No:\n            0\n\nmain():\n    let n = choice_x(true)\n    println(\"{n}\")\n";
+        let source = "import dep as d\n\nderive point_x(point: d::Point) -> Int:\n    point.x\n\nderive choice_x(flag: Bool) -> Int:\n    route d::choose(flag):\n        d::Choice.Yes(point: point): point_x(point)\n        d::Choice.No: 0\n\nshift main():\n    let n: choice_x(true)\n    println(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("write main");
         let path = main_path.to_string_lossy().to_string();
 
@@ -3684,30 +3683,18 @@ surface View:
     }
 
     #[test]
-    fn qualified_builtin_package_paths_produce_no_false_editor_diagnostics() {
-        let base = std::env::temp_dir().join(format!(
-            "noct-analysis-builtin-qualified-{}-{}",
-            std::process::id(),
-            NEXT_TMP_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&base).expect("create test project");
-        let main_path = base.join("main.nv");
-        let source = "import @ui\n\nfn slider_model() -> Result<ui::widget::Widget, String>:\n    match ui::widget.slider(ui::canvas.rect(0, 0, 10, 10), \"\", 0, 10, 5):\n        Err(error):\n            Err(error)\n        Ok(widget):\n            Ok(ui::widget.with_accessible_name(widget, \"scale\"))\n\nmain():\n    match slider_model():\n        Err(error):\n            println(\"{error}\")\n        Ok(widget):\n            println(ui::widget.accessibility_name(widget))\n";
-        std::fs::write(&main_path, source).expect("write main");
-        let path = main_path.to_string_lossy().to_string();
-
-        let result = analyze_file_with_roots(&path, source, &[]);
+    fn nested_ui_components_produce_no_false_editor_diagnostics() {
+        let source = "import @ui\nsurface View(title: String):\n    column(gap: Space.Medium):\n        text(value: title)\n";
+        let result = analyze_file("test.nv", source);
         assert!(
             result.diagnostics.is_empty(),
-            "qualified built-in paths must not produce editor diagnostics: {:#?}",
+            "nested UI components must not produce editor diagnostics: {:#?}",
             result
                 .diagnostics
                 .iter()
                 .map(|d| (d.code.clone(), d.message.clone()))
                 .collect::<Vec<_>>()
         );
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Using the graph-linked pipeline must not turn the editor into a
@@ -3721,7 +3708,7 @@ surface View:
         ));
         std::fs::create_dir_all(&base).expect("create test project");
         let main_path = base.join("main.nv");
-        let source = "import @ui\n\nmain():\n    ui::does_not_exist()\n    totally_missing_name()\n";
+        let source = "shift main():\n    missing::does_not_exist()\n    totally_missing_name()\n";
         std::fs::write(&main_path, source).expect("write main");
         let path = main_path.to_string_lossy().to_string();
 
@@ -3762,7 +3749,7 @@ surface View:
 
     #[test]
     fn goto_call_site_resolves_to_callee_name() {
-        // `greet` call on line 7 — must jump to `fn greet` name, not None.
+        // `greet` call on line 7 — must jump to the `derive greet` name.
         let def = goto_at(DEMO, 7, 11).expect("goto on greet call");
         assert_eq!(def.name, "greet");
         assert_eq!(text_of(DEMO, &def.span), "greet");
@@ -3777,7 +3764,7 @@ surface View:
 
     #[test]
     fn goto_definition_name_resolves_to_itself_narrowly() {
-        let def = goto_at(DEMO, 3, 4).expect("goto on add def");
+        let def = goto_at(DEMO, 3, 8).expect("goto on add def");
         assert_eq!(def.name, "add");
         assert_eq!(text_of(DEMO, &def.span), "add");
     }
@@ -3793,7 +3780,7 @@ surface View:
 
     #[test]
     fn goto_param_use_resolves_to_param() {
-        let src = "fn greet(name: String) -> String:\n    name\n";
+        let src = "derive greet(name: String) -> String:\n    name\n";
         // `name` use on line 1 → param on line 0.
         let def = goto_at(src, 1, 4).expect("goto on param use");
         assert_eq!(def.name, "name");
@@ -3803,7 +3790,7 @@ surface View:
 
     #[test]
     fn goto_shadowing_prefers_inner_let() {
-        let src = "main():\n    let x = 1\n    let x = 2\n    print(x)\n";
+        let src = "shift main():\n    let x: 1\n    let x: 2\n    print(x)\n";
         // `x` use on line 3 (`    print(x)` — `x` at char 10) → line 2 let.
         let def = goto_at(src, 3, 10).expect("goto on shadowed x");
         assert_eq!(def.kind, DefinitionKind::Local);
@@ -3821,7 +3808,7 @@ surface View:
 
     #[test]
     fn hover_param_use_shows_param_card() {
-        let src = "fn greet(name: String) -> String:\n    name\n";
+        let src = "derive greet(name: String) -> String:\n    name\n";
         let text = hover_text_at(src, 1, 4).expect("expected hover on param use");
         assert!(text.contains("param name:"), "got: {text}");
         assert!(text.contains("String"), "got: {text}");
@@ -3831,7 +3818,7 @@ surface View:
     #[test]
     fn hover_shadowing_prefers_inner_binding() {
         // Two `let x` in nested blocks; use inside inner block → inner type.
-        let src = "main():\n    let x: Int = 1\n    if true:\n        let x: String = \"s\"\n        print(x)\n";
+        let src = "shift main():\n    let x: Int <- 1\n    if true:\n        let x: String <- \"s\"\n        print(x)\n";
         let text = hover_text_at(src, 4, 14).expect("expected hover on inner x");
         assert!(text.contains("String"), "got: {text}");
         assert!(!text.contains("param"), "got: {text}");
@@ -3839,11 +3826,11 @@ surface View:
 
     #[test]
     fn hover_top_level_shadowed_by_local() {
-        // Top-level `greet` fn + local `greet` binding: use → local, not fn.
-        let src = "fn greet(name: String) -> String:\n    name\n\nmain():\n    let greet: Int = 1\n    print(greet)\n";
+        // Top-level `greet` derive + local `greet` binding: use → local, not derive.
+        let src = "derive greet(name: String) -> String:\n    name\n\nshift main():\n    let greet: Int <- 1\n    print(greet)\n";
         let text = hover_text_at(src, 5, 11).expect("expected hover on local greet");
         assert!(text.contains("(local binding)"), "got: {text}");
-        assert!(!text.contains("fn greet(name"), "got: {text}");
+        assert!(!text.contains("derive greet(name"), "got: {text}");
     }
 
     // ── noctivue-analyzer UTF-16 positions (LSP §3.17) ──
@@ -3876,7 +3863,7 @@ surface View:
     #[test]
     fn goto_unicode_ident_resolves() {
         // LANGUAGE_SPEC.md §1 identifiers: non-ASCII must not desync.
-        let src = "main():\n    let café = 1\n    print(café)\n";
+        let src = "shift main():\n    let café: 1\n    print(café)\n";
         let def = goto_needle(src, "café", 1).expect("goto on café use");
         assert_eq!(def.kind, DefinitionKind::Local);
         assert_eq!(text_of(src, &def.span), "café");
@@ -3895,7 +3882,7 @@ surface View:
 
     // ── noctivue-analyzer members: fields, labels, variants ──
 
-    const STRUCT_DEMO: &str = "struct User:\n    name: String\n    age: Int\n\nmake_user(name: String, age: Int) -> User:\n    User { name: name, age: age }\n\nmain():\n    let user = make_user(\"Bob\", 25)\n    print(user.name)\n";
+    const STRUCT_DEMO: &str = "archetype User:\n    name: String\n    age: Int\n\nderive make_user(name: String, age: Int) -> User:\n    User(name: name, age: age)\n\nshift main():\n    let user: make_user(\"Bob\", 25)\n    print(user.name)\n";
 
     /// Byte offset of the n-th occurrence of `needle` (0-based).
     fn nth_offset(source: &str, needle: &str, n: usize) -> usize {
@@ -3961,7 +3948,8 @@ surface View:
 
     #[test]
     fn goto_bare_variant_resolves_to_variant() {
-        let src = "enum Direction:\n    North\n    South\n\nmain():\n    print(North)\n";
+        let src =
+            "state Direction:\n    North\n    South\n\nshift main():\n    print(Direction.North)\n";
         let def = goto_needle(src, "North", 1).expect("goto on North use");
         assert_eq!(def.kind, DefinitionKind::Variant);
         assert!(
@@ -4035,18 +4023,15 @@ surface View:
         std::fs::create_dir_all(&dep_lib).expect("dep lib");
         let app = base.join("app");
         std::fs::create_dir_all(app.join("lib")).expect("app lib");
-        std::fs::write(
-            dep_lib.join("main.nv"),
-            "export fn helper() -> Int:\n    7\n",
-        )
-        .expect("dep");
+        std::fs::write(dep_lib.join("main.nv"), "derive helper() -> Int:\n    7\n").expect("dep");
         std::fs::write(
             app.join("nestpkg.nvpm"),
             "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
         )
         .expect("manifest");
         let main_path = app.join("lib").join("main.nv");
-        let source = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
+        let source =
+            "import dep\n\nshift main():\n    let n: Int <- helper()\n    print(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("main");
         let program = parse_resolved(source);
         // Flat use resolves to the dep file with the item name.
@@ -4064,7 +4049,7 @@ surface View:
 
     #[test]
     fn trait_context_and_impl_spans() {
-        let src = "trait Pet:\n    fn name() -> String\n\nstruct Dog:\n    tag: String\n\nimpl Pet for Dog:\n    fn name() -> String:\n        \"d\"\n";
+        let src = "contract Pet:\n    name(self: &Self) -> String\n\narchetype Dog:\n    tag: String\n\nextend Dog with Pet:\n    name(self: &Dog) -> String:\n        \"d\"\n";
         let program = parse_resolved(src);
         // Cursor on trait member def (line 1, `name`).
         let off = nth_offset(src, "name", 0) + 1;
@@ -4084,7 +4069,8 @@ surface View:
 
     #[test]
     fn hover_bare_variant_shows_variant_card() {
-        let src = "enum Direction:\n    North\n    South\n\nmain():\n    print(North)\n";
+        let src =
+            "state Direction:\n    North\n    South\n\nshift main():\n    print(Direction.North)\n";
         let off = nth_offset(src, "North", 1) + 1;
         let a = analyze_file("test.nv", src);
         let prefix = &src[..off];
@@ -4124,11 +4110,12 @@ surface View:
 
         std::fs::write(
             dep_lib.join("main.nv"),
-            "/// Adds one.\nexport fn helper() -> Int:\n    7\n",
+            "## Adds one.\nderive helper() -> Int:\n    7\n",
         )
         .expect("write dep");
         let main_path = app.join("lib").join("main.nv");
-        let source = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
+        let source =
+            "import dep\n\nshift main():\n    let n: Int <- helper()\n    print(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("write main");
 
         let a = analyze_file_with_roots(&main_path.to_string_lossy(), source, &[libs.clone()]);
@@ -4143,7 +4130,7 @@ surface View:
             .expect("cross-file hover must answer for a resolvable import");
         let markup = cross.contents;
         assert!(
-            markup.contains("fn helper(...)"),
+            markup.contains("derive helper(...)"),
             "the card must carry the signature, got: {markup}"
         );
         assert!(
@@ -4160,7 +4147,7 @@ surface View:
 
     #[test]
     fn inlay_hints_only_for_unannotated_bindings() {
-        let source = "main():\n    let x = 1\n    let y: Int = 2\n";
+        let source = "shift main():\n    let x: 1\n    let y: Int <- 2\n";
         let result = analyze_file("test.nv", source);
         let hints = inlay_hints(&result.typed, source);
         assert_eq!(hints.len(), 1, "one unannotated binding: {hints:?}");

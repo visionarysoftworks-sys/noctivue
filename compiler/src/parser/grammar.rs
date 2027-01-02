@@ -2745,13 +2745,17 @@ impl<'a> Parser<'a> {
                 Some(Pattern::Wildcard(span))
             }
             Token::Ident(_) => {
-                let name = self.parse_ident()?;
-                let variant = if *self.peek() == Token::Dot {
+                let mut variant = self.parse_ident()?;
+                while *self.peek() == Token::ColonColon {
                     self.advance();
-                    format!("{name}.{}", self.parse_ident()?)
-                } else {
-                    name
-                };
+                    variant.push_str("::");
+                    variant.push_str(&self.parse_ident()?);
+                }
+                if *self.peek() == Token::Dot {
+                    self.advance();
+                    variant.push('.');
+                    variant.push_str(&self.parse_ident()?);
+                }
                 if *self.peek() == Token::LParen {
                     self.parse_variant_pattern(variant, start)
                 } else if variant.contains('.') {
