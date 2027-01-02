@@ -60,7 +60,8 @@ derive double(x: Int) -> Int:
     x * 2
 
 shift main():
-    assert(double(21) == 42, "double works"); println("tests ok")
+    assert(double(21) == 42, "double works")
+    println("tests ok")
 ```
 
 Run just that file:

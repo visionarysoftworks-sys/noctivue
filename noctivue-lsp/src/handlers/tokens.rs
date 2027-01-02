@@ -176,14 +176,12 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Const
             | Token::Continue
             | Token::Else
-            | Token::Export
             | Token::For
             | Token::If
             | Token::Import
             | Token::In
             | Token::Let
             | Token::Loop
-            | Token::Match
             | Token::Mod
             | Token::Null
             | Token::Return
@@ -216,6 +214,8 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Task
             | Token::Where
             | Token::Yield
+            | Token::Export
+            | Token::Match
             | Token::True
             | Token::False
             | Token::BoolLit(_) => continue,
@@ -226,10 +226,14 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
                         if form.text != name {
                             return None;
                         }
-                        match form.textmate_scope {
-                            "keyword.declaration.noctivue" => Some(11),
-                            "keyword.control.noctivue" => Some(4),
-                            _ => None,
+                        if form.textmate_scope.starts_with("keyword.declaration.") {
+                            Some(11)
+                        } else if form.textmate_scope.starts_with("keyword.control.") {
+                            Some(4)
+                        } else if form.textmate_scope.starts_with("keyword.modifier.") {
+                            Some(10)
+                        } else {
+                            None
                         }
                     });
                 if let Some(token_type) = contextual_type {
@@ -559,5 +563,28 @@ mod utf16_tests {
         assert_eq!(token_at(4, "spawn"), Some(4));
         assert_eq!(token_at(6, "route"), Some(4));
         assert_eq!(token_at(8, "otherwise"), Some(4));
+
+        let text = "private shift helper():\n    1\narchetype CPoint:\n    layout: C\n";
+        let absolute = absolute_tokens(text);
+        let token_at = |line: usize, needle: &str| -> Option<u32> {
+            let line_text = text.lines().nth(line).expect("line");
+            let byte = line_text.find(needle).expect("needle on line");
+            let start = crate::text::utf16_len(&line_text[..byte]) as u32;
+            let length = crate::text::utf16_len(needle) as u32;
+            absolute
+                .iter()
+                .find(|token| {
+                    token.line == line as u32 && token.start == start && token.length == length
+                })
+                .map(|token| token.token_type)
+        };
+        assert_eq!(token_at(0, "private"), Some(10));
+        assert_eq!(token_at(3, "layout"), Some(10));
+
+        let legacy = absolute_tokens("export match fn");
+        assert!(
+            legacy.is_empty(),
+            "removed syntax words should defer to their invalid TextMate scopes"
+        );
     }
 }
