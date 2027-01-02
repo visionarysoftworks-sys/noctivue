@@ -92,7 +92,7 @@ fn emits_result_with_empty_list_payload() {
 #[test]
 fn emits_native_binary_io_with_list_and_result_aggregate_values() {
     let module = lower(
-        "main():\n    match fs_write_bytes(\"fixture.bin\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(\"fixture.bin\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n    let exists = fs_exists(\"fixture.bin\")\n    print(\"{exists}\")\n",
+        "main(world: World):\n    match fs_write_bytes(world, \"fixture.bin\", [0, 127, 128, 255]):\n        Ok(_):\n            match fs_read_bytes(world, \"fixture.bin\"):\n                Ok(bytes):\n                    print(\"{bytes.length}:{bytes[0]}:{bytes[3]}\")\n                Err(e):\n                    print(\"read:{e}\")\n        Err(e):\n            print(\"write:{e}\")\n    let exists = fs_exists(world, \"fixture.bin\")\n    print(\"{exists}\")\n",
     );
     assert_eq!(compiler::backends::llvm::support_issue(&module), None);
     let ir = emit_llvm_ir(&module, &BackendOptions::default())
@@ -186,7 +186,7 @@ fn lowers_pointer_offsets_and_differences_in_pointee_elements() {
 #[test]
 fn lowers_managed_arc_lifetime_operations_on_native_backends() {
     let module = lower(
-        "managed fn exercise() -> String:\n    let original = heap_alloc_builtin(7)\n    let loaded = arc_load_builtin(original)\n    let original_id = arc_id_builtin(original)\n    let retained = arc_retain_builtin(original)\n    let retained_id = arc_id_builtin(retained)\n    arc_release_builtin(original)\n    arc_release_builtin(retained)\n    if loaded == 7 && original_id == retained_id:\n        \"managed-lifetime-ok\"\n    else:\n        \"managed-lifetime-failed\"\n\nmain():\n    println(exercise())\n",
+        "managed fn exercise() -> String:\n    let original = heap_alloc_builtin(7)\n    let loaded = arc_load_builtin(original)\n    let original_id = arc_id_builtin(original)\n    let retained = arc_retain_builtin(original)\n    let retained_id = arc_id_builtin(retained)\n    let weak_ref = weak_create_builtin(original)\n    let upgraded = weak_load_builtin(weak_ref)\n    let unowned_ref = unowned_create_builtin(original)\n    let unowned_value = unowned_load_builtin(unowned_ref)\n    match upgraded:\n        Some(owner): arc_release_builtin(owner)\n        None: print(\"expired\")\n    arc_release_builtin(original)\n    arc_release_builtin(retained)\n    if loaded == 7 && original_id == retained_id && unowned_value == 7:\n        \"managed-lifetime-ok\"\n    else:\n        \"managed-lifetime-failed\"\n\nmain():\n    println(exercise())\n",
     );
     assert_eq!(compiler::backends::llvm::support_issue(&module), None);
 
@@ -196,10 +196,18 @@ fn lowers_managed_arc_lifetime_operations_on_native_backends() {
     assert!(ir.contains("declare void @noctivue_rt_arc_retain(i64)"));
     assert!(ir.contains("declare i64 @noctivue_rt_arc_load(i64)"));
     assert!(ir.contains("declare void @noctivue_rt_arc_release(i64)"));
+    assert!(ir.contains("declare i64 @noctivue_rt_weak_create(i64)"));
+    assert!(ir.contains("declare i64 @noctivue_rt_weak_load(i64)"));
+    assert!(ir.contains("declare i64 @noctivue_rt_unowned_create(i64)"));
+    assert!(ir.contains("declare i64 @noctivue_rt_unowned_load(i64)"));
     assert!(ir.contains("call i64 @noctivue_rt_arc_alloc(i64"));
     assert!(ir.contains("call void @noctivue_rt_arc_retain(i64"));
     assert!(ir.contains("call i64 @noctivue_rt_arc_load(i64"));
     assert!(ir.contains("call void @noctivue_rt_arc_release(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_weak_create(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_weak_load(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_unowned_create(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_unowned_load(i64"));
 
     let artifact = backends::compile(BackendKind::Cranelift, &module, &BackendOptions::default())
         .expect("emit Cranelift object for managed ARC operations");
@@ -433,6 +441,57 @@ fn lowers_list_append_to_checked_runtime_helper() {
     let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit list append IR");
     assert!(ir.contains("declare i64 @noctivue_rt_list_append(i64, i64)"));
     assert!(ir.contains("call i64 @noctivue_rt_list_append"));
+}
+
+#[test]
+fn lowers_ordered_map_with_custom_ord_key_to_llvm() {
+    let source = r#"
+trait Ord:
+    fn compare(other: Self) -> Int
+
+struct Key:
+    value: Int
+
+impl Ord for Key:
+    fn compare(other: Key) -> Int:
+        self.value - other.value
+
+main() -> Int:
+    let map: OrderedMap[Key, Int] = ordered_map_new_builtin()
+    let key = Key { value: 7 }
+    ordered_map_insert_builtin(map, key, 70)
+    ordered_map_release_builtin(map)
+    0
+"#;
+    let module = lower(source);
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit ordered-map LLVM IR");
+    assert!(ir.contains("declare i64 @noctivue_rt_ordered_map_op"));
+    assert!(ir.contains("call i64 @noctivue_rt_ordered_map_op"));
+    assert!(ir.contains("ptrtoint (ptr @"));
+
+    if clang_available() {
+        let artifact = backends::compile(BackendKind::Llvm, &module, &BackendOptions::default())
+            .expect("compile ordered-map LLVM object");
+        assert_eq!(artifact.format, ArtifactFormat::NativeObject);
+        assert!(!artifact.bytes.is_empty());
+    } else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must install Clang to validate LLVM ordered-map object emission"
+        );
+    }
+}
+
+#[test]
+fn lowers_ordered_set_to_llvm() {
+    let module = lower(
+        "main() -> Int:\n    let set: OrderedSet[Int] = ordered_set_new_builtin()\n    ordered_set_insert_builtin(set, 7)\n    ordered_set_contains_builtin(set, 7)\n    ordered_set_release_builtin(set)\n    0\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit ordered-set LLVM IR");
+    assert!(ir.contains("declare i64 @noctivue_rt_ordered_map_op"));
+    assert!(ir.contains("call i64 @noctivue_rt_ordered_map_op"));
 }
 
 #[test]

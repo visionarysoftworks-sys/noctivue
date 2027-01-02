@@ -64,6 +64,135 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ordered_map_builtin_preserves_order_and_replaces_values() {
+        let source = r#"
+main() -> Int:
+    let map: OrderedMap[Int, Int] = ordered_map_new_builtin()
+    ordered_map_insert_builtin(map, 2, 20)
+    ordered_map_insert_builtin(map, 1, 10)
+    ordered_map_insert_builtin(map, 2, 22)
+    let first_key = ordered_map_key_at_builtin(map, 0)
+    let first_value = ordered_map_value_at_builtin(map, 0)
+    let missing = ordered_map_get_or_builtin(map, 9, -1)
+    let removed = ordered_map_remove_builtin(map, 2)
+    ordered_map_insert_builtin(map, 2, 23)
+    let last_key = ordered_map_key_at_builtin(map, 1)
+    let length = ordered_map_len_builtin(map)
+    ordered_map_release_builtin(map)
+    if first_key == 2 && first_value == 22 && missing == -1 && removed && last_key == 2 && length == 2:
+        return 1
+    return 0
+"#;
+        let output = run_vm(source);
+        assert_eq!(output.result.unwrap(), "1");
+    }
+
+    #[test]
+    fn ordered_set_builtin_preserves_order_and_deduplicates() {
+        let source = r#"
+main() -> Int:
+    let set: OrderedSet[Int] = ordered_set_new_builtin()
+    let first = ordered_set_insert_builtin(set, 2)
+    let second = ordered_set_insert_builtin(set, 1)
+    let duplicate = ordered_set_insert_builtin(set, 2)
+    let removed = ordered_set_remove_builtin(set, 2)
+    ordered_set_insert_builtin(set, 2)
+    let last = ordered_set_at_builtin(set, 1)
+    let length = ordered_set_len_builtin(set)
+    ordered_set_release_builtin(set)
+    if first && second && !duplicate && removed && last == 2 && length == 2:
+        return 1
+    return 0
+"#;
+        let output = run_vm(source);
+        assert_eq!(output.result.unwrap(), "1");
+    }
+
+    #[test]
+    fn weak_upgrade_and_unowned_load_match_native_lifecycle() {
+        let source = r#"
+managed fn exercise() -> Int:
+    let owner = heap_alloc_builtin(13)
+    let weak_ref = weak_create_builtin(owner)
+    let unowned_ref = unowned_create_builtin(owner)
+    let upgraded = weak_load_builtin(weak_ref)
+    let payload = unowned_load_builtin(unowned_ref)
+    match upgraded:
+        Some(held): arc_load_builtin(held)
+        None: print("expired")
+    payload
+
+main() -> Int:
+    exercise()
+"#;
+        let output = run_vm(source);
+        assert_eq!(output.result.unwrap(), "13");
+    }
+
+    #[test]
+    fn weak_upgrade_expires_and_unowned_load_traps_after_last_release() {
+        let expired = run_vm(
+            r#"
+managed fn exercise() -> Int:
+    let owner = heap_alloc_builtin(13)
+    let observer = weak_create_builtin(owner)
+    arc_release_builtin(owner)
+    match weak_load_builtin(observer):
+        Some(_): 0
+        None: 1
+
+main() -> Int:
+    exercise()
+"#,
+        );
+        assert_eq!(expired.result.as_deref(), Ok("1"));
+
+        let dangling = run_vm(
+            r#"
+managed fn main() -> Int:
+    let owner = heap_alloc_builtin(13)
+    let backref = unowned_create_builtin(owner)
+    arc_release_builtin(owner)
+    unowned_load_builtin(backref)
+"#,
+        );
+        assert!(
+            matches!(dangling.result, Err(ref error) if error.contains("unowned reference trap")),
+            "expected dangling unowned access to fail, got {:?}",
+            dangling.result
+        );
+    }
+
+    #[test]
+    fn ordered_map_uses_user_defined_ord_during_specialized_calls() {
+        let source = r#"
+trait Ord:
+    fn compare(other: Self) -> Int
+
+struct Key:
+    value: Int
+
+impl Ord for Key:
+    fn compare(other: Key) -> Int:
+        self.value - other.value
+
+main() -> Int:
+    let map: OrderedMap[Key, Int] = ordered_map_new_builtin()
+    let first = Key { value: 4 }
+    let equal = Key { value: 4 }
+    ordered_map_insert_builtin(map, first, 40)
+    let inserted = ordered_map_insert_builtin(map, equal, 41)
+    let got = ordered_map_get_or_builtin(map, Key { value: 4 }, -1)
+    ordered_map_release_builtin(map)
+    if !inserted && got == 41:
+        return 1
+    return 0
+"#;
+        let output = run_vm(source);
+        assert_eq!(output.result.unwrap(), "1");
+    }
+
+    #[test]
     fn differential_nested_short_circuit_evaluates_rhs_entry() {
         let source = r#"
 fn and_or(a: Bool, b: Bool, c: Bool) -> Bool:
