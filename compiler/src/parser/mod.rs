@@ -3,11 +3,8 @@
 //! Responsibilities (COMPILER_ARCHITECTURE.md §3):
 //! - Implement the formal EBNF grammar from SYNTAX.md §10.
 //! - Produce [`crate::ast`] nodes.
-//! - **Zero semantic reasoning**: the parser MUST NOT guess whether a bare
-//!   `Identifier:` block is a struct, function, or component based on
-//!   identifier casing or naming convention. All ambiguous declarations are
-//!   emitted as [`crate::ast::BareDecl`] for the resolver to classify
-//!   (COMPILER_ARCHITECTURE.md §4, DECISIONS.md Issue 1/2).
+//! - **Zero semantic reasoning**: declarations are recognized by their
+//!   explicit role keywords; the parser does not infer declaration kinds.
 //!
 //! The parser is a hand-written recursive-descent parser. No PEG or parser-
 //! combinator library is used, per COMPILER_ARCHITECTURE.md §4.
@@ -21,7 +18,6 @@ use crate::ast::Program;
 use crate::diagnostics::DiagnosticSink;
 use crate::lexer::Spanned;
 use crate::lexer::Token;
-use std::collections::HashSet;
 
 /// Parse a token stream into an unresolved [`Program`] AST.
 ///
@@ -50,41 +46,6 @@ pub fn parse(tokens: &[Spanned<Token>], sink: &mut DiagnosticSink) -> Program {
         })
         .cloned()
         .collect();
-    let known_types = collect_top_level_type_names(&code);
-    let mut p = grammar::Parser::new(&code, sink, known_types);
+    let mut p = grammar::Parser::new(&code, sink);
     p.parse_program()
-}
-
-/// Collect identifiers that can serve as type names:
-/// - Built-in primitive / stdlib types
-/// - Top-level bare-declaration names (structs, components, functions used as types)
-fn collect_top_level_type_names(tokens: &[Spanned<Token>]) -> HashSet<String> {
-    let mut names: HashSet<String> = [
-        "Int", "UInt", "Float", "Bool", "Char", "String", "Unit", "Option", "Result", "Map", "Set",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-
-    let mut indent_depth = 0u32;
-    let mut brace_depth = 0u32;
-    for i in 0..tokens.len() {
-        match &tokens[i].node {
-            Token::Indent => indent_depth += 1,
-            Token::Dedent => indent_depth = indent_depth.saturating_sub(1),
-            Token::LBrace => brace_depth += 1,
-            Token::RBrace => brace_depth = brace_depth.saturating_sub(1),
-            Token::Ident(ref name) => {
-                if indent_depth == 0 && brace_depth == 0 {
-                    if i + 1 < tokens.len() {
-                        if matches!(&tokens[i + 1].node, Token::Colon) {
-                            names.insert(name.clone());
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    names
 }

@@ -2,18 +2,12 @@
 //!
 //! Implements the EBNF from SYNTAX.md §10.
 //!
-//! ## Three-rule parsing strategy (COMPILER_ARCHITECTURE.md §4)
-//!
-//! 1. **Reserved control-flow keyword** at head of statement → parse that construct.
-//! 2. **Explicit declaration keyword** (`fn`, `struct`, `enum`, …) → parse directly.
-//! 3. **Everything else** → bare `Identifier [(params)] [-> Type] :` → `BareDecl`.
-//!
-//! The parser NEVER peeks at identifier casing to make a decision.
+//! Declarations use their explicit role keywords; other identifier-led
+//! statements are parsed as expressions or rejected with migration diagnostics.
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, DiagnosticSink, Span, Suggestion};
 use crate::lexer::{Spanned, Token};
-use std::collections::HashSet;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Parser state
@@ -23,7 +17,6 @@ pub struct Parser<'a> {
     tokens: &'a [Spanned<Token>],
     pos: usize,
     pub sink: &'a mut DiagnosticSink,
-    known_types: HashSet<String>,
     pending_gt_count: usize,
     ui_capture_expr_end: Option<usize>,
     /// Depth at which `ident: expr` single-argument call sugar is
@@ -35,16 +28,11 @@ pub struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(
-        tokens: &'a [Spanned<Token>],
-        sink: &'a mut DiagnosticSink,
-        known_types: HashSet<String>,
-    ) -> Self {
+    pub fn new(tokens: &'a [Spanned<Token>], sink: &'a mut DiagnosticSink) -> Self {
         Parser {
             tokens,
             pos: 0,
             sink,
-            known_types,
             pending_gt_count: 0,
             ui_capture_expr_end: None,
             suppress_colon_call: 0,
@@ -114,32 +102,6 @@ impl<'a> Parser<'a> {
         }
         self.tokens
             .get(self.pos + 2)
-            .map(|s| &s.node)
-            .unwrap_or(&Token::Eof)
-    }
-
-    fn peek4(&self) -> &Token {
-        if self
-            .ui_capture_expr_end
-            .is_some_and(|end| self.pos + 3 >= end)
-        {
-            return &Token::Eof;
-        }
-        self.tokens
-            .get(self.pos + 3)
-            .map(|s| &s.node)
-            .unwrap_or(&Token::Eof)
-    }
-
-    fn peek5(&self) -> &Token {
-        if self
-            .ui_capture_expr_end
-            .is_some_and(|end| self.pos + 4 >= end)
-        {
-            return &Token::Eof;
-        }
-        self.tokens
-            .get(self.pos + 4)
             .map(|s| &s.node)
             .unwrap_or(&Token::Eof)
     }
@@ -325,8 +287,7 @@ impl<'a> Parser<'a> {
         // Collect import declarations first.
         while *self.peek() == Token::Import {
             if let Some(imp) = self.parse_import() {
-                self.ui_provider_enabled |=
-                    imp.path.len() == 1 && imp.path[0] == "@ui";
+                self.ui_provider_enabled |= imp.path.len() == 1 && imp.path[0] == "@ui";
                 imports.push(imp);
             }
             self.skip_trivia();
@@ -343,8 +304,7 @@ impl<'a> Parser<'a> {
             // module files are linked into one source-backed diagnostic unit.
             if *self.peek() == Token::Import {
                 if let Some(imp) = self.parse_import() {
-                    self.ui_provider_enabled |=
-                        imp.path.len() == 1 && imp.path[0] == "@ui";
+                    self.ui_provider_enabled |= imp.path.len() == 1 && imp.path[0] == "@ui";
                     imports.push(imp);
                 }
                 self.skip_trivia();
@@ -353,8 +313,10 @@ impl<'a> Parser<'a> {
             if let Some(item) = self.parse_top_decl() {
                 items.push(item);
             } else {
-                // Error recovery: skip one token and try again.
+                // Skip the failed declaration so its body does not cascade
+                // into unrelated top-level diagnostics.
                 self.advance();
+                self.skip_to_next_top_level();
             }
         }
 
@@ -430,93 +392,10 @@ impl<'a> Parser<'a> {
 
     fn parse_top_decl(&mut self) -> Option<Item> {
         match self.peek() {
-            Token::Hash => {
-                self.advance();
-                self.expect(&Token::LBracket)?;
-                let attribute = self.parse_ident()?;
-                let link_name = if attribute == "link" {
-                    self.expect(&Token::LParen)?;
-                    let name_key = self.parse_ident()?;
-                    self.expect(&Token::Eq)?;
-                    let name = match self.peek().clone() {
-                        Token::StringLit(name) => {
-                            self.advance();
-                            name
-                        }
-                        _ => {
-                            self.sink.emit(
-                                Diagnostic::error("expected a string library name in `#[link]`")
-                                    .with_span(self.current_span(), "expected string literal")
-                                    .with_code("E0101"),
-                            );
-                            return None;
-                        }
-                    };
-                    self.expect(&Token::RParen)?;
-                    if name.is_empty()
-                        || !name.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric()
-                                || matches!(byte, b'_' | b'.' | b'-' | b'+')
-                        })
-                    {
-                        self.sink.emit(
-                            Diagnostic::error(format!(
-                                "native link library `{name}` must be a plain library name"
-                            ))
-                            .with_span(self.current_span(), "invalid library name")
-                            .with_code("E0101"),
-                        );
-                        return None;
-                    }
-                    if name_key != "name" {
-                        self.sink.emit(
-                            Diagnostic::error("`#[link]` only supports the `name` argument")
-                                .with_span(self.current_span(), "unsupported link argument")
-                                .with_code("E0101"),
-                        );
-                        return None;
-                    }
-                    Some(name)
-                } else {
-                    self.expect(&Token::LParen)?;
-                    let argument = self.parse_ident()?;
-                    self.expect(&Token::RParen)?;
-                    if attribute != "repr" || argument != "C" {
-                        self.sink.emit(
-                            Diagnostic::error(
-                                "only `#[repr(C)]` and `#[link(name = \"...\")]` are supported",
-                            )
-                            .with_span(self.current_span(), "unsupported attribute")
-                            .with_code("E0101"),
-                        );
-                        return None;
-                    }
-                    None
-                };
-                self.expect(&Token::RBracket)?;
-                self.skip_newlines();
-                let mut item = self.parse_top_decl()?;
-                if let Some(link_name) = link_name {
-                    if !mark_native_link(&mut item, link_name) {
-                        self.sink.emit(
-                            Diagnostic::error(
-                                "`#[link(name = \"...\")]` can only be applied to an imported `extern \"C\" fn`",
-                            )
-                            .with_span(self.current_span(), "not an imported function")
-                            .with_code("E0101"),
-                        );
-                        return None;
-                    }
-                } else if !mark_repr_c(&mut item) {
-                    self.sink.emit(
-                        Diagnostic::error("`#[repr(C)]` can only be applied to a struct")
-                            .with_span(self.current_span(), "not a struct declaration")
-                            .with_code("E0101"),
-                    );
-                    return None;
-                }
-                Some(item)
-            }
+            Token::Hash => self.reject_legacy_declaration(
+                "#[] attribute",
+                "layout: C or package integration.link",
+            ),
             Token::Export => {
                 let export_span = self.current_span();
                 self.advance();
@@ -549,17 +428,18 @@ impl<'a> Parser<'a> {
                     let import = self.parse_import()?;
                     return Some(Item::ReExport(import));
                 }
-                // `export extern "C" fn ...` — exported C ABI definition.
-                if matches!(self.peek(), Token::Extern) {
-                    let function = self.parse_extern_fn_decl_exported()?;
-                    return Some(Item::Function(function));
-                }
-                let inner = self.parse_top_decl()?;
-                Some(Item::Export(Box::new(inner)))
+                self.sink.emit(
+                    Diagnostic::error(
+                        "per-declaration `export` is legacy syntax; top-level declarations are public by default",
+                    )
+                    .with_span(export_span, "remove `export`")
+                    .with_code("E0103"),
+                );
+                None
             }
-            Token::Fn => Some(Item::Function(self.parse_fn_decl()?)),
-            Token::Extern => Some(Item::Function(self.parse_extern_fn_decl()?)),
-            Token::Task => Some(Item::Task(self.parse_task_decl()?)),
+            Token::Fn => self.reject_legacy_declaration("fn", "derive or shift"),
+            Token::Extern => self.reject_legacy_declaration("extern", "ffi"),
+            Token::Task => self.reject_legacy_declaration("task", "async shift and task_group"),
             Token::Derive => {
                 if matches!(self.peek2(), Token::Ident(_)) && matches!(self.peek3(), Token::For) {
                     Some(Item::Derive(self.parse_derive_decl()?))
@@ -568,10 +448,10 @@ impl<'a> Parser<'a> {
                     Some(self.default_public(item))
                 }
             }
-            Token::Struct => Some(Item::Struct(self.parse_struct_decl()?)),
-            Token::Enum => Some(Item::Enum(self.parse_enum_decl()?)),
-            Token::Trait => Some(Item::Trait(self.parse_trait_decl()?)),
-            Token::Impl => Some(Item::Impl(self.parse_impl_block()?)),
+            Token::Struct => self.reject_legacy_declaration("struct", "archetype"),
+            Token::Enum => self.reject_legacy_declaration("enum", "state"),
+            Token::Trait => self.reject_legacy_declaration("trait", "contract"),
+            Token::Impl => self.reject_legacy_declaration("impl", "extend"),
             Token::Const => {
                 let item = Item::Const(self.parse_const_decl()?);
                 Some(self.default_public(item))
@@ -692,6 +572,28 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn reject_legacy_declaration(&mut self, keyword: &str, replacement: &str) -> Option<Item> {
+        self.sink.emit(
+            Diagnostic::error(format!(
+                "legacy `{keyword}` declarations are no longer supported; use `{replacement}`"
+            ))
+            .with_span(self.current_span(), "legacy syntax")
+            .with_code("E0103"),
+        );
+        None
+    }
+
+    fn reject_legacy_statement(&mut self, keyword: &str, replacement: &str) -> Option<Stmt> {
+        self.sink.emit(
+            Diagnostic::error(format!(
+                "legacy `{keyword}` statements are no longer supported; use `{replacement}`"
+            ))
+            .with_span(self.current_span(), "legacy syntax")
+            .with_code("E0103"),
+        );
+        None
+    }
+
     fn default_public(&self, item: Item) -> Item {
         if self.private_decl {
             item
@@ -745,7 +647,7 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
 
         // Check for `managed` prefix
-        let is_managed = if *self.peek() == Token::Managed {
+        let _is_managed = if *self.peek() == Token::Managed {
             self.advance();
             true
         } else {
@@ -758,14 +660,14 @@ impl<'a> Parser<'a> {
         // (skip for now — will re-add in a later pass)
 
         // Optional parameter list: `(params)`
-        let params = if *self.peek() == Token::LParen {
+        let _params = if *self.peek() == Token::LParen {
             Some(self.parse_param_list()?)
         } else {
             None
         };
 
         // Optional return type: `-> Type`
-        let return_ty = if *self.peek() == Token::Arrow {
+        let _return_ty = if *self.peek() == Token::Arrow {
             self.advance();
             Some(self.parse_type_expr()?)
         } else {
@@ -792,17 +694,20 @@ impl<'a> Parser<'a> {
             return None;
         }
 
-        let body = self.parse_colon_block()?;
-        let end = body.span.end;
-
-        Some(Item::BareDecl(BareDecl {
-            name,
-            params,
-            return_ty,
-            body,
-            span: Span { start, end },
-            is_managed,
-        }))
+        self.sink.emit(
+            Diagnostic::error(format!(
+                "legacy bare declaration `{name}` is unsupported; use an explicit declaration keyword"
+            ))
+            .with_span(
+                Span {
+                    start,
+                    end: self.current_span().end,
+                },
+                "replace this declaration",
+            )
+            .with_code("E0103"),
+        );
+        None
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -817,10 +722,7 @@ impl<'a> Parser<'a> {
         self.expect(&Token::Colon)?;
         let mut fields = self.parse_field_block().unwrap_or_default();
         let body_is_empty = fields.is_empty();
-        let repr_c = if fields
-            .first()
-            .is_some_and(|field| field.name == "layout")
-        {
+        let repr_c = if fields.first().is_some_and(|field| field.name == "layout") {
             let directive = fields.remove(0);
             if !matches!(
                 &directive.ty,
@@ -847,7 +749,10 @@ impl<'a> Parser<'a> {
         }) {
             self.sink.emit(
                 Diagnostic::error("`layout: C` must be the first item in an archetype")
-                    .with_span(misplaced.span.clone(), "move the layout directive before fields")
+                    .with_span(
+                        misplaced.span.clone(),
+                        "move the layout directive before fields",
+                    )
                     .with_code("E0100"),
             );
         }
@@ -1135,7 +1040,7 @@ impl<'a> Parser<'a> {
         }
         let for_trait = self.parse_type_expr();
         self.expect(&Token::Colon)?;
-        let methods = self.parse_impl_body(true).unwrap_or_default();
+        let methods = self.parse_impl_body().unwrap_or_default();
         Some(ImplBlock {
             ty,
             for_trait,
@@ -1279,208 +1184,6 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    fn parse_fn_decl(&mut self) -> Option<FunctionDecl> {
-        let start = self.current_span().start;
-        self.expect(&Token::Fn)?;
-        let name = self.parse_ident()?;
-        let generic_params = self.parse_generic_params_opt();
-        let params = if *self.peek() == Token::LParen {
-            self.parse_param_list()?
-        } else {
-            vec![]
-        };
-        let return_ty = if *self.peek() == Token::Arrow {
-            self.advance();
-            Some(self.parse_type_expr()?)
-        } else {
-            None
-        };
-        let body = self.parse_function_body()?;
-        let end = self.current_span().start;
-        Some(FunctionDecl {
-            name,
-            effect: FunctionEffect::Unspecified,
-            is_async: false,
-            generic_params,
-            params,
-            return_ty,
-            body,
-            span: Span { start, end },
-            extern_abi: None,
-            link_name: None,
-            is_c_abi_export: false,
-            is_managed: false,
-        })
-    }
-
-    fn parse_extern_fn_decl(&mut self) -> Option<FunctionDecl> {
-        self.parse_extern_fn_decl_with(false)
-    }
-
-    /// Parse `export extern "C" fn ...` — the source order whose outer
-    /// `export` marks the declaration as an exported C ABI definition.
-    fn parse_extern_fn_decl_exported(&mut self) -> Option<FunctionDecl> {
-        self.parse_extern_fn_decl_with(true)
-    }
-
-    fn parse_extern_fn_decl_with(&mut self, export_prefix: bool) -> Option<FunctionDecl> {
-        let start = self.current_span().start;
-        self.expect(&Token::Extern)?;
-        let abi = match self.peek() {
-            Token::StringLit(abi) => {
-                let abi = abi.clone();
-                self.advance();
-                abi
-            }
-            _ => {
-                self.sink.emit(
-                    Diagnostic::error("expected ABI string after `extern`")
-                        .with_span(self.current_span(), "expected `\"C\"`")
-                        .with_code("E0101"),
-                );
-                return None;
-            }
-        };
-        if abi != "C" {
-            self.sink.emit(
-                Diagnostic::error(format!(
-                    "unsupported foreign ABI `{abi}`; only `C` is supported"
-                ))
-                .with_span(self.current_span(), "unsupported ABI")
-                .with_code("E0101"),
-            );
-            return None;
-        }
-        let is_c_abi_export = if matches!(self.peek(), Token::Export) {
-            self.advance();
-            true
-        } else {
-            export_prefix
-        };
-        self.expect(&Token::Fn)?;
-        let name = self.parse_ident()?;
-        let generic_params = self.parse_generic_params_opt();
-        let params = if *self.peek() == Token::LParen {
-            self.parse_param_list()?
-        } else {
-            vec![]
-        };
-        let return_ty = if *self.peek() == Token::Arrow {
-            self.advance();
-            Some(self.parse_type_expr()?)
-        } else {
-            None
-        };
-        let body = if is_c_abi_export {
-            if *self.peek() == Token::Colon {
-                self.parse_function_body()?
-            } else {
-                let end = self.current_span().start;
-                FunctionBody::Block(Block {
-                    stmts: Vec::new(),
-                    span: Span { start: end, end },
-                })
-            }
-        } else {
-            let end = self.current_span().start;
-            FunctionBody::Block(Block {
-                stmts: Vec::new(),
-                span: Span { start: end, end },
-            })
-        };
-        let end = self.current_span().start;
-        Some(FunctionDecl {
-            name,
-            effect: FunctionEffect::Effectful,
-            is_async: false,
-            generic_params,
-            params,
-            return_ty,
-            body,
-            span: Span { start, end },
-            extern_abi: (!is_c_abi_export).then_some(abi),
-            link_name: None,
-            is_c_abi_export,
-            is_managed: false,
-        })
-    }
-
-    fn parse_struct_decl(&mut self) -> Option<StructDecl> {
-        let start = self.current_span().start;
-        self.expect(&Token::Struct)?;
-        let name = self.parse_ident()?;
-        let generic_params = self.parse_generic_params_opt();
-        self.expect(&Token::Colon)?;
-        let fields = self.parse_field_block()?;
-        let end = self.current_span().start;
-        Some(StructDecl {
-            name,
-            generic_params,
-            fields,
-            repr_c: false,
-            span: Span { start, end },
-        })
-    }
-
-    fn parse_enum_decl(&mut self) -> Option<EnumDecl> {
-        let start = self.current_span().start;
-        self.expect(&Token::Enum)?;
-        let name = self.parse_ident()?;
-        let generic_params = self.parse_generic_params_opt();
-        self.expect(&Token::Colon)?;
-        let variants = self.parse_enum_body()?;
-        let end = self.current_span().start;
-        Some(EnumDecl {
-            name,
-            generic_params,
-            variants,
-            span: Span { start, end },
-        })
-    }
-
-    fn parse_trait_decl(&mut self) -> Option<TraitDecl> {
-        let start = self.current_span().start;
-        self.expect(&Token::Trait)?;
-        let name = self.parse_ident()?;
-        let generic_params = self.parse_generic_params_opt();
-        self.expect(&Token::Colon)?;
-        let members = self.parse_trait_body()?;
-        let end = self.current_span().start;
-        Some(TraitDecl {
-            name,
-            generic_params,
-            members,
-            span: Span { start, end },
-        })
-    }
-
-    fn parse_impl_block(&mut self) -> Option<ImplBlock> {
-        let start = self.current_span().start;
-        self.expect(&Token::Impl)?;
-        let ty = self.parse_type_expr()?;
-        let for_trait = if *self.peek() == Token::For {
-            self.advance();
-            Some(self.parse_type_expr()?)
-        } else {
-            None
-        };
-        // Swap: in `impl Trait for Type`, ty is trait and for_trait is the implementing type.
-        let (impl_ty, trait_ty) = if for_trait.is_some() {
-            (for_trait.unwrap(), Some(ty))
-        } else {
-            (ty, None)
-        };
-        self.expect(&Token::Colon)?;
-        let methods = self.parse_impl_body(false)?;
-        let end = self.current_span().start;
-        Some(ImplBlock {
-            ty: impl_ty,
-            for_trait: trait_ty,
-            methods,
-            span: Span { start, end },
-        })
-    }
-
     fn parse_const_decl(&mut self) -> Option<ConstDecl> {
         let start = self.current_span().start;
         self.expect(&Token::Const)?;
@@ -1488,12 +1191,12 @@ impl<'a> Parser<'a> {
         self.expect(&Token::Colon)?;
         let ty = if self.has_left_arrow_before_line_end() || self.has_eq_before_line_end() {
             let ty = self.parse_type_expr()?;
-            if self.eat(&Token::LeftArrow) || self.eat(&Token::Eq) {
-                Some(ty)
-            } else {
-                self.expect(&Token::LeftArrow)?;
-                Some(ty)
+            if *self.peek() == Token::Eq {
+                self.reject_legacy_initializer("const", "use `<-` after the type annotation");
+                return None;
             }
+            self.expect(&Token::LeftArrow)?;
+            Some(ty)
         } else {
             None
         };
@@ -1520,11 +1223,11 @@ impl<'a> Parser<'a> {
         let name = self.parse_ident()?;
         self.expect(&Token::Colon)?;
         let ty = self.parse_type_expr()?;
-        if *self.peek() == Token::LeftArrow {
-            self.advance();
-        } else {
-            self.expect(&Token::Eq)?;
+        if *self.peek() == Token::Eq {
+            self.reject_legacy_initializer("static", "use `<-` after the type annotation");
+            return None;
         }
+        self.expect(&Token::LeftArrow)?;
         let value = self.parse_expr()?;
         let end = self.current_span().start;
         self.skip_newlines();
@@ -1810,15 +1513,14 @@ impl<'a> Parser<'a> {
                 if matches!(self.peek(), Token::RParen | Token::Eof) {
                     break;
                 }
-                let field_name = if matches!(self.peek(), Token::Ident(_))
-                    && *self.peek2() == Token::Colon
-                {
-                    let name = self.parse_ident()?;
-                    self.advance();
-                    Some(name)
-                } else {
-                    None
-                };
+                let field_name =
+                    if matches!(self.peek(), Token::Ident(_)) && *self.peek2() == Token::Colon {
+                        let name = self.parse_ident()?;
+                        self.advance();
+                        Some(name)
+                    } else {
+                        None
+                    };
                 if let Some(ty) = self.parse_type_expr() {
                     types.push(ty);
                     field_names.push(field_name);
@@ -1892,8 +1594,17 @@ impl<'a> Parser<'a> {
 
     fn parse_fn_sig(&mut self) -> Option<FunctionSig> {
         let start = self.current_span().start;
-        let has_fn = self.eat(&Token::Fn);
-        let _ = has_fn;
+        if *self.peek() == Token::Fn {
+            let span = self.current_span();
+            self.advance();
+            self.sink.emit(
+                Diagnostic::error(
+                    "legacy `fn` contract signatures are unsupported; omit `fn` from the method signature",
+                )
+                .with_span(span, "remove the legacy keyword")
+                .with_code("E0103"),
+            );
+        }
         let name = self.parse_ident()?;
         let generic_params = self.parse_generic_params_opt();
         let params = if *self.peek() == Token::LParen {
@@ -1922,7 +1633,7 @@ impl<'a> Parser<'a> {
     // Impl body
     // ─────────────────────────────────────────────────────────────────────────
 
-    fn parse_impl_body(&mut self, redesigned: bool) -> Option<Vec<FunctionDecl>> {
+    fn parse_impl_body(&mut self) -> Option<Vec<FunctionDecl>> {
         let mut methods = Vec::new();
         match self.peek() {
             Token::Newline => {
@@ -1941,11 +1652,7 @@ impl<'a> Parser<'a> {
                         self.advance();
                         continue;
                     }
-                    let method = if redesigned {
-                        self.parse_redesign_method_decl()
-                    } else {
-                        self.parse_fn_decl()
-                    };
+                    let method = self.parse_redesign_method_decl();
                     if let Some(f) = method {
                         methods.push(f);
                     } else {
@@ -1963,11 +1670,7 @@ impl<'a> Parser<'a> {
                     if matches!(self.peek(), Token::RBrace | Token::Eof) {
                         break;
                     }
-                    let method = if redesigned {
-                        self.parse_redesign_method_decl()
-                    } else {
-                        self.parse_fn_decl()
-                    };
+                    let method = self.parse_redesign_method_decl();
                     if let Some(method) = method {
                         methods.push(method);
                     } else {
@@ -2064,7 +1767,11 @@ impl<'a> Parser<'a> {
         let name = self.parse_ident()?;
         self.expect(&Token::Colon)?;
         let ty = self.parse_type_expr()?;
-        let default = if *self.peek() == Token::LeftArrow || *self.peek() == Token::Eq {
+        if *self.peek() == Token::Eq {
+            self.reject_legacy_initializer("parameter default", "use `<-`");
+            return None;
+        }
+        let default = if *self.peek() == Token::LeftArrow {
             self.advance();
             Some(self.parse_expr()?)
         } else {
@@ -2087,6 +1794,15 @@ impl<'a> Parser<'a> {
         if !matches!(self.peek(), Token::Lt | Token::LBracket) {
             return vec![];
         }
+        if *self.peek() == Token::Lt {
+            self.sink.emit(
+                Diagnostic::error(
+                    "legacy angle-bracket generic parameters are unsupported; use square brackets",
+                )
+                .with_span(self.current_span(), "replace `<...>` with `[...]`")
+                .with_code("E0103"),
+            );
+        }
         let closing = if *self.peek() == Token::Lt {
             self.advance();
             Token::Gt
@@ -2097,7 +1813,10 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         loop {
             self.skip_newlines();
-            if matches!(self.peek(), Token::Gt | Token::Shr | Token::RBracket | Token::Eof) {
+            if matches!(
+                self.peek(),
+                Token::Gt | Token::Shr | Token::RBracket | Token::Eof
+            ) {
                 break;
             }
             let start = self.current_span().start;
@@ -2173,13 +1892,15 @@ impl<'a> Parser<'a> {
             Token::While => self.parse_while_stmt().map(Stmt::While),
             Token::Loop => self.parse_loop_stmt().map(Stmt::Loop),
             Token::For => self.parse_for_stmt(),
-            Token::Match => self.parse_match_stmt().map(Stmt::Match),
+            Token::Match => self.reject_legacy_statement("match", "route"),
             Token::Unsafe => {
                 self.advance();
                 self.parse_colon_block().map(Stmt::Unsafe)
             }
-            Token::Fn => self.parse_fn_decl().map(|f| Stmt::Function(f)),
-            Token::Task => self.parse_task_decl().map(|t| Stmt::Task(t)),
+            Token::Fn => {
+                self.reject_legacy_statement("fn", "a derive/shift declaration or closure")
+            }
+            Token::Task => self.reject_legacy_statement("task", "async shift and task_group"),
             // ADR-018 allows exactly one derive form (top level only):
             // a `derive` inside a block is a loud error, not an expr.
             Token::Derive => {
@@ -2191,12 +1912,14 @@ impl<'a> Parser<'a> {
                 );
                 None
             }
-            Token::Struct => self.parse_struct_decl().map(|s| Stmt::Struct(s)),
+            Token::Struct => self.reject_legacy_statement("struct", "archetype"),
             Token::DocComment(_) | Token::LineComment(_) | Token::BlockComment(_) => {
                 self.advance();
                 self.parse_stmt()
             }
-            Token::Ident(s) if s == "state" => self.parse_state_stmt().map(Stmt::State),
+            Token::Ident(s) if s == "state" => {
+                self.reject_legacy_statement("state", "var or the UI model syntax")
+            }
             Token::Ident(s) if s == "task_group" => {
                 self.advance();
                 self.parse_colon_block().map(Stmt::TaskGroup)
@@ -2204,23 +1927,34 @@ impl<'a> Parser<'a> {
             Token::Ident(s) if s == "on" && self.ui_provider_enabled => {
                 self.parse_ui_event_handler().map(Stmt::UiEvent)
             }
-            Token::Ident(s) if s == "route" => self
-                .parse_expr_or_assign_stmt(),
-            Token::Ident(_) => {
-                if *self.peek2() == Token::LParen {
-                    self.parse_ident_paren_stmt()
-                } else if *self.peek2() == Token::Colon {
-                    if self.is_bare_decl_ahead_no_parens() {
-                        self.parse_bare_decl_stmt()
-                    } else if self.is_field_decl_ahead() {
-                        self.parse_bare_field_stmt()
-                    } else {
-                        self.parse_expr_or_assign_stmt()
-                    }
-                } else {
-                    self.parse_expr_or_assign_stmt()
-                }
+            Token::Ident(s) if s == "route" => self.parse_expr_or_assign_stmt(),
+            Token::Ident(_) if *self.peek2() == Token::LParen => self.parse_ident_paren_stmt(),
+            Token::Ident(_)
+                if *self.peek2() == Token::Colon
+                    && matches!(
+                        self.peek3(),
+                        Token::Newline | Token::Indent | Token::LBrace | Token::Dedent | Token::Eof
+                    ) =>
+            {
+                let start = self.current_span().start;
+                let name = self.parse_ident()?;
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "legacy bare statement declaration `{name}` is not supported; use an explicit declaration keyword"
+                    ))
+                    .with_span(
+                        Span {
+                            start,
+                            end: self.current_span().end,
+                        },
+                        "legacy syntax",
+                    )
+                    .with_code("E0103"),
+                );
+                let _ = self.parse_colon_block();
+                None
             }
+            Token::Ident(_) => self.parse_expr_or_assign_stmt(),
             _ => self.parse_expr_or_assign_stmt(),
         }
     }
@@ -2414,7 +2148,7 @@ impl<'a> Parser<'a> {
                 Token::Colon if depth == 0 => {
                     let first = self.tokens.get(self.pos + 2).map(|s| &s.node);
                     let second = self.tokens.get(self.pos + 3).map(|s| &s.node);
-                    empty_parens = j == self.pos + 2;
+                    empty_parens = j == self.pos + 3;
                     looks_like_params = matches!(first, Some(Token::Ident(_)))
                         && matches!(second, Some(Token::Colon));
                     break;
@@ -2427,35 +2161,30 @@ impl<'a> Parser<'a> {
 
         if (empty_parens || looks_like_params) && !is_ui_component {
             let name = self.parse_ident()?;
-            let generic_params = Vec::new();
-            let params = if *self.peek() == Token::LParen {
-                self.parse_param_list()?
-            } else {
-                Vec::new()
-            };
-            let return_ty = if *self.peek() == Token::Arrow {
+            if *self.peek() == Token::LParen {
+                let _params = self.parse_param_list()?;
+            }
+            let _return_ty = if *self.peek() == Token::Arrow {
                 self.advance();
-                Some(self.parse_type_expr()?)
+                self.parse_type_expr()
             } else {
                 None
             };
-            let body = self.parse_colon_block()?;
-            let end = body.span.end;
-            let func = FunctionDecl {
-                name,
-                effect: FunctionEffect::Unspecified,
-                is_async: false,
-                generic_params,
-                params,
-                return_ty,
-                body: FunctionBody::Block(body),
-                span: Span { start, end },
-                extern_abi: None,
-                link_name: None,
-                is_c_abi_export: false,
-                is_managed: false,
-            };
-            return Some(Stmt::Function(func));
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "legacy nested function declaration `{name}` is not supported; use a closure or move the declaration to module scope"
+                ))
+                .with_span(
+                    Span {
+                        start,
+                        end: self.current_span().start,
+                    },
+                    "legacy syntax",
+                )
+                .with_code("E0103"),
+            );
+            let _body = self.parse_colon_block();
+            return None;
         }
 
         self.parse_expr_or_assign_stmt()
@@ -2491,141 +2220,6 @@ impl<'a> Parser<'a> {
                 | "select"
                 | "dialog"
         )
-    }
-
-    /// Returns true if the next tokens look like `Ident : TypeStart`
-    /// where TypeStart is a known type name, a tuple type `(`, or a
-    /// collection type `[T]` whose first inner token is a type-like ident
-    /// or nested paren. Call expressions and literals are excluded.
-    fn is_field_decl_ahead(&self) -> bool {
-        if !matches!(self.peek(), Token::Ident(_)) {
-            return false;
-        }
-        if *self.peek2() != Token::Colon {
-            return false;
-        }
-        match self.peek3() {
-            Token::Ident(ref name) if self.known_types.contains(name.as_str()) => {
-                !matches!(
-                    self.peek4(),
-                    Token::Dot
-                        | Token::LParen
-                        | Token::Plus
-                        | Token::Minus
-                        | Token::Star
-                        | Token::Slash
-                        | Token::Percent
-                        | Token::EqEq
-                        | Token::BangEq
-                        | Token::Gt
-                        | Token::LtEq
-                        | Token::GtEq
-                )
-            }
-            Token::LParen => true,
-            Token::LBracket => match self.peek4() {
-                Token::Ident(_) | Token::LParen => true,
-                // Nested collection type (`headers: [[String]]`): only
-                // when a known type name follows the inner `[`, so a
-                // `matrix: [[1, 2]]` list VALUE still parses as a Decl
-                // statement instead of a mistyped field.
-                Token::LBracket => match self.peek5() {
-                    Token::Ident(ref name) => self.known_types.contains(name.as_str()),
-                    Token::LParen => true,
-                    _ => false,
-                },
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// Returns true if the next tokens look like a bare declaration without
-    /// preceding parens: `identifier: block`. This is only checked when the
-    /// identifier is directly followed by `:` (no `(` in between).
-    fn is_bare_decl_ahead_no_parens(&self) -> bool {
-        if !matches!(self.peek(), Token::Ident(_)) {
-            return false;
-        }
-        if *self.peek2() != Token::Colon {
-            return false;
-        }
-        let next = self.peek3();
-        matches!(
-            next,
-            Token::Newline | Token::Indent | Token::LBrace | Token::Dedent | Token::Eof
-        )
-    }
-
-    fn parse_bare_field_stmt(&mut self) -> Option<Stmt> {
-        let start = self.current_span().start;
-        let name = self.parse_ident()?;
-        self.expect(&Token::Colon)?;
-        let ty = self.parse_type_expr()?;
-        let end = self.current_span().start;
-        self.skip_newlines();
-        Some(Stmt::BareField(FieldDecl {
-            name,
-            ty,
-            span: Span { start, end },
-        }))
-    }
-
-    fn parse_bare_decl_stmt(&mut self) -> Option<Stmt> {
-        let start = self.current_span().start;
-        let name = self.parse_ident()?;
-        let generic_params = Vec::new();
-        let params = if *self.peek() == Token::LParen {
-            self.parse_param_list()?
-        } else {
-            Vec::new()
-        };
-        let return_ty = if *self.peek() == Token::Arrow {
-            self.advance();
-            Some(self.parse_type_expr()?)
-        } else {
-            None
-        };
-        let body = self.parse_colon_block()?;
-        let end = body.span.end;
-        let func = FunctionDecl {
-            name,
-            effect: FunctionEffect::Unspecified,
-            is_async: false,
-            generic_params,
-            params,
-            return_ty,
-            body: FunctionBody::Block(body),
-            span: Span { start, end },
-            extern_abi: None,
-            link_name: None,
-            is_c_abi_export: false,
-            is_managed: false,
-        };
-        Some(Stmt::Function(func))
-    }
-
-    /// Parse a task declaration `task name[(params)]: block` into a
-    /// `TaskDecl`. Explicit form only (see `ast::TaskDecl`): no
-    /// classification, no return-type annotation (calls yield opaque
-    /// join handles), always a block body.
-    fn parse_task_decl(&mut self) -> Option<TaskDecl> {
-        let start = self.current_span().start;
-        self.expect(&Token::Task)?;
-        let name = self.parse_ident()?;
-        let params = if *self.peek() == Token::LParen {
-            self.parse_param_list()?
-        } else {
-            Vec::new()
-        };
-        let body = self.parse_colon_block()?;
-        let end = body.span.end;
-        Some(TaskDecl {
-            name,
-            params,
-            body,
-            span: Span { start, end },
-        })
     }
 
     /// Parse a derive declaration `derive Serialize for User:` into a
@@ -2672,16 +2266,21 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        if *self.peek() == Token::Eq {
+            let replacement = if ty.is_some() {
+                "use `<-` after the type annotation"
+            } else {
+                "use `:` for an inferred binding"
+            };
+            self.reject_legacy_initializer("let", replacement);
+            return None;
+        }
         if ty.is_some() {
             if *self.peek() == Token::LeftArrow {
-                self.advance();
-            } else if *self.peek() == Token::Eq {
                 self.advance();
             } else {
                 self.expect(&Token::LeftArrow)?;
             }
-        } else if *self.peek() == Token::Eq {
-            self.advance();
         }
         let value = self.parse_expr()?;
         let end = self.current_span().start;
@@ -2708,16 +2307,21 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        if *self.peek() == Token::Eq {
+            let replacement = if ty.is_some() {
+                "use `<-` after the type annotation"
+            } else {
+                "use `:` for an inferred binding"
+            };
+            self.reject_legacy_initializer("var", replacement);
+            return None;
+        }
         if ty.is_some() {
             if *self.peek() == Token::LeftArrow {
-                self.advance();
-            } else if *self.peek() == Token::Eq {
                 self.advance();
             } else {
                 self.expect(&Token::LeftArrow)?;
             }
-        } else if *self.peek() == Token::Eq {
-            self.advance();
         }
         let value = self.parse_expr()?;
         let end = self.current_span().start;
@@ -2730,24 +2334,14 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_state_stmt(&mut self) -> Option<StateStmt> {
-        let start = self.current_span().start;
-        self.advance(); // consume `state` ident
-        let name = self.parse_ident()?;
-        // Optional type annotation
-        if *self.peek() == Token::Colon {
-            self.advance();
-            self.parse_type_expr(); // consume but discard for now
-        }
-        self.expect(&Token::Eq)?;
-        let value = self.parse_expr()?;
-        let end = self.current_span().start;
-        self.skip_newlines();
-        Some(StateStmt {
-            name,
-            value,
-            span: Span { start, end },
-        })
+    fn reject_legacy_initializer(&mut self, binding: &str, replacement: &str) {
+        self.sink.emit(
+            Diagnostic::error(format!(
+                "legacy `=` initializer in `{binding}` is unsupported; {replacement}"
+            ))
+            .with_span(self.current_span(), "replace `=`")
+            .with_code("E0103"),
+        );
     }
 
     fn parse_return_stmt(&mut self) -> Option<ReturnStmt> {
@@ -2792,13 +2386,13 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.expect(&Token::If)?;
 
-        // Handle `if let Some(x) = expr` pattern — consume `let` but simplify
-        // to expression for now.
         if *self.peek() == Token::Let {
-            self.advance(); // `let`
-                            // parse the pattern loosely as ident or Type(ident)
-            self.parse_pattern(); // discard — we just need to consume it
-            self.expect(&Token::Eq);
+            self.sink.emit(
+                Diagnostic::error("legacy `if let` is unsupported; use an exhaustive `route`")
+                    .with_span(self.current_span(), "legacy syntax")
+                    .with_code("E0103"),
+            );
+            return None;
         }
 
         let condition = self.parse_header_expr()?;
@@ -2967,7 +2561,13 @@ impl<'a> Parser<'a> {
         if is_otherwise && guard.is_some() {
             self.sink.emit(
                 Diagnostic::error("`otherwise` route rows cannot have guards")
-                    .with_span(Span { start, end: self.current_span().start }, "guard is not allowed")
+                    .with_span(
+                        Span {
+                            start,
+                            end: self.current_span().start,
+                        },
+                        "guard is not allowed",
+                    )
                     .with_code("E0104"),
             );
         }
@@ -3013,88 +2613,6 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_match_stmt(&mut self) -> Option<MatchStmt> {
-        let start = self.current_span().start;
-        self.expect(&Token::Match)?;
-        let scrutinee = self.parse_header_expr()?;
-        self.expect(&Token::Colon)?;
-        self.skip_newlines();
-        if *self.peek() != Token::Indent {
-            let span = self.current_span();
-            self.sink.emit(
-                Diagnostic::error("expected indented block after `match`")
-                    .with_span(span, "here")
-                    .with_code("E0103"),
-            );
-            return None;
-        }
-        self.advance(); // INDENT
-        let mut arms = Vec::new();
-        loop {
-            self.skip_newlines();
-            if matches!(self.peek(), Token::Dedent | Token::Eof) {
-                break;
-            }
-            if let Some(arm) = self.parse_match_arm() {
-                arms.push(arm);
-            } else {
-                break;
-            }
-        }
-        if *self.peek() == Token::Dedent {
-            self.advance();
-        }
-        let end = self.current_span().start;
-        Some(MatchStmt {
-            scrutinee,
-            arms,
-            span: Span { start, end },
-        })
-    }
-
-    fn parse_match_arm(&mut self) -> Option<MatchArm> {
-        let start = self.current_span().start;
-        let pattern = self.parse_pattern()?;
-        let guard = if *self.peek() == Token::If {
-            self.advance();
-            Some(self.parse_header_expr()?)
-        } else {
-            None
-        };
-        // Body is either `: expr` (inline) or a colon-block.
-        let body = if *self.peek() == Token::Colon {
-            self.advance();
-            match self.peek() {
-                Token::Newline => {
-                    self.advance();
-                    let block = self.parse_indented_block()?;
-                    MatchBody::Block(block)
-                }
-                _ => {
-                    let expr = self.parse_expr()?;
-                    MatchBody::Expr(expr)
-                }
-            }
-        } else {
-            let span = self.current_span();
-            self.sink.emit(
-                Diagnostic::error("expected `:` after match arm pattern")
-                    .with_span(span, "here")
-                    .with_code("E0104"),
-            );
-            return None;
-        };
-        let end = self.current_span().start;
-        self.skip_newlines();
-        Some(MatchArm {
-            pattern,
-            guard,
-            body,
-            is_otherwise: false,
-            span: Span { start, end },
-        })
-    }
-
     /// Expression statement or assignment: `expr` or `lvalue op= expr`.
     fn parse_expr_or_assign_stmt(&mut self) -> Option<Stmt> {
         let previous_suppression = self.suppress_colon_call;
@@ -3102,8 +2620,30 @@ impl<'a> Parser<'a> {
         let parsed = self.parse_expr();
         self.suppress_colon_call = previous_suppression;
         let expr = parsed?;
+        if matches!(
+            self.peek(),
+            Token::Eq
+                | Token::PlusEq
+                | Token::MinusEq
+                | Token::StarEq
+                | Token::SlashEq
+                | Token::PercentEq
+                | Token::AmpEq
+                | Token::PipeEq
+                | Token::CaretEq
+                | Token::ShlEq
+                | Token::ShrEq
+        ) {
+            self.sink.emit(
+                Diagnostic::error(
+                    "legacy assignment operators are unsupported; use a colon-led update such as `value: next`",
+                )
+                .with_span(self.current_span(), "replace this assignment")
+                .with_code("E0103"),
+            );
+            return None;
+        }
         let op = match self.peek() {
-            Token::Eq => Some(AssignOp::Eq),
             Token::Colon => {
                 if let Expr::Call(ref call) = expr {
                     let block = self.parse_colon_block()?;
@@ -3134,16 +2674,6 @@ impl<'a> Parser<'a> {
                     },
                 }));
             }
-            Token::PlusEq => Some(AssignOp::PlusEq),
-            Token::MinusEq => Some(AssignOp::MinusEq),
-            Token::StarEq => Some(AssignOp::StarEq),
-            Token::SlashEq => Some(AssignOp::SlashEq),
-            Token::PercentEq => Some(AssignOp::PercentEq),
-            Token::AmpEq => Some(AssignOp::AmpEq),
-            Token::PipeEq => Some(AssignOp::PipeEq),
-            Token::CaretEq => Some(AssignOp::CaretEq),
-            Token::ShlEq => Some(AssignOp::ShlEq),
-            Token::ShrEq => Some(AssignOp::ShrEq),
             _ => None,
         };
         if let Some(op) = op {
@@ -3283,9 +2813,14 @@ impl<'a> Parser<'a> {
         let end = self.current_span().start;
         if saw_named && saw_positional {
             self.sink.emit(
-                Diagnostic::error("variant payload patterns cannot mix named and positional fields")
-                    .with_span(Span { start, end }, "use all named fields or all positional fields")
-                    .with_code("E0101"),
+                Diagnostic::error(
+                    "variant payload patterns cannot mix named and positional fields",
+                )
+                .with_span(
+                    Span { start, end },
+                    "use all named fields or all positional fields",
+                )
+                .with_code("E0101"),
             );
             return Some(Pattern::Variant(name, positional, Span { start, end }));
         }
@@ -3734,8 +3269,7 @@ impl<'a> Parser<'a> {
                     let args = self.parse_arg_list()?;
                     // NOTE: trailing blocks (`call(args): block`) are NOT parsed
                     // here in expression context. They are handled at statement
-                    // level by `parse_bare_decl_or_expr_item` and
-                    // `parse_colon_block`. Parsing them here would be ambiguous
+                    // level by `parse_expr_or_assign_stmt`. Parsing them here would be ambiguous
                     // with the colon that follows an `if`/`match`/`for` condition.
                     let end = self.current_span().start;
                     expr = Expr::Call(CallExpr {
@@ -4162,64 +3696,15 @@ impl<'a> Parser<'a> {
                 self.expect(&Token::RParen);
                 Some(expr)
             }
-            Token::PipePipe => {
-                // Zero-argument closure: `|| body`
-                let start = self.current_span().start;
-                self.advance();
-                let body = self.parse_expr()?;
-                let end = self.current_span().end;
-                Some(Expr::Closure(ClosureExpr {
-                    captures: Vec::new(),
-                    legacy_implicit_captures: true,
-                    param_mutability: Vec::new(),
-                    params: Vec::new(),
-                    param_types: Vec::new(),
-                    body: Box::new(body),
-                    span: Span { start, end },
-                }))
-            }
-            Token::Pipe => {
-                // Closure: `|params| body`
-                let start = self.current_span().start;
-                self.advance(); // consume `|`
-                let mut params = Vec::new();
-                let mut param_mutability = Vec::new();
-                let mut param_types = Vec::new();
-                // Parse parameters: `|a, b|` or `|x: Int|`
-                if *self.peek() != Token::Pipe {
-                    loop {
-                        self.skip_newlines();
-                        if let Token::Ident(ref name) = self.peek() {
-                            params.push(name.clone());
-                            self.advance();
-                            let ty = if *self.peek() == Token::Colon {
-                                self.advance();
-                                Some(self.parse_type_expr()?)
-                            } else {
-                                None
-                            };
-                            param_mutability.push(false);
-                            param_types.push(ty);
-                        } else {
-                            break;
-                        }
-                        if !self.eat(&Token::Comma) {
-                            break;
-                        }
-                    }
-                }
-                self.expect(&Token::Pipe); // closing `|`
-                let body = self.parse_expr()?;
-                let end = self.current_span().end;
-                Some(Expr::Closure(ClosureExpr {
-                    captures: Vec::new(),
-                    legacy_implicit_captures: true,
-                    param_mutability,
-                    params,
-                    param_types,
-                    body: Box::new(body),
-                    span: Span { start, end },
-                }))
+            Token::PipePipe | Token::Pipe => {
+                self.sink.emit(
+                    Diagnostic::error(
+                        "legacy pipe-delimited closures are unsupported; use backslash closure syntax",
+                    )
+                    .with_span(self.current_span(), "legacy closure")
+                    .with_code("E0103"),
+                );
+                None
             }
             Token::DotDotDot => {
                 // Spread expression: `...expr`
@@ -4375,9 +3860,11 @@ impl<'a> Parser<'a> {
                         Some(len) => len,
                         None => {
                             self.sink.emit(
-                                Diagnostic::error("fixed array length must be a non-negative integer literal")
-                                    .with_span(self.current_span(), "invalid fixed array length")
-                                    .with_code("E0101"),
+                                Diagnostic::error(
+                                    "fixed array length must be a non-negative integer literal",
+                                )
+                                .with_span(self.current_span(), "invalid fixed array length")
+                                .with_code("E0101"),
                             );
                             0
                         }
@@ -4386,7 +3873,10 @@ impl<'a> Parser<'a> {
                     return Some(TypeExpr::FixedArray(
                         Box::new(inner),
                         len,
-                        Span { start, end: self.current_span().start },
+                        Span {
+                            start,
+                            end: self.current_span().start,
+                        },
                     ));
                 }
                 let end = self.current_span().end;
@@ -4443,6 +3933,15 @@ impl<'a> Parser<'a> {
                 }
                 // Generic args: `Name<T, U>`
                 let generic_args = if matches!(self.peek(), Token::Lt | Token::LBracket) {
+                    if *self.peek() == Token::Lt {
+                        self.sink.emit(
+                            Diagnostic::error(
+                                "legacy angle-bracket generic arguments are unsupported; use square brackets",
+                            )
+                            .with_span(self.current_span(), "replace `<...>` with `[...]`")
+                            .with_code("E0103"),
+                        );
+                    }
                     let closing = if *self.peek() == Token::Lt {
                         self.advance();
                         Token::Gt
@@ -4453,7 +3952,10 @@ impl<'a> Parser<'a> {
                     let mut args = Vec::new();
                     loop {
                         self.skip_newlines();
-                        if matches!(self.peek(), Token::Gt | Token::Shr | Token::RBracket | Token::Eof) {
+                        if matches!(
+                            self.peek(),
+                            Token::Gt | Token::Shr | Token::RBracket | Token::Eof
+                        ) {
                             break;
                         }
                         if let Some(t) = self.parse_type_expr() {
@@ -4550,32 +4052,6 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-    }
-}
-
-fn mark_repr_c(item: &mut Item) -> bool {
-    match item {
-        Item::Struct(struct_decl) => {
-            struct_decl.repr_c = true;
-            true
-        }
-        Item::Export(inner) => mark_repr_c(inner),
-        _ => false,
-    }
-}
-
-fn mark_native_link(item: &mut Item, link_name: String) -> bool {
-    match item {
-        Item::Function(function) if function.extern_abi.is_some() => {
-            if function.link_name.is_some() {
-                false
-            } else {
-                function.link_name = Some(link_name);
-                true
-            }
-        }
-        Item::Export(inner) => mark_native_link(inner, link_name),
-        _ => false,
     }
 }
 

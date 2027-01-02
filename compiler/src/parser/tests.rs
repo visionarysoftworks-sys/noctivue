@@ -75,11 +75,49 @@ derive incremented(values: List[Int]) -> List[Int]:
         FunctionBody::Block(block) => block,
         other => panic!("expected block body, got {other:?}"),
     };
-    assert!(
-        matches!(body.stmts[2], Stmt::Assign(_)),
-        "{:?}",
-        body.stmts
+    assert!(matches!(body.stmts[2], Stmt::Assign(_)), "{:?}", body.stmts);
+}
+
+#[test]
+fn legacy_declarations_are_rejected_with_migration_guidance() {
+    for (source, keyword, replacement) in [
+        ("fn old() -> Int: 1\n", "fn", "derive or shift"),
+        ("struct Point:\n    x: Int\n", "struct", "archetype"),
+        ("enum Zone:\n    North\n", "enum", "state"),
+        ("trait Show:\n    show(self)\n", "trait", "contract"),
+        ("impl Point:\n    fn show(self): 1\n", "impl", "extend"),
+        (
+            "export derive visible() -> Int: 1\n",
+            "export",
+            "public by default",
+        ),
+    ] {
+        let (_, sink) = parse_with_errors(source);
+        assert!(
+            sink.diagnostics().iter().any(|diagnostic| {
+                diagnostic.code.as_deref() == Some("E0103")
+                    && diagnostic.message.contains(keyword)
+                    && diagnostic.message.contains(replacement)
+            }),
+            "expected migration guidance for `{keyword}`: {:?}",
+            sink.diagnostics()
+        );
+    }
+
+    let (program, sink) =
+        parse_with_errors("fn old():\n    1\narchetype Current:\n    value: Int\n");
+    assert_eq!(
+        sink.diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.code.as_deref() == Some("E0103"))
+            .count(),
+        1,
+        "one legacy declaration should produce one focused error"
     );
+    assert!(matches!(
+        program.items.first(),
+        Some(Item::Public(inner)) if matches!(inner.as_ref(), Item::Struct(declaration) if declaration.name == "Current")
+    ));
 }
 
 #[test]
@@ -127,9 +165,7 @@ shift update():
 
 #[test]
 fn archetype_layout_directive_is_validated_and_retained() {
-    let prog = parse_clean(
-        "archetype CPoint:\n    layout: C\n    x: Int\n    y: Int\n",
-    );
+    let prog = parse_clean("archetype CPoint:\n    layout: C\n    x: Int\n    y: Int\n");
     match visibility_inner(&prog.items[0]) {
         Item::Struct(archetype) => {
             assert!(archetype.repr_c);
@@ -368,11 +404,7 @@ fn ui_copy_identifier_remains_captureable_by_name() {
     let (_, sink) = parse_with_errors(
         "import @ui\nsurface View(copy: Int):\n    button():\n        on tap [copy]():\n            copy\n",
     );
-    assert!(
-        !sink.has_errors(),
-        "parse errors: {:?}",
-        sink.diagnostics()
-    );
+    assert!(!sink.has_errors(), "parse errors: {:?}", sink.diagnostics());
 }
 
 #[test]
@@ -417,9 +449,7 @@ fn aliases_preserve_target_and_generic_parameters() {
 
 #[test]
 fn redesigned_declarations_are_public_unless_marked_private() {
-    let program = parse_clean(
-        "derive visible() -> Int: 1\nprivate derive hidden() -> Int: 2\n",
-    );
+    let program = parse_clean("derive visible() -> Int: 1\nprivate derive hidden() -> Int: 2\n");
     assert!(matches!(
         &program.items[0],
         Item::Public(inner) if matches!(inner.as_ref(), Item::Function(function) if function.name == "visible")
@@ -456,7 +486,9 @@ extend Point with Show:
     let braced = parse_clean(
         "contract Show: { show(self: &Self) -> String }\nextend Point with Show: { show(self: &Point) -> String: \"point\" }\n",
     );
-    assert!(matches!(visibility_inner(&braced.items[1]), Item::Impl(implementation) if implementation.methods.len() == 1));
+    assert!(
+        matches!(visibility_inner(&braced.items[1]), Item::Impl(implementation) if implementation.methods.len() == 1)
+    );
 }
 
 #[test]
