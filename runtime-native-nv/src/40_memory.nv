@@ -102,6 +102,95 @@ fn bb_view_release(view_handle: Int):
         previous = current
         current = rd(current + 24)
 
+fn bb_ensure_capacity(record: Int, required: Int):
+    let capacity = rd(record)
+    if required <= capacity:
+        return
+    var bigger = 16
+    if capacity > 0:
+        if capacity > 4611686018427387903:
+            bigger = required
+        else:
+            bigger = capacity * 2
+    while bigger < required:
+        if bigger > 4611686018427387903:
+            bigger = required
+        else:
+            bigger = bigger * 2
+    let data = mem_new(bigger)
+    let old_data = rd(record + 16)
+    if old_data != 0:
+        mem_copy(data, old_data, rd(record + 8))
+        mem_free(old_data)
+    wr(record, bigger)
+    wr(record + 16, data)
+
+fn bb_codec_name(op: Int) -> Int:
+    if op == 8:
+        return literal("byte_buffer_patch_u8_builtin")
+    var patch = false
+    var code = op - 10
+    if op >= 30:
+        patch = true
+        code = op - 30
+    var scalar_name = 0
+    let scalar = code / 2
+    if scalar == 0:
+        scalar_name = literal("u8")
+    if scalar == 1:
+        scalar_name = literal("i8")
+    if scalar == 2:
+        scalar_name = literal("u16")
+    if scalar == 3:
+        scalar_name = literal("i16")
+    if scalar == 4:
+        scalar_name = literal("u32")
+    if scalar == 5:
+        scalar_name = literal("i32")
+    if scalar == 6:
+        scalar_name = literal("u64")
+    if scalar == 7:
+        scalar_name = literal("i64")
+    var prefix = literal("byte_buffer_write_")
+    if patch:
+        prefix = literal("byte_buffer_patch_")
+    if scalar < 2:
+        return concat3(prefix, scalar_name, literal("_builtin"))
+    if (code & 1) == 0:
+        return concat3(prefix, scalar_name, literal("_le_builtin"))
+    concat3(prefix, scalar_name, literal("_be_builtin"))
+
+fn bb_codec_error(name: Int, reason: Int) -> Int:
+    pair(1, concat3(name, literal(": "), reason))
+
+fn bb_decode(data: Int, index: Int, width: Int, big_endian: Bool, signed: Bool) -> Int:
+    var raw = 0
+    var i = 0
+    while i < width:
+        if big_endian:
+            raw = (raw << 8) | rd8(data + index + i)
+        else:
+            raw = raw | (rd8(data + index + i) << (i * 8))
+        i += 1
+    if !signed || width == 8:
+        return raw
+    if width == 1 && raw >= 128:
+        return raw - 256
+    if width == 2 && raw >= 32768:
+        return raw - 65536
+    if width == 4 && raw >= 2147483648:
+        return raw - 4294967296
+    raw
+
+fn bb_encode(data: Int, index: Int, width: Int, big_endian: Bool, value: Int):
+    var i = 0
+    while i < width:
+        var shift = i * 8
+        if big_endian:
+            shift = (width - 1 - i) * 8
+        wr8(data + index + i, (value >> shift) & 255)
+        i += 1
+
 export extern "C" fn noctivue_rt_byte_buffer_op(op: Int, handle: Int, index: Int, value: Int) -> Int:
     if op == 0:
         if index < 0:
@@ -138,18 +227,10 @@ export extern "C" fn noctivue_rt_byte_buffer_op(op: Int, handle: Int, index: Int
             trap("byte buffer handle is released or invalid")
         if rd(record + 32) > 0:
             trap("byte_buffer_append_builtin: cannot mutate ByteBuffer while a borrowed view is live")
-        var capacity = rd(record)
-        var length = rd(record + 8)
-        if length >= capacity:
-            var bigger = 16
-            if capacity > 0:
-                bigger = capacity * 2
-            let data = mem_new(bigger)
-            if rd(record + 16) != 0:
-                mem_copy(data, rd(record + 16), length)
-                mem_free(rd(record + 16))
-            wr(record, bigger)
-            wr(record + 16, data)
+        let length = rd(record + 8)
+        if length == 9223372036854775807:
+            trap("byte_buffer_append_builtin: length is out of range")
+        bb_ensure_capacity(record, length + 1)
         let data = rd(record + 16)
         wr8(data + length, value)
         wr(record + 8, length + 1)
@@ -237,20 +318,93 @@ export extern "C" fn noctivue_rt_byte_buffer_op(op: Int, handle: Int, index: Int
         wr(bb_head(), cloned)
         return cloned
 
+    if op == 8 || (op >= 10 && op <= 25) || (op >= 30 && op <= 45):
+        var patch = op == 8
+        var code = 0
+        if op == 8:
+            code = 0
+        else:
+            if op <= 25:
+                code = op - 10
+            else:
+                patch = true
+                code = op - 30
+        let scalar = code / 2
+        let big_endian = (code & 1) != 0
+        var width = 1
+        if scalar >= 2 && scalar <= 3:
+            width = 2
+        if scalar >= 4 && scalar <= 5:
+            width = 4
+        if scalar >= 6:
+            width = 8
+        if width == 1 && big_endian:
+            trap("invalid ByteBuffer encoding operation")
+        let signed = (scalar & 1) != 0
+        let name = bb_codec_name(op)
+        let record = bb_find(handle)
+        if record == 0:
+            return bb_codec_error(name, literal("buffer handle is invalid"))
+        if rd(record + 32) > 0:
+            return bb_codec_error(name, literal("cannot mutate ByteBuffer while a borrowed view is live"))
+        let length = rd(record + 8)
+        let data = rd(record + 16)
+        if patch:
+            if index < 0:
+                return bb_codec_error(name, literal("offset is out of range"))
+            if index > length || width > length - index:
+                return bb_codec_error(name, literal("offset is out of bounds"))
+            let previous = bb_decode(data, index, width, big_endian, signed)
+            bb_encode(data, index, width, big_endian, value)
+            return pair(0, previous)
+        if length > 9223372036854775807 - width:
+            return bb_codec_error(name, literal("length is out of range"))
+        let new_length = length + width
+        bb_ensure_capacity(record, new_length)
+        bb_encode(rd(record + 16), length, width, big_endian, value)
+        wr(record + 8, new_length)
+        return pair(0, new_length)
+
+    if op == 9:
+        let record = bb_find(handle)
+        if record == 0:
+            return pair(1, literal("byte_buffer_align_builtin: buffer handle is invalid"))
+        if rd(record + 32) > 0:
+            return pair(1, literal("byte_buffer_align_builtin: cannot mutate ByteBuffer while a borrowed view is live"))
+        if index <= 0:
+            return pair(1, literal("byte_buffer_align_builtin: alignment must be positive"))
+        let length = rd(record + 8)
+        let padding = (index - length % index) % index
+        if padding > 9223372036854775807 - length:
+            return pair(1, literal("byte_buffer_align_builtin: allocation failed"))
+        let new_length = length + padding
+        bb_ensure_capacity(record, new_length)
+        let data = rd(record + 16)
+        var i = length
+        while i < new_length:
+            wr8(data + i, 0)
+            i += 1
+        wr(record + 8, new_length)
+        return pair(0, padding)
+
     if op == 27:
         let record = bb_find(handle)
         if record == 0:
-            trap("byte_buffer_slice_builtin: buffer handle is invalid")
-        if index < 0 || value < 0 || index + value > rd(record + 8):
-            trap("byte_buffer_slice_builtin: range is out of bounds")
+            return pair(1, literal("byte_buffer_slice_builtin: buffer handle is invalid"))
+        let length = rd(record + 8)
+        if index < 0 || value < 0 || index > length || value > length - index:
+            return pair(1, literal("byte_buffer_slice_builtin: range is out of bounds"))
+        let active = rd(record + 32)
+        if active == 9223372036854775807:
+            return pair(1, literal("byte_buffer_slice_builtin: active view count exhausted"))
         let view = mem_new(32)
         wr(view, handle)
         wr(view + 8, index)
         wr(view + 16, value)
         wr(view + 24, rd(bb_view_head()))
         wr(bb_view_head(), view)
-        wr(record + 32, rd(record + 32) + 1)
-        return view
+        wr(record + 32, active + 1)
+        return pair(0, view)
 
     if op == 28:
         let view = bb_view_find(handle)

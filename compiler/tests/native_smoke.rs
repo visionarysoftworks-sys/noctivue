@@ -580,72 +580,120 @@ fn noctivue_profile_accepts_byte_buffers() {
 }
 
 #[test]
-fn noctivue_profile_rejects_unimplemented_byte_buffer_operations() {
+fn noctivue_profile_accepts_result_backed_byte_buffer_operations() {
+    let source = r#"fn main() -> Int:
+    let buffer = byte_buffer_new_builtin(1)
+    byte_buffer_append_builtin(buffer, 65)
+    byte_buffer_append_builtin(buffer, 66)
+    match byte_buffer_write_u8_builtin(buffer, 255):
+        Ok(new_length):
+            if new_length != 3:
+                print("byte write result mismatch")
+        Err(_):
+            print("byte write failed")
+    match byte_buffer_align_builtin(buffer, 4):
+        Ok(padding):
+            if padding != 1:
+                print("align result mismatch")
+        Err(_):
+            print("align failed")
+    match byte_buffer_write_u16_be_builtin(buffer, 4660):
+        Ok(new_length):
+            if new_length != 6:
+                print("write result mismatch")
+        Err(_):
+            print("write failed")
+    match byte_buffer_patch_u16_be_builtin(buffer, 0, 22136):
+        Ok(previous):
+            if previous != 16706:
+                print("patch result mismatch")
+        Err(_):
+            print("patch failed")
+    match byte_buffer_patch_u8_builtin(buffer, 2, 127):
+        Ok(previous):
+            if previous != 255:
+                print("byte patch result mismatch")
+        Err(_):
+            print("byte patch failed")
+    match byte_buffer_write_i16_le_builtin(buffer, -2):
+        Ok(new_length):
+            if new_length != 8:
+                print("signed write result mismatch")
+        Err(_):
+            print("signed write failed")
+    match byte_buffer_patch_i16_le_builtin(buffer, 6, -3):
+        Ok(previous):
+            if previous != -2:
+                print("signed patch result mismatch")
+        Err(_):
+            print("signed patch failed")
+    match byte_buffer_write_u32_le_builtin(buffer, 305419896):
+        Ok(new_length):
+            if new_length != 12:
+                print("wide write result mismatch")
+        Err(_):
+            print("wide write failed")
+    match byte_buffer_patch_i32_be_builtin(buffer, 8, -1):
+        Ok(previous):
+            if previous != 305419896:
+                print("wide patch result mismatch")
+        Err(_):
+            print("wide patch failed")
+    match byte_buffer_write_i64_be_builtin(buffer, -2):
+        Ok(new_length):
+            if new_length != 20:
+                print("64-bit write result mismatch")
+        Err(_):
+            print("64-bit write failed")
+    match byte_buffer_patch_i64_le_builtin(buffer, 12, -3):
+        Ok(previous):
+            if previous != -2:
+                print("64-bit patch result mismatch")
+        Err(_):
+            print("64-bit patch failed")
+    if byte_buffer_get_builtin(buffer, 2) != 127 || byte_buffer_get_builtin(buffer, 6) != 253 || byte_buffer_get_builtin(buffer, 7) != 255:
+        print("byte buffer narrow encoding mismatch")
+    if byte_buffer_get_builtin(buffer, 8) != 255 || byte_buffer_get_builtin(buffer, 11) != 255 || byte_buffer_get_builtin(buffer, 12) != 253 || byte_buffer_get_builtin(buffer, 19) != 255:
+        print("byte buffer wide encoding mismatch")
+    match byte_buffer_slice_builtin(buffer, 0, 20):
+        Ok(view):
+            if byte_buffer_view_len_builtin(view) != 20 || byte_buffer_view_get_builtin(view, 0) != 86:
+                print("slice result mismatch")
+            byte_buffer_view_release_builtin(view)
+        Err(_):
+            print("slice failed")
+    match byte_buffer_align_builtin(buffer, 0):
+        Ok(_):
+            print("invalid alignment accepted")
+        Err(message):
+            if message != "byte_buffer_align_builtin: alignment must be positive":
+                print("alignment error mismatch")
+    match byte_buffer_slice_builtin(buffer, 0, 99):
+        Ok(view):
+            byte_buffer_view_release_builtin(view)
+            print("invalid slice accepted")
+        Err(message):
+            if message != "byte_buffer_slice_builtin: range is out of bounds":
+                print("slice error mismatch")
+    byte_buffer_release_builtin(buffer)
+    0
+"#;
+    let nir = lower_test_source("noctivue-byte-buffer-results", source);
     let options = BackendOptions {
         target: TargetSpec::Triple("x86_64-pc-windows-msvc".to_string()),
         ..BackendOptions::default()
     };
-    let cases = [
-        (
-            "slice",
-            r#"fn main() -> Int:
-    let buffer = byte_buffer_new_builtin(0)
-    let sliced = byte_buffer_slice_builtin(buffer, 0, 0)
-    match sliced:
-        Ok(view): byte_buffer_view_release_builtin(view)
-        Err(_): 0
-    byte_buffer_release_builtin(buffer)
-    0
-"#,
-            "Slice",
-        ),
-        (
-            "align",
-            r#"fn main() -> Int:
-    let buffer = byte_buffer_new_builtin(0)
-    let result = byte_buffer_align_builtin(buffer, 4)
-    byte_buffer_release_builtin(buffer)
-    0
-"#,
-            "Align",
-        ),
-        (
-            "write",
-            r#"fn main() -> Int:
-    let buffer = byte_buffer_new_builtin(0)
-    let result = byte_buffer_write_u16_be_builtin(buffer, 258)
-    byte_buffer_release_builtin(buffer)
-    0
-"#,
-            "Write {",
-        ),
-        (
-            "patch",
-            r#"fn main() -> Int:
-    let buffer = byte_buffer_new_builtin(2)
-    byte_buffer_append_builtin(buffer, 0)
-    byte_buffer_append_builtin(buffer, 0)
-    let result = byte_buffer_patch_u16_be_builtin(buffer, 0, 258)
-    byte_buffer_release_builtin(buffer)
-    0
-"#,
-            "Patch {",
-        ),
-    ];
-
-    for (case, source, operation) in cases {
-        let nir = lower_test_source(case, source);
-        let error =
-            compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
-                .expect_err("unsupported ByteBuffer operation must be rejected");
-        let message = error.to_string();
-        assert!(
-            message.contains(&format!("ByteBuffer operation {operation}")),
-            "[{case}] unexpected diagnostic: {message}"
-        );
-        assert!(
-            message.contains("not implemented by the Noctivue-native runtime"),
-            "[{case}] expected a clear unsupported-feature diagnostic: {message}"
-        );
-    }
+    let bytes =
+        compiler::backends::cranelift::driver::compile_to_noctivue_object_bytes(&nir, &options)
+            .expect("Result-backed ByteBuffer operations should compile in the Noctivue profile");
+    let file = object::File::parse(bytes.as_slice()).expect("parse emitted COFF object");
+    let names = file
+        .symbols()
+        .filter(|symbol| symbol.is_undefined())
+        .filter_map(|symbol| symbol.name().ok())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        names.contains("noctivue_rt_byte_buffer_op"),
+        "missing ByteBuffer runtime import"
+    );
 }
