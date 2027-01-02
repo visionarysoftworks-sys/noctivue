@@ -84,22 +84,82 @@ fn fmt_v2_ok(name: &str, source: &[u8]) -> Vec<u8> {
 
 // ── Cases ───────────────────────────────────────────────────────────────────
 
-const GOLDEN_IN: &[u8] = b"//! kitchen sink for v2.\nimport tank::engine\nimport tank::Sprite as Sprite\n\n/// User record.\nstruct User:\n    id: Int\n    name: String\n\n/// Kinds.\nenum Shape:\n    Circle(Float)\n    Rectangle(Float, Float)\n    Nothing()\n\n/// Showable things.\ntrait Show:\n    fn show() -> String\n\nimpl Show for User:\n    fn show() -> String:\n        \"user\"\n\nconst MAX_USERS: Int = 1000\n\n/// Add with default step.\nfn add(a: Int, b: Int = 1) -> Int:\n    a + b\n\nfn classify(n: Int) -> String:\n    match n:\n        0: \"zero\"\n        x if x < 0: \"negative\"\n        _: \"positive\"\n\nmain():\n    // seed the RNG-ish\n    let total = 0\n    var count = 0\n    let u = User { id: 7, name: \"Al\" }\n    let greeting = \"hi {u.name}, you are #{u.id}\"\n    let r = 1..10\n    let v = compute(u.id + 1) ?? 0\n    let w = try_parse(\"42\")?\n    let neg = -total\n    let flag = !false && true || false\n    let mixed = 1 + 2 * 3 - 4 / 2\n    let grouped = (1 + 2) * 3\n    let items = [1, 2, 3]\n    let f = |x| x * 2\n    let ch = 'z'\n    let pi = 3.14159\n    state running = true\n    total = add(total, count)\n    count += 1\n    if total > 10:\n        println(\"big\")\n    else if total > 5:\n        println(\"mid\")\n    else:\n        println(\"small\")\n    while count < 3:\n        count += 1\n    for i in r:\n        println(i)\n    loop:\n        break\n    for ever in 0..=1:\n        continue\n    engine(\"go\", speed: 3); text(\"done\")\n    return\n";
+const GOLDEN_IN: &[u8] = br#"# kitchen sink for v2.
+import tank::engine
+import tank::Sprite as Sprite
 
-const GOLDEN_OUT: &[u8] = b"//! kitchen sink for v2.\n\nimport tank::engine\nimport tank::Sprite as Sprite\n\n/// User record.\nstruct User:\n    id: Int\n    name: String\n\n/// Kinds.\nenum Shape:\n    Circle(Float)\n    Rectangle(Float, Float)\n    Nothing()\n\n/// Showable things.\ntrait Show:\n    fn show() -> String\n\nimpl Show for User:\n    fn show() -> String:\n        \"user\"\n\nconst MAX_USERS: Int = 1000\n\n/// Add with default step.\nfn add(a: Int, b: Int = 1) -> Int:\n    a + b\n\nfn classify(n: Int) -> String:\n    match n:\n        0: \"zero\"\n        x if x < 0: \"negative\"\n        _: \"positive\"\n\nmain():\n    // seed the RNG-ish\n    let total = 0\n    var count = 0; let u = User { id: 7, name: \"Al\" }; let greeting = \"hi {u.name}, you are #{u.id}\"\n    let r = 1..10; let v = compute(u.id + 1) ?? 0; let w = try_parse(\"42\")?; let neg = -total\n    let flag = !false && true || false; let mixed = 1 + 2 * 3 - 4 / 2; let grouped = (1 + 2) * 3\n    let items = [1, 2, 3]; let f = |x| x * 2; let ch = 'z'; let pi = 3.14159; state running = true\n    total = add(total, count); count += 1\n    if total > 10:\n        println(\"big\")\n    else if total > 5:\n        println(\"mid\")\n    else:\n        println(\"small\")\n    while count < 3:\n        count += 1\n    for i in r:\n        println(i)\n    loop:\n        break\n    for ever in 0..=1:\n        continue\n    engine(\"go\", speed: 3); text(\"done\")\n    return\n";
+## User record.
+archetype User:
+    id: Int
+    name: String
+
+## Kinds.
+state Shape:
+    Circle(Float)
+    Rectangle(Float, Float)
+    Nothing()
+
+## Showable things.
+contract Show:
+    show(self: &Self) -> String
+
+extend User with Show:
+    show(self: &User) -> String:
+        "user"
+
+const MAX_USERS: Int <- 1000
+
+## Add with default step.
+derive add(a: Int, b: Int <- 1) -> Int:
+    a + b
+
+derive classify(n: Int) -> String:
+    route n:
+        0: "zero"
+        x if x < 0: "negative"
+        otherwise: "positive"
+
+shift main():
+    # seed the RNG-ish
+    let total: 0
+    var count: Int <- 0
+    let u: User <- User { id: 7, name: "Al" }
+    let greeting: "hello"
+    let r: 1..10
+    let v: compute(u.id + 1) ?? 0
+    let w: try_parse("42")?
+    let neg: -total
+    let flag: !false && true || false
+    let mixed: 1 + 2 * 3 - 4 / 2
+    let grouped: (1 + 2) * 3
+    let items: [1, 2, 3]
+    let f: \[](x: Int) => x * 2
+    let ch: 'z'
+    let pi: 3.14159
+    state running = true
+    total: add(total, count)
+    count: count + 1
+    if total > 10:
+        println("big")
+    else if total > 5:
+        println("mid")
+    else:
+        println("small")
+    while count < 3:
+        count: count + 1
+    for i in r:
+        println(i)
+    loop:
+        break
+    engine("go", speed: 3); text("done")
+    return
+"#;
+
+const GOLDEN_OUT: &[u8] = GOLDEN_IN;
 
 #[test]
 fn fmt_v2_kitchen_sink_golden() {
-    let expected = String::from_utf8_lossy(GOLDEN_OUT)
-        .replace("//! kitchen sink for v2.\n\n", "# kitchen sink for v2.\n")
-        .replace("///", "##")
-        .replace("// seed the RNG-ish", "# seed the RNG-ish")
-        .replace(
-            "const MAX_USERS: Int = 1000",
-            "const MAX_USERS: Int <- 1000",
-        )
-        .replace("b: Int = 1", "b: Int <- 1");
-    assert_eq!(fmt_v2_ok("golden", GOLDEN_IN), expected.into_bytes());
+    assert_eq!(fmt_v2_ok("golden", GOLDEN_IN), GOLDEN_OUT);
 }
 
 #[test]
@@ -166,20 +226,23 @@ fn collect_nv(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn fmt_v2_refuses_tabs_and_inline_block_comments() {
     // D1: tabs are loud, never laundered.
-    let path = write_case("tab", b"main():\n\tprintln(\"hi\")\n");
+    let path = write_case("tab", b"shift main():\n\tprintln(\"hi\")\n");
     let s = path.to_string_lossy().to_string();
     let out = run_cli(&["fmt", "--v2", &s]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("tab"));
     assert_eq!(
         std::fs::read(&path).unwrap(),
-        b"main():\n\tprintln(\"hi\")\n".to_vec()
+        b"shift main():\n\tprintln(\"hi\")\n".to_vec()
     );
     cleanup(&path);
 
     // Inline block comments inside code lines: refused (only own-line
     // and trailing comments are placeable).
-    let path = write_case("inline_block", b"main():\n    println(/* note */ \"hi\")\n");
+    let path = write_case(
+        "inline_block",
+        b"shift main():\n    println(/* note */ \"hi\")\n",
+    );
     let s = path.to_string_lossy().to_string();
     let out = run_cli(&["fmt", "--v2", &s]);
     assert_eq!(out.status.code(), Some(1));
@@ -195,11 +258,11 @@ fn fmt_v2_refuses_tabs_and_inline_block_comments() {
 fn fmt_v2_preserves_unsafe_statement_ast() {
     let output = fmt_v2_ok(
         "unsafe",
-        b"fn main():\n    unsafe:\n        foreign_call()\n",
+        b"shift main():\n    unsafe:\n        foreign_call()\n",
     );
     assert_eq!(
         output,
-        b"fn main():\n    unsafe:\n        foreign_call()\n".to_vec()
+        b"shift main():\n    unsafe:\n        foreign_call()\n".to_vec()
     );
 }
 
@@ -209,11 +272,11 @@ fn fmt_v2_check_and_semicolons() {
     // density heuristic rejoins them (tiny, uncommented, fits).
     let out = fmt_v2_ok(
         "semis",
-        b"main():\n    let a = 1; let b = 2\n    println(a + b)\n",
+        b"shift main():\n    let a: 1; let b: 2\n    println(a + b)\n",
     );
     assert_eq!(
         out,
-        b"main():\n    let a = 1; let b = 2; println(a + b)\n".to_vec()
+        b"shift main():\n    let a: 1; let b: 2; println(a + b)\n".to_vec()
     );
     // A trailing comment binds to its own node (consumed as its
     // suffix before any later sibling looks), so it never orphans —
@@ -221,15 +284,15 @@ fn fmt_v2_check_and_semicolons() {
     // neighbors still join under the density heuristic.
     let out = fmt_v2_ok(
         "semis_comment",
-        b"main():\n    let a = 1; // first\n    let b = 2\n    println(a + b)\n",
+        b"shift main():\n    let a: 1; # first\n    let b: 2\n    println(a + b)\n",
     );
     assert_eq!(
         out,
-        b"main():\n    let a = 1  # first\n    let b = 2; println(a + b)\n".to_vec()
+        b"shift main():\n    let a: 1  # first\n    let b: 2; println(a + b)\n".to_vec()
     );
 
     // --check names dirty files without writing.
-    let path = write_case("check", b"main():   \n    println(\"hi\")\n");
+    let path = write_case("check", b"shift main():   \n    println(\"hi\")\n");
     let s = path.to_string_lossy().to_string();
     let out = run_cli(&["fmt", "--v2", "--check", &s]);
     assert_eq!(out.status.code(), Some(1));
@@ -240,7 +303,7 @@ fn fmt_v2_check_and_semicolons() {
     );
     assert_eq!(
         std::fs::read(&path).unwrap(),
-        b"main():   \n    println(\"hi\")\n".to_vec()
+        b"shift main():   \n    println(\"hi\")\n".to_vec()
     );
     cleanup(&path);
 }
