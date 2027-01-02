@@ -21,6 +21,10 @@ fn runtime_dir() -> Result<PathBuf, String> {
         candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime-native-nv/build"));
         candidates
     };
+    find_runtime_dir(candidates)
+}
+
+fn find_runtime_dir(candidates: impl IntoIterator<Item = PathBuf>) -> Result<PathBuf, String> {
     candidates
         .into_iter()
         .find(|dir| OBJECTS.iter().all(|name| dir.join(name).is_file()))
@@ -96,13 +100,51 @@ pub fn link(object: &[u8], output: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempRuntimeDir(PathBuf);
+
+    impl TempRuntimeDir {
+        fn new() -> Self {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock is after Unix epoch")
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "noct-runtime-dir-{}-{nonce}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&path).expect("create runtime fixture directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempRuntimeDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
-    fn noctivue_link_resolves_prebuilt_runtime_objects() {
-        let prebuilt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime-native-nv/prebuilt");
-        assert!(
-            OBJECTS.iter().all(|name| prebuilt.join(name).is_file()),
-            "prebuilt runtime objects must exist: {prebuilt:?}"
+    fn runtime_dir_resolves_a_complete_runtime_object_set() {
+        let directory = TempRuntimeDir::new();
+        for object in OBJECTS {
+            std::fs::write(directory.0.join(object), b"fixture")
+                .expect("write runtime object fixture");
+        }
+        assert_eq!(
+            find_runtime_dir([directory.0.clone()]).expect("resolve complete runtime fixture"),
+            directory.0
         );
+    }
+
+    #[test]
+    fn runtime_dir_rejects_an_incomplete_runtime_object_set() {
+        let directory = TempRuntimeDir::new();
+        for object in &OBJECTS[..OBJECTS.len() - 1] {
+            std::fs::write(directory.0.join(object), b"fixture")
+                .expect("write partial runtime object fixture");
+        }
+        assert!(find_runtime_dir([directory.0.clone()]).is_err());
     }
 }
