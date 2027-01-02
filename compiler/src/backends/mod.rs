@@ -1,6 +1,7 @@
 //! NIR code-generation contract shared by native and future target backends.
 
 use crate::hir::types::Ty;
+use crate::nir::instr::Instr;
 use crate::nir::module::NirModule;
 use std::fmt;
 
@@ -368,7 +369,43 @@ pub fn compile(
     module: &NirModule,
     options: &BackendOptions,
 ) -> Result<BackendArtifact, BackendError> {
-    crate::nir::verify::verify_module(module).map_err(|error| BackendError::new("nir", error))?;
+    crate::nir::verify::verify_module(module).map_err(|error| {
+        let span = module
+            .functions
+            .iter()
+            .find(|function| error.contains(&format!("function `{}`", function.name)))
+            .or_else(|| module.functions.first())
+            .and_then(|function| function.first_source_span().cloned());
+        BackendError::new("nir", error).with_span(span)
+    })?;
+    if backend != BackendKind::Wasm {
+        for function in &module.functions {
+            for instr in function
+                .blocks
+                .iter()
+                .flat_map(|block| block.instrs.iter().chain(block.terminator.iter()))
+            {
+                let unresolved = match instr {
+                    Instr::Call { func, .. }
+                    | Instr::FuncRef { func, .. }
+                    | Instr::ClosureNew { func, .. } => {
+                        module.get_function_by_id(*func).is_none().then_some(*func)
+                    }
+                    _ => None,
+                };
+                if let Some(func) = unresolved {
+                    return Err(BackendError::new(
+                        backend.as_str(),
+                        format!(
+                            "unresolved callee {func} in function `{}`; no native function reference can be created",
+                            function.name
+                        ),
+                    )
+                    .with_span(function.span_for_instr(instr).cloned()));
+                }
+            }
+        }
+    }
     let has_c_abi_pointer = module.functions.iter().any(|function| {
         (function.is_extern || function.is_exported)
             && (function
@@ -382,7 +419,17 @@ pub fn compile(
         target_pointer_width(options)?;
     }
 
-    let plan = planner::plan_backend(backend, module, options)?;
+    let plan = planner::plan_backend(backend, module, options).map_err(|error| {
+        if error.span.is_some() || !error.message.contains("backend supports") {
+            return error;
+        }
+        error.with_span(
+            module
+                .functions
+                .iter()
+                .find_map(|function| function.first_source_span().cloned()),
+        )
+    })?;
     match plan.backend {
         BackendKind::Auto => unreachable!("the planner always resolves Auto"),
         BackendKind::Cranelift => cranelift::driver::CraneliftBackend.compile(module, options),
@@ -420,6 +467,31 @@ mod tests {
             })
             .expect("64-bit target has a supported pointer width"),
             64
+        );
+    }
+
+    #[test]
+    fn malformed_nir_errors_keep_a_source_location() {
+        let mut module = NirModule::new();
+        let id = module.new_func_id();
+        let sig = crate::nir::types::FuncSig::new(
+            Vec::new(),
+            crate::nir::types::NirTy::native(Ty::Unit),
+            crate::nir::types::Mode::Native,
+        );
+        let mut function =
+            crate::nir::module::NirFunction::new(id, "main".into(), sig, "main".into(), false);
+        function
+            .source_spans
+            .insert(ValueId(0), crate::diagnostics::Span { start: 11, end: 14 });
+        module.functions.push(function);
+
+        let error = compile(BackendKind::Cranelift, &module, &BackendOptions::default())
+            .expect_err("a function without blocks is malformed NIR");
+        assert_eq!(error.backend, "nir");
+        assert_eq!(
+            error.span,
+            Some(crate::diagnostics::Span { start: 11, end: 14 })
         );
     }
 
